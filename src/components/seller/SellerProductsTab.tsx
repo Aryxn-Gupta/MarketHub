@@ -1,0 +1,1254 @@
+import { useState, useId } from 'react'
+import type {
+  SellerProduct,
+  SellerCategory,
+  SellerProductVariant,
+  ProductCreatePayload,
+  ProductUpdatePayload,
+} from '../../types/seller'
+import {
+  uploadProductImage,
+  getSellerProductVariants,
+  createSellerProductVariant,
+  updateSellerProductVariant,
+  deleteSellerProductVariant,
+} from '../../services/sellerService'
+import { API_BASE_URL } from '../../constants/auth'
+
+function resolveImageUrl(url?: string | null): string {
+  if (!url) return ''
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url
+  }
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '')
+  const cleanPath = url.startsWith('/') ? url : `/${url}`
+  return `${cleanBase}${cleanPath}`
+}
+
+function isValidProductImageUrl(url?: string | null): boolean {
+  if (!url || !url.trim()) return true // Optional image field
+  const trimmed = url.trim()
+  // Local uploaded image path (e.g. /uploads/products/...)
+  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('uploads/')) {
+    return true
+  }
+  // External HTTP/HTTPS URL or data URI
+  if (/^https?:\/\/.+/i.test(trimmed) || /^data:image\/.+/i.test(trimmed)) {
+    return true
+  }
+  return false
+}
+
+interface SellerProductsTabProps {
+  products: SellerProduct[]
+  categories: SellerCategory[]
+  isLoading: boolean
+  error: string | null
+  onCreateProduct: (payload: ProductCreatePayload) => Promise<void>
+  onUpdateProduct: (id: number, payload: ProductUpdatePayload) => Promise<void>
+  onDeleteProduct: (id: number) => Promise<void>
+  onRefreshProducts?: () => Promise<void>
+  isAddModalOpen: boolean
+  setIsAddModalOpen: (open: boolean) => void
+}
+
+export function SellerProductsTab({
+  products,
+  categories,
+  isLoading,
+  error,
+  onCreateProduct,
+  onUpdateProduct,
+  onDeleteProduct,
+  onRefreshProducts,
+  isAddModalOpen,
+  setIsAddModalOpen,
+}: SellerProductsTabProps) {
+  const [searchTerm, setSearchTerm] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState<number | 'ALL'>('ALL')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL')
+
+  // Edit product modal state
+  const [editingProduct, setEditingProduct] = useState<SellerProduct | null>(null)
+
+  // Form states
+  const [formName, setFormName] = useState('')
+  const [formDesc, setFormDesc] = useState('')
+  const [formPrice, setFormPrice] = useState('')
+  const [formCategory, setFormCategory] = useState<number>(categories[0]?.id || 1)
+  const [formSku, setFormSku] = useState('')
+  const [formImage, setFormImage] = useState('')
+  const [formStock, setFormStock] = useState('10')
+  const [formIsActive, setFormIsActive] = useState(true)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isUploadingImage, setIsUploadingImage] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+
+  // Variant management state
+  const [managingVariantProduct, setManagingVariantProduct] = useState<SellerProduct | null>(null)
+  const [productVariants, setProductVariants] = useState<SellerProductVariant[]>([])
+  const [isLoadingVariants, setIsLoadingVariants] = useState(false)
+  const [variantModalError, setVariantModalError] = useState<string | null>(null)
+  const [variantModalSuccess, setVariantModalSuccess] = useState<string | null>(null)
+
+  // New variant form state
+  const [newVariantSku, setNewVariantSku] = useState('')
+  const [newVariantTitle, setNewVariantTitle] = useState('')
+  const [newVariantPrice, setNewVariantPrice] = useState('')
+  const [newVariantStock, setNewVariantStock] = useState('10')
+  const [newVariantSize, setNewVariantSize] = useState('')
+  const [newVariantColor, setNewVariantColor] = useState('')
+  const [isAddingVariant, setIsAddingVariant] = useState(false)
+
+  const handleOpenVariantsModal = async (product: SellerProduct) => {
+    setManagingVariantProduct(product)
+    setVariantModalError(null)
+    setVariantModalSuccess(null)
+    setNewVariantSku(product.sku ? `${product.sku}-VAR` : '')
+    setNewVariantTitle('')
+    setNewVariantPrice(String(product.price))
+    setNewVariantStock('10')
+    setNewVariantSize('')
+    setNewVariantColor('')
+    setIsLoadingVariants(true)
+
+    try {
+      const vars = await getSellerProductVariants(product.id)
+      setProductVariants(vars)
+    } catch (err) {
+      setVariantModalError(err instanceof Error ? err.message : 'Failed to load product variants.')
+    } finally {
+      setIsLoadingVariants(false)
+    }
+  }
+
+  const handleCreateVariant = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!managingVariantProduct) return
+    setVariantModalError(null)
+    setVariantModalSuccess(null)
+
+    if (!newVariantSku.trim() || !newVariantTitle.trim()) {
+      setVariantModalError('SKU and variant title are required.')
+      return
+    }
+    const priceNum = parseFloat(newVariantPrice)
+    if (isNaN(priceNum) || priceNum <= 0) {
+      setVariantModalError('Price must be greater than 0.')
+      return
+    }
+    const stockNum = parseInt(newVariantStock, 10)
+    if (isNaN(stockNum) || stockNum < 0) {
+      setVariantModalError('Stock quantity cannot be negative.')
+      return
+    }
+
+    const attributes: Record<string, string> = {}
+    if (newVariantSize.trim()) attributes.size = newVariantSize.trim()
+    if (newVariantColor.trim()) attributes.color = newVariantColor.trim()
+
+    setIsAddingVariant(true)
+    try {
+      const created = await createSellerProductVariant(managingVariantProduct.id, {
+        sku: newVariantSku.trim(),
+        title: newVariantTitle.trim(),
+        price: priceNum,
+        stock_quantity: stockNum,
+        attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
+        is_active: true,
+      })
+      setProductVariants((prev) => [...prev, created])
+      setVariantModalSuccess(`Variant "${created.title}" added successfully!`)
+      setNewVariantSku(managingVariantProduct.sku ? `${managingVariantProduct.sku}-VAR` : '')
+      setNewVariantTitle('')
+      setNewVariantStock('10')
+      setNewVariantSize('')
+      setNewVariantColor('')
+      if (onRefreshProducts) await onRefreshProducts()
+    } catch (err) {
+      setVariantModalError(err instanceof Error ? err.message : 'Failed to create variant.')
+    } finally {
+      setIsAddingVariant(false)
+    }
+  }
+
+  const handleToggleVariantActive = async (variant: SellerProductVariant) => {
+    try {
+      const updated = await updateSellerProductVariant(variant.id, { is_active: !variant.is_active })
+      setProductVariants((prev) => prev.map((v) => (v.id === variant.id ? updated : v)))
+      if (onRefreshProducts) await onRefreshProducts()
+    } catch (err) {
+      setVariantModalError(err instanceof Error ? err.message : 'Failed to update variant status.')
+    }
+  }
+
+  const handleDeleteVariant = async (variantId: number, title: string) => {
+    if (!window.confirm(`Delete variant "${title}"?`)) return
+    try {
+      await deleteSellerProductVariant(variantId)
+      setProductVariants((prev) => prev.filter((v) => v.id !== variantId))
+      setVariantModalSuccess(`Variant "${title}" removed.`)
+      if (onRefreshProducts) await onRefreshProducts()
+    } catch (err) {
+      setVariantModalError(err instanceof Error ? err.message : 'Failed to delete variant.')
+    }
+  }
+
+  // Accessible unique IDs for form elements
+  const addNameId = useId()
+  const addCategoryId = useId()
+  const addPriceId = useId()
+  const addStockId = useId()
+  const addSkuId = useId()
+  const addImageId = useId()
+  const addDescId = useId()
+  const addActiveId = useId()
+
+  const editNameId = useId()
+  const editCategoryId = useId()
+  const editPriceId = useId()
+  const editStockId = useId()
+  const editSkuId = useId()
+  const editImageId = useId()
+  const editDescId = useId()
+  const editActiveId = useId()
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploadError(null)
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+    if (!allowedTypes.includes(file.type)) {
+      setUploadError('Invalid image format. Supported formats: JPG, PNG, WebP, GIF.')
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError('Image size cannot exceed 5MB.')
+      return
+    }
+
+    setIsUploadingImage(true)
+    try {
+      const res = await uploadProductImage(file)
+      setFormImage(res.image_url)
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Image upload failed.')
+    } finally {
+      setIsUploadingImage(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleOpenAddModal = () => {
+    setFormName('')
+    setFormDesc('')
+    setFormPrice('')
+    setFormCategory(categories[0]?.id || 1)
+    setFormSku('')
+    setFormImage('')
+    setFormStock('10')
+    setFormIsActive(true)
+    setFormError(null)
+    setUploadError(null)
+    setIsAddModalOpen(true)
+  }
+
+  const handleOpenEditModal = (product: SellerProduct) => {
+    setEditingProduct(product)
+    setFormName(product.name)
+    setFormDesc(product.description || '')
+    setFormPrice(String(product.price))
+    setFormCategory(product.category_id)
+    setFormSku(product.sku || '')
+    setFormImage(product.image_url || '')
+    setFormStock(String(product.stock_quantity))
+    setFormIsActive(product.is_active)
+    setFormError(null)
+    setUploadError(null)
+  }
+
+  const handleSubmitAdd = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setFormError(null)
+
+    if (!formName.trim()) {
+      setFormError('Product name is required.')
+      return
+    }
+    const priceNum = parseFloat(formPrice)
+    if (isNaN(priceNum) || priceNum <= 0) {
+      setFormError('Price must be a positive number greater than 0.')
+      return
+    }
+    const stockNum = parseInt(formStock, 10)
+    if (isNaN(stockNum) || stockNum < 0) {
+      setFormError('Stock quantity cannot be negative.')
+      return
+    }
+    if (formImage.trim() && !isValidProductImageUrl(formImage)) {
+      setFormError('Please enter a valid image URL (http:// or https://) or upload an image file.')
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      await onCreateProduct({
+        name: formName.trim(),
+        description: formDesc.trim() || undefined,
+        price: priceNum,
+        category_id: formCategory,
+        sku: formSku.trim() || undefined,
+        image_url: formImage.trim() || undefined,
+        stock_quantity: stockNum,
+        is_active: formIsActive,
+      })
+      setIsAddModalOpen(false)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not create product.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleSubmitEdit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingProduct) return
+    setFormError(null)
+
+    if (!formName.trim()) {
+      setFormError('Product name is required.')
+      return
+    }
+    const priceNum = parseFloat(formPrice)
+    if (isNaN(priceNum) || priceNum <= 0) {
+      setFormError('Price must be greater than 0.')
+      return
+    }
+    const stockNum = parseInt(formStock, 10)
+    if (isNaN(stockNum) || stockNum < 0) {
+      setFormError('Stock quantity cannot be negative.')
+      return
+    }
+    if (formImage.trim() && !isValidProductImageUrl(formImage)) {
+      setFormError('Please enter a valid image URL (http:// or https://) or upload an image file.')
+      return
+    }
+
+    setIsSubmitting(true)
+    try {
+      await onUpdateProduct(editingProduct.id, {
+        name: formName.trim(),
+        description: formDesc.trim() || undefined,
+        price: priceNum,
+        category_id: formCategory,
+        sku: formSku.trim() || undefined,
+        image_url: formImage.trim() || undefined,
+        stock_quantity: stockNum,
+        is_active: formIsActive,
+      })
+      setEditingProduct(null)
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not update product.')
+    } finally {
+      setIsSubmitting(false)
+    }
+  }
+
+  const handleToggleActive = async (product: SellerProduct) => {
+    if (!product.is_active && product.moderation_status === 'SUSPENDED') {
+      alert(`Cannot activate listing: This product was suspended by administrators.${product.moderation_reason ? ` Reason: ${product.moderation_reason}` : ''}`)
+      return
+    }
+    await onUpdateProduct(product.id, { is_active: !product.is_active })
+  }
+
+  // Filter products locally for instantaneous responsiveness
+  const filteredProducts = products.filter((p) => {
+    if (selectedCategory !== 'ALL' && p.category_id !== selectedCategory) {
+      return false
+    }
+    if (statusFilter === 'ACTIVE' && !p.is_active) return false
+    if (statusFilter === 'INACTIVE' && p.is_active) return false
+    if (searchTerm.trim()) {
+      const q = searchTerm.toLowerCase()
+      const matchesName = p.name.toLowerCase().includes(q)
+      const matchesSku = p.sku ? p.sku.toLowerCase().includes(q) : false
+      if (!matchesName && !matchesSku) return false
+    }
+    return true
+  })
+
+  return (
+    <div className="seller-products">
+      {/* Action / Filter Bar */}
+      <div className="seller-card">
+        <div className="seller-filter-bar">
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            {/* Search Box */}
+            <div className="seller-search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="text"
+                placeholder="Search products by title or SKU..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            {/* Category Dropdown */}
+            <select
+              className="seller-form-select"
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+              style={{ padding: '0.42rem 0.8rem', fontSize: '0.8rem' }}
+            >
+              <option value="ALL">All Categories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            {/* Status Pills */}
+            <div className="seller-filter-tabs">
+              <button
+                type="button"
+                className={`seller-filter-tab ${statusFilter === 'ALL' ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter('ALL')}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                className={`seller-filter-tab ${statusFilter === 'ACTIVE' ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter('ACTIVE')}
+              >
+                Active
+              </button>
+              <button
+                type="button"
+                className={`seller-filter-tab ${statusFilter === 'INACTIVE' ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter('INACTIVE')}
+              >
+                Inactive
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="seller-btn-primary"
+              onClick={handleOpenAddModal}
+            >
+              <span>+</span> Add Product
+            </button>
+          </div>
+        </div>
+
+        {/* Product Table */}
+        {isLoading ? (
+          <div className="seller-loading-state">
+            <div className="seller-spinner" />
+            <p>Loading catalog items...</p>
+          </div>
+        ) : error ? (
+          <div className="seller-empty-state">
+            <p style={{ color: '#EF4444' }}>{error}</p>
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="seller-empty-state">
+            <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="1.5">
+              <path d="m7.5 4.27 9 5.15" />
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+            </svg>
+            <h3>No products found</h3>
+            <p>
+              {products.length === 0
+                ? "Your boutique doesn't have any products yet. Click 'Add Product' to get started."
+                : 'No products match your search or filter criteria.'}
+            </p>
+            {products.length === 0 && (
+              <button
+                type="button"
+                className="seller-btn-primary"
+                onClick={handleOpenAddModal}
+                style={{ marginTop: '0.5rem' }}
+              >
+                + Add First Product
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="seller-table-container">
+            <table className="seller-table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Category</th>
+                  <th>SKU</th>
+                  <th>Price</th>
+                  <th>Inventory</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProducts.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                        {p.image_url ? (
+                          <img
+                            src={resolveImageUrl(p.image_url)}
+                            alt={p.name}
+                            style={{ width: '40px', height: '40px', borderRadius: '6px', objectFit: 'cover' }}
+                            onError={(e) => {
+                              (e.target as HTMLElement).style.display = 'none'
+                            }}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              width: '40px',
+                              height: '40px',
+                              borderRadius: '6px',
+                              backgroundColor: '#242522',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: 'var(--text-muted)',
+                              fontSize: '0.75rem',
+                            }}
+                          >
+                            IMG
+                          </div>
+                        )}
+                        <div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{p.name}</div>
+                          {Boolean(p.variants_count && p.variants_count > 0) && (
+                            <span className="status-pill neutral" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem', marginTop: '0.2rem', display: 'inline-block' }}>
+                              {p.variants_count} {p.variants_count === 1 ? 'variant' : 'variants'}
+                            </span>
+                          )}
+                          {p.description && (
+                            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '220px' }}>
+                              {p.description}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td style={{ color: 'var(--text-secondary)' }}>{p.category_name || 'N/A'}</td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{p.sku || '—'}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>${p.price.toFixed(2)}</td>
+                    <td>
+                      <span
+                        className={`status-pill ${
+                          p.stock_quantity === 0 ? 'danger' : p.stock_quantity <= 5 ? 'warning' : 'neutral'
+                        }`}
+                      >
+                        {p.stock_quantity} in stock
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-start' }}>
+                        <span className={`status-pill ${p.is_active ? 'success' : 'neutral'}`}>
+                          {p.is_active ? 'Active' : 'Draft'}
+                        </span>
+                        {p.moderation_status === 'SUSPENDED' && (
+                          <span
+                            className="status-pill danger"
+                            title={p.moderation_reason || 'Listing suspended by admin'}
+                            style={{ fontSize: '0.7rem', padding: '0.15rem 0.4rem' }}
+                          >
+                            Suspended
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div style={{ display: 'inline-flex', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="seller-btn-secondary seller-btn-sm"
+                          onClick={() => handleOpenVariantsModal(p)}
+                          title="Manage SKU variants"
+                        >
+                          Variants {p.variants_count ? `(${p.variants_count})` : ''}
+                        </button>
+                        <button
+                          type="button"
+                          className="seller-btn-secondary seller-btn-sm"
+                          onClick={() => handleOpenEditModal(p)}
+                          title="Edit details"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="seller-btn-secondary seller-btn-sm"
+                          onClick={() => handleToggleActive(p)}
+                          title={p.is_active ? 'Deactivate' : 'Publish'}
+                        >
+                          {p.is_active ? 'Deactivate' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          className="seller-btn-secondary seller-btn-sm seller-btn-danger"
+                          onClick={() => {
+                            if (window.confirm(`Are you sure you want to delete "${p.name}"?`)) {
+                              onDeleteProduct(p.id)
+                            }
+                          }}
+                          title="Delete product"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Add Product Modal */}
+      {isAddModalOpen && (
+        <div className="seller-modal-overlay">
+          <div className="seller-modal-dialog">
+            <div className="seller-modal-header">
+              <h3 className="seller-modal-title">Add New Product</h3>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setIsAddModalOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitAdd}>
+              <div className="seller-modal-body">
+                {formError && (
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                    {formError}
+                  </div>
+                )}
+
+                <div className="seller-form-group">
+                  <label htmlFor={addNameId} className="seller-form-label">Product Name *</label>
+                  <input
+                    id={addNameId}
+                    type="text"
+                    className="seller-form-input"
+                    placeholder="e.g. Handmade Ceramic Vase"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="seller-form-group">
+                    <label htmlFor={addCategoryId} className="seller-form-label">Category *</label>
+                    <select
+                      id={addCategoryId}
+                      className="seller-form-select"
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(Number(e.target.value))}
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="seller-form-group">
+                    <label htmlFor={addPriceId} className="seller-form-label">Price ($ USD) *</label>
+                    <input
+                      id={addPriceId}
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      className="seller-form-input"
+                      placeholder="29.99"
+                      value={formPrice}
+                      onChange={(e) => setFormPrice(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="seller-form-group">
+                    <label htmlFor={addStockId} className="seller-form-label">Initial Stock *</label>
+                    <input
+                      id={addStockId}
+                      type="number"
+                      min="0"
+                      className="seller-form-input"
+                      placeholder="10"
+                      value={formStock}
+                      onChange={(e) => setFormStock(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="seller-form-group">
+                    <label htmlFor={addSkuId} className="seller-form-label">SKU (Stock Identifier)</label>
+                    <input
+                      id={addSkuId}
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="ART-VASE-01"
+                      value={formSku}
+                      onChange={(e) => setFormSku(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="seller-form-group">
+                  <label htmlFor={addImageId} className="seller-form-label">Product Image (Optional)</label>
+                  {formImage ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.6rem', padding: '0.5rem', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px', border: '1px solid var(--border-light)' }}>
+                      <img
+                        src={resolveImageUrl(formImage)}
+                        alt="Product preview"
+                        style={{ width: '48px', height: '48px', borderRadius: '4px', objectFit: 'cover' }}
+                        onError={(e) => { (e.target as HTMLElement).style.display = 'none' }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
+                          {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: '#34D399' }}>
+                          {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="seller-btn-secondary seller-btn-sm"
+                        onClick={() => setFormImage('')}
+                        style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label
+                      className="seller-btn-secondary seller-btn-sm"
+                      style={{ cursor: isUploadingImage ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', margin: 0 }}
+                    >
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        onChange={handleFileChange}
+                        disabled={isUploadingImage}
+                        style={{ display: 'none' }}
+                      />
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image File' : 'Upload Image File'}
+                    </label>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>JPG, PNG, WebP, GIF (Max 5MB)</span>
+                  </div>
+
+                  {uploadError && (
+                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#F87171' }}>
+                      {uploadError}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: '0.5rem' }}>
+                    <input
+                      id={addImageId}
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="Or paste image URL / path (e.g. https://... or /uploads/...)"
+                      value={formImage}
+                      onChange={(e) => setFormImage(e.target.value)}
+                      style={{ fontSize: '0.78rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="seller-form-group">
+                  <label htmlFor={addDescId} className="seller-form-label">Product Description</label>
+                  <textarea
+                    id={addDescId}
+                    className="seller-form-textarea"
+                    placeholder="Describe material, dimensions, artisan backstory..."
+                    value={formDesc}
+                    onChange={(e) => setFormDesc(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    id={addActiveId}
+                    type="checkbox"
+                    checked={formIsActive}
+                    onChange={(e) => setFormIsActive(e.target.checked)}
+                  />
+                  <label htmlFor={addActiveId} style={{ fontSize: '0.84rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    Publish product immediately to storefront
+                  </label>
+                </div>
+              </div>
+
+              <div className="seller-modal-footer">
+                <button
+                  type="button"
+                  className="seller-btn-secondary"
+                  onClick={() => setIsAddModalOpen(false)}
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="seller-btn-primary"
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Creating...' : 'Create Product'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Product Modal */}
+      {editingProduct && (
+        <div className="seller-modal-overlay">
+          <div className="seller-modal-dialog">
+            <div className="seller-modal-header">
+              <h3 className="seller-modal-title">Edit Product #{editingProduct.id}</h3>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setEditingProduct(null)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEdit}>
+              <div className="seller-modal-body">
+                {formError && (
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                    {formError}
+                  </div>
+                )}
+
+                <div className="seller-form-group">
+                  <label htmlFor={editNameId} className="seller-form-label">Product Name *</label>
+                  <input
+                    id={editNameId}
+                    type="text"
+                    className="seller-form-input"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="seller-form-group">
+                    <label htmlFor={editCategoryId} className="seller-form-label">Category *</label>
+                    <select
+                      id={editCategoryId}
+                      className="seller-form-select"
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(Number(e.target.value))}
+                    >
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="seller-form-group">
+                    <label htmlFor={editPriceId} className="seller-form-label">Price ($ USD) *</label>
+                    <input
+                      id={editPriceId}
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      className="seller-form-input"
+                      value={formPrice}
+                      onChange={(e) => setFormPrice(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div className="seller-form-group">
+                    <label htmlFor={editStockId} className="seller-form-label">Stock Quantity *</label>
+                    <input
+                      id={editStockId}
+                      type="number"
+                      min="0"
+                      className="seller-form-input"
+                      value={formStock}
+                      onChange={(e) => setFormStock(e.target.value)}
+                      required
+                    />
+                  </div>
+
+                  <div className="seller-form-group">
+                    <label htmlFor={editSkuId} className="seller-form-label">SKU</label>
+                    <input
+                      id={editSkuId}
+                      type="text"
+                      className="seller-form-input"
+                      value={formSku}
+                      onChange={(e) => setFormSku(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="seller-form-group">
+                  <label htmlFor={editImageId} className="seller-form-label">Product Image (Optional)</label>
+                  {formImage ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.6rem', padding: '0.5rem', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px', border: '1px solid var(--border-light)' }}>
+                      <img
+                        src={resolveImageUrl(formImage)}
+                        alt="Product preview"
+                        style={{ width: '48px', height: '48px', borderRadius: '4px', objectFit: 'cover' }}
+                        onError={(e) => { (e.target as HTMLElement).style.display = 'none' }}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
+                          {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: '#34D399' }}>
+                          {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="seller-btn-secondary seller-btn-sm"
+                        onClick={() => setFormImage('')}
+                        style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : null}
+
+                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <label
+                      className="seller-btn-secondary seller-btn-sm"
+                      style={{ cursor: isUploadingImage ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', margin: 0 }}
+                    >
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        onChange={handleFileChange}
+                        disabled={isUploadingImage}
+                        style={{ display: 'none' }}
+                      />
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image File' : 'Upload Image File'}
+                    </label>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>JPG, PNG, WebP, GIF (Max 5MB)</span>
+                  </div>
+
+                  {uploadError && (
+                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#F87171' }}>
+                      {uploadError}
+                    </div>
+                  )}
+
+                  <div style={{ marginTop: '0.5rem' }}>
+                    <input
+                      id={editImageId}
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="Or paste image URL / path (e.g. https://... or /uploads/...)"
+                      value={formImage}
+                      onChange={(e) => setFormImage(e.target.value)}
+                      style={{ fontSize: '0.78rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div className="seller-form-group">
+                  <label htmlFor={editDescId} className="seller-form-label">Product Description</label>
+                  <textarea
+                    id={editDescId}
+                    className="seller-form-textarea"
+                    value={formDesc}
+                    onChange={(e) => setFormDesc(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    id={editActiveId}
+                    type="checkbox"
+                    checked={formIsActive}
+                    onChange={(e) => setFormIsActive(e.target.checked)}
+                  />
+                  <label htmlFor={editActiveId} style={{ fontSize: '0.84rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                    Active (visible in marketplace)
+                  </label>
+                </div>
+              </div>
+
+              <div className="seller-modal-footer">
+                <button
+                  type="button"
+                  className="seller-btn-secondary"
+                  onClick={() => setEditingProduct(null)}
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="seller-btn-primary"
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Variants Modal */}
+      {managingVariantProduct && (
+        <div className="seller-modal-overlay">
+          <div className="seller-modal-dialog" style={{ maxWidth: '780px', width: '92%' }}>
+            <div className="seller-modal-header">
+              <div>
+                <h3 className="seller-modal-title">Product Variants — {managingVariantProduct.name}</h3>
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0, marginTop: '0.2rem' }}>
+                  Manage individual sizes, colors, and SKU stocks for this listing.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setManagingVariantProduct(null)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="seller-modal-body" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
+              {variantModalError && (
+                <div style={{ padding: '0.65rem 0.9rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                  {variantModalError}
+                </div>
+              )}
+              {variantModalSuccess && (
+                <div style={{ padding: '0.65rem 0.9rem', backgroundColor: 'rgba(16, 185, 129, 0.15)', color: '#34D399', borderRadius: '6px', fontSize: '0.82rem', marginBottom: '1rem' }}>
+                  {variantModalSuccess}
+                </div>
+              )}
+
+              {/* Existing Variants Table */}
+              <div style={{ marginBottom: '1.5rem' }}>
+                <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.6rem' }}>
+                  Configured Variants ({productVariants.length})
+                </h4>
+
+                {isLoadingVariants ? (
+                  <div className="seller-loading-state" style={{ minHeight: '120px' }}>
+                    <div className="seller-spinner" />
+                    <p style={{ fontSize: '0.82rem' }}>Loading product variants...</p>
+                  </div>
+                ) : productVariants.length === 0 ? (
+                  <div style={{ padding: '1.5rem', textAlign: 'center', backgroundColor: 'var(--bg-muted)', borderRadius: '8px', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+                    No variants created yet. This product currently uses standalone inventory ({managingVariantProduct.stock_quantity} units).
+                  </div>
+                ) : (
+                  <div className="seller-table-container">
+                    <table className="seller-table">
+                      <thead>
+                        <tr>
+                          <th>SKU</th>
+                          <th>Title</th>
+                          <th>Price</th>
+                          <th>Stock</th>
+                          <th>Status</th>
+                          <th style={{ textAlign: 'right' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {productVariants.map((v) => (
+                          <tr key={v.id}>
+                            <td style={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{v.sku}</td>
+                            <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{v.title}</td>
+                            <td style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>${Number(v.price).toFixed(2)}</td>
+                            <td>
+                              <span className={`status-pill ${v.stock_quantity === 0 ? 'danger' : v.stock_quantity <= 5 ? 'warning' : 'neutral'}`}>
+                                {v.stock_quantity} units
+                              </span>
+                            </td>
+                            <td>
+                              <span className={`status-pill ${v.is_active ? 'success' : 'neutral'}`}>
+                                {v.is_active ? 'Active' : 'Disabled'}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                                <button
+                                  type="button"
+                                  className="seller-btn-secondary seller-btn-sm"
+                                  onClick={() => handleToggleVariantActive(v)}
+                                  title={v.is_active ? 'Disable variant' : 'Enable variant'}
+                                >
+                                  {v.is_active ? 'Disable' : 'Enable'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="seller-btn-secondary seller-btn-sm seller-btn-danger"
+                                  onClick={() => handleDeleteVariant(v.id, v.title)}
+                                  title="Delete variant"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Add Variant Form */}
+              <div style={{ padding: '1rem', backgroundColor: 'var(--bg-muted)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
+                <h4 style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '0.75rem' }}>
+                  + Add New Variant
+                </h4>
+
+                <form onSubmit={handleCreateVariant}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Variant SKU *</label>
+                      <input
+                        type="text"
+                        className="seller-form-input"
+                        placeholder="e.g. TSHIRT-BLK-L"
+                        value={newVariantSku}
+                        onChange={(e) => setNewVariantSku(e.target.value)}
+                        required
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Variant Title *</label>
+                      <input
+                        type="text"
+                        className="seller-form-input"
+                        placeholder="e.g. Large / Jet Black"
+                        value={newVariantTitle}
+                        onChange={(e) => setNewVariantTitle(e.target.value)}
+                        required
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Price ($) *</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        className="seller-form-input"
+                        value={newVariantPrice}
+                        onChange={(e) => setNewVariantPrice(e.target.value)}
+                        required
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Initial Stock *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        className="seller-form-input"
+                        value={newVariantStock}
+                        onChange={(e) => setNewVariantStock(e.target.value)}
+                        required
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Size (Optional)</label>
+                      <input
+                        type="text"
+                        className="seller-form-input"
+                        placeholder="e.g. S, M, L, XL, 42"
+                        value={newVariantSize}
+                        onChange={(e) => setNewVariantSize(e.target.value)}
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                    <div>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Color (Optional)</label>
+                      <input
+                        type="text"
+                        className="seller-form-input"
+                        placeholder="e.g. Onyx, Olive, Ivory"
+                        value={newVariantColor}
+                        onChange={(e) => setNewVariantColor(e.target.value)}
+                        style={{ fontSize: '0.8rem' }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
+                    <button
+                      type="submit"
+                      className="seller-btn-primary seller-btn-sm"
+                      disabled={isAddingVariant}
+                    >
+                      {isAddingVariant ? 'Adding...' : '+ Add Variant'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <div className="seller-modal-footer">
+              <button
+                type="button"
+                className="seller-btn-secondary"
+                onClick={() => setManagingVariantProduct(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,131 @@
+/**
+ * MarketHub Public Storefront Product Types
+ */
+
+export interface ProductVariant {
+  id: number
+  product_id: number
+  sku: string
+  title: string
+  attributes: Record<string, unknown>
+  price: number
+  stock_quantity: number
+  is_active: boolean
+  is_in_stock: boolean
+}
+
+export interface SellerPublicInfo {
+  seller_id: number
+  shop_name: string
+  business_description?: string | null
+  city?: string | null
+  state?: string | null
+  is_verified: boolean
+  member_since?: string | null
+  average_rating?: number | null
+  total_reviews: number
+  has_sufficient_ratings: boolean
+  other_products: PublicProduct[]
+}
+
+export interface DeliveryCheckResult {
+  pincode: string
+  is_serviceable: boolean
+  estimated_delivery_days: number
+  estimated_delivery_date: string
+  shipping_fee: number
+  cod_available: boolean
+  message: string
+}
+
+export interface ProductInquiryReply {
+  id: number
+  query_id: number
+  sender_id?: number | null
+  sender_role: string
+  sender_name?: string | null
+  message: string
+  created_at?: string | null
+}
+
+export interface ProductInquiry {
+  id: number
+  product_id: number
+  seller_id?: number | null
+  user_id?: number | null
+  name: string
+  question: string
+  subject: string
+  status: string
+  created_at?: string | null
+  replies: ProductInquiryReply[]
+}
+
+export interface PublicProduct {
+  id: number
+  name: string
+  description?: string | null
+  price: number
+  category_id: number
+  category_name?: string | null
+  category?: string | null
+  image_url?: string | null
+  images?: string[] | null
+  stock_quantity: number
+  is_in_stock: boolean
+  availability_status: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK'
+  store_name?: string | null
+  seller_id?: number | null
+  specifications?: Record<string, unknown> | null
+  is_cod_eligible?: boolean
+  is_returnable?: boolean
+  return_window_days?: number
+  warranty_duration?: string | null
+  warranty_details?: string | null
+  variants?: ProductVariant[]
+  seller_info?: SellerPublicInfo | null
+}
+
+export interface PublicProductsResponse {
+  total: number
+  total_count?: number
+  current_page?: number
+  page_size?: number
+  total_pages?: number
+  products: PublicProduct[]
+}
+
+export interface StorefrontCategory {
+  id: number
+  name: string
+  slug: string
+  image: string
+  description?: string | null
+  product_count?: number
+}
+
+export type ProductSortOption = 'relevance' | 'price_asc' | 'price_desc' | 'newest'
+
+export interface SearchProductsParams {
+  q?: string
+  categoryId?: number
+  minPrice?: number
+  maxPrice?: number
+  inStock?: boolean
+  sellerId?: number
+  sort?: ProductSortOption
+  page?: number
+  limit?: number
+}
+
+export interface SearchProductsResponse {
+  total: number
+  page: number
+  limit: number
+  total_pages: number
+  products: PublicProduct[]
+  original_query?: string
+  normalized_query?: string
+  category_facets?: Record<string, number>
+  search_mode?: 'hybrid' | 'keyword' | 'semantic_fallback' | 'postgresql_fallback' | string
+}

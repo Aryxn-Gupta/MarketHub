@@ -1,0 +1,635 @@
+/* ==========================================================================
+   SellerRegistrationPage.css - Dedicated Seller Registration Flow
+   Supports Light & Dark Modes via MarketHub CSS Custom Properties
+   ========================================================================== */
+
+.seller-reg-page {
+  min-height: 100vh;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  transition: var(--transition-smooth);
+}
+
+/* Header */
+.seller-reg-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0.85rem 1.5rem;
+  backdrop-filter: blur(8px);
+}
+
+.seller-reg-header-inner {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seller-reg-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  text-decoration: none;
+  color: var(--text-primary);
+  font-weight: 800;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.seller-reg-brand-dot {
+  width: 10px;
+  height: 10px;
+  background-color: var(--color-lime);
+  border-radius: 50%;
+  display: inline-block;
+  box-shadow: 0 0 8px rgba(200, 241, 105, 0.6);
+}
+
+.seller-reg-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.seller-reg-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.85rem;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-nav-link:hover {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border-medium);
+}
+
+.seller-reg-login-btn {
+  background-color: var(--bg-muted);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+/* Main Container */
+.seller-reg-main {
+  flex: 1;
+  max-width: 860px;
+  width: 100%;
+  margin: 2rem auto;
+  padding: 0 1.25rem 3rem;
+}
+
+/* Page Intro */
+.seller-reg-intro {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.seller-reg-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--radius-full);
+  background-color: rgba(200, 241, 105, 0.18);
+  border: 1px solid rgba(200, 241, 105, 0.35);
+  color: var(--color-lime-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.75rem;
+}
+
+.seller-reg-title {
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+  margin: 0 0 0.5rem;
+}
+
+.seller-reg-subtitle {
+  font-size: 0.98rem;
+  color: var(--text-muted);
+  max-width: 540px;
+  margin: 0 auto;
+  line-height: 1.5;
+}
+
+/* Step Progress Indicator */
+.seller-reg-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  margin-bottom: 2.25rem;
+  padding: 0 0.5rem;
+}
+
+.seller-reg-stepper::before {
+  content: '';
+  position: absolute;
+  top: 20px;
+  left: 30px;
+  right: 30px;
+  height: 2px;
+  background-color: var(--border-subtle);
+  z-index: 1;
+}
+
+.seller-reg-step-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  z-index: 2;
+  cursor: default;
+}
+
+.seller-reg-step-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 0.95rem;
+  background-color: var(--bg-surface);
+  border: 2px solid var(--border-medium);
+  color: var(--text-muted);
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-step-item.is-active .seller-reg-step-circle {
+  background-color: var(--color-lime);
+  border-color: var(--color-lime);
+  color: var(--text-on-lime);
+  box-shadow: 0 0 0 4px rgba(200, 241, 105, 0.25);
+}
+
+.seller-reg-step-item.is-completed .seller-reg-step-circle {
+  background-color: var(--bg-surface);
+  border-color: var(--color-lime);
+  color: var(--color-lime-text);
+}
+
+.seller-reg-step-label {
+  margin-top: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.seller-reg-step-item.is-active .seller-reg-step-label {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+
+/* Form Card */
+.seller-reg-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 2.25rem;
+  box-shadow: var(--shadow-md);
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-section-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 0.35rem;
+}
+
+.seller-reg-section-desc {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  margin: 0 0 1.75rem;
+}
+
+/* Form Grid & Inputs */
+.seller-reg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1.25rem;
+}
+
+.seller-reg-grid-full {
+  grid-column: 1 / -1;
+}
+
+.seller-reg-field {
+  display: flex;
+  flex-direction: column;
+}
+
+.seller-reg-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 0.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seller-reg-req {
+  color: #EF4444;
+  margin-left: 2px;
+}
+
+.seller-reg-opt {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.seller-reg-input,
+.seller-reg-select,
+.seller-reg-textarea {
+  width: 100%;
+  padding: 0.75rem 0.95rem;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 0.92rem;
+  font-family: inherit;
+  transition: var(--transition-smooth);
+  box-sizing: border-box;
+}
+
+.seller-reg-input:focus,
+.seller-reg-select:focus,
+.seller-reg-textarea:focus {
+  outline: none;
+  border-color: var(--color-lime);
+  background-color: var(--bg-surface);
+  box-shadow: 0 0 0 3px rgba(200, 241, 105, 0.25);
+}
+
+.seller-reg-input.is-error,
+.seller-reg-select.is-error,
+.seller-reg-textarea.is-error {
+  border-color: #EF4444;
+  background-color: rgba(239, 68, 68, 0.04);
+}
+
+.seller-reg-error-msg {
+  color: #EF4444;
+  font-size: 0.76rem;
+  margin-top: 0.35rem;
+  font-weight: 500;
+}
+
+.seller-reg-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 0.35rem;
+}
+
+/* Address toggle checkbox */
+.seller-reg-checkbox-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.75rem 1rem;
+  background-color: var(--bg-primary);
+  border: 1px dashed var(--border-medium);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  margin-bottom: 1.25rem;
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-checkbox-toggle:hover {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--color-lime);
+}
+
+.seller-reg-checkbox-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-lime);
+  cursor: pointer;
+}
+
+/* Category Selection Chips */
+.seller-reg-categories-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+
+.seller-reg-category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-full);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition-smooth);
+  user-select: none;
+}
+
+.seller-reg-category-chip:hover {
+  border-color: var(--color-lime);
+  background-color: var(--bg-surface-hover);
+}
+
+.seller-reg-category-chip.is-selected {
+  background-color: rgba(200, 241, 105, 0.18);
+  border-color: var(--color-lime);
+  color: var(--color-lime-text);
+  font-weight: 700;
+}
+
+/* Review Summary Card in Step 4 */
+.seller-reg-review-summary {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1.25rem 1.5rem;
+  margin-bottom: 1.75rem;
+}
+
+.seller-reg-review-block {
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.seller-reg-review-block:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+.seller-reg-review-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 0.6rem;
+}
+
+.seller-reg-review-edit-btn {
+  background: none;
+  border: none;
+  color: var(--color-lime-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.seller-reg-review-row {
+  display: flex;
+  margin-bottom: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.seller-reg-review-label {
+  width: 140px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.seller-reg-review-val {
+  color: var(--text-primary);
+  font-weight: 600;
+  word-break: break-word;
+}
+
+/* Action Buttons */
+.seller-reg-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 2rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--border-subtle);
+  gap: 1rem;
+}
+
+.seller-reg-actions-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.seller-reg-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.seller-reg-btn-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.35rem;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-btn-save:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+  border-color: var(--color-lime-dark);
+  color: var(--text-primary);
+}
+
+.seller-reg-btn-save:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.seller-reg-btn-prev {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.75rem 1.35rem;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-btn-prev:hover:not(:disabled) {
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+  border-color: var(--border-bold);
+}
+
+.seller-reg-btn-next,
+.seller-reg-btn-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.6rem;
+  background-color: var(--color-lime);
+  border: 1px solid var(--color-lime);
+  border-radius: var(--radius-sm);
+  color: var(--text-on-lime);
+  font-weight: 700;
+  font-size: 0.92rem;
+  cursor: pointer;
+  transition: var(--transition-smooth);
+}
+
+.seller-reg-btn-next:hover:not(:disabled),
+.seller-reg-btn-submit:hover:not(:disabled) {
+  background-color: var(--color-lime-hover);
+  transform: translateY(-1px);
+}
+
+.seller-reg-btn-next:disabled,
+.seller-reg-btn-submit:disabled,
+.seller-reg-btn-prev:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Error Alert */
+.seller-reg-alert-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem 1.25rem;
+  background-color: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-sm);
+  color: #EF4444;
+  margin-bottom: 1.5rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+/* Confirmation Success View */
+.seller-reg-success-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 3rem 2.5rem;
+  max-width: 680px;
+  margin: 0 auto;
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+.seller-reg-success-icon {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 1.5rem;
+  background-color: rgba(200, 241, 105, 0.2);
+  border: 2px solid var(--color-lime);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-lime-text);
+}
+
+.seller-reg-success-title {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 0 0 1rem;
+}
+
+.seller-reg-success-lead {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 0 1.5rem;
+}
+
+.seller-reg-success-body {
+  font-size: 0.94rem;
+  color: var(--text-muted);
+  line-height: 1.65;
+  margin: 0 0 1.25rem;
+  text-align: left;
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1.25rem 1.5rem;
+}
+
+.seller-reg-success-body p {
+  margin: 0 0 0.85rem;
+}
+
+.seller-reg-success-body p:last-child {
+  margin-bottom: 0;
+}
+
+.seller-reg-success-actions {
+  margin-top: 2rem;
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+}
+
+/* Responsive adjustments */
+@media (max-width: 640px) {
+  .seller-reg-grid {
+    grid-template-columns: 1fr;
+  }
+  .seller-reg-stepper .seller-reg-step-label {
+    display: none;
+  }
+  .seller-reg-card {
+    padding: 1.5rem;
+  }
+  .seller-reg-review-row {
+    flex-direction: column;
+  }
+  .seller-reg-review-label {
+    width: 100%;
+    margin-bottom: 0.15rem;
+  }
+}
+

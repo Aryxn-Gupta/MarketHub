@@ -1,0 +1,204 @@
+import type { PublicProduct, StorefrontCategory } from '../../types/product'
+import { ProductCard } from '../ProductCard'
+
+interface FeaturedProductsSectionProps {
+  products: PublicProduct[]
+  displayedProducts: PublicProduct[]
+  categories: StorefrontCategory[]
+  selectedCategoryId: number | 'ALL'
+  isLoading: boolean
+  error: string | null
+  activeCategory: StorefrontCategory | null
+  onFilterCategory: (categoryId: number | 'ALL') => void
+  onSelectProduct: (product: PublicProduct) => void
+  onSelectCategory: (category: StorefrontCategory) => void
+  onRetry: () => void
+  onAddToCart?: (product: PublicProduct, message: string) => void
+  title?: string
+  subtitle?: string
+}
+
+export function FeaturedProductsSection({
+  products,
+  displayedProducts,
+  categories,
+  selectedCategoryId,
+  isLoading,
+  error,
+  activeCategory,
+  onFilterCategory,
+  onSelectProduct,
+  onSelectCategory,
+  onRetry,
+  onAddToCart,
+  title,
+  subtitle,
+}: FeaturedProductsSectionProps) {
+  return (
+    <section id="products" className="homepage-section section-featured">
+      <div className="container">
+        <div className="homepage-section-header">
+          <div className="section-eyebrow-wrapper">
+            <span className="section-eyebrow-pill section-eyebrow-purple">CURATED CATALOG</span>
+          </div>
+          <div className="section-header-row">
+            <div>
+              <h2 className="homepage-section-title">
+                {title || (
+                  <>
+                    Featured <span className="title-highlight-purple">Products</span>
+                  </>
+                )}
+              </h2>
+              <p className="homepage-section-subtitle">
+                {subtitle || 'Explore handpicked artisan designs and curated goods directly from community makers'}
+              </p>
+            </div>
+            {!isLoading && !error && (
+              <span className="section-meta-count">
+                {displayedProducts.length} {displayedProducts.length === 1 ? 'Item' : 'Items'} Available
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Category Filter Pills */}
+        {!isLoading && !error && products.length > 0 && (
+          <div className="product-filter-container">
+            <div className="product-filter-pills" role="tablist" aria-label="Filter products by category">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedCategoryId === 'ALL'}
+                className={`product-filter-pill ${selectedCategoryId === 'ALL' ? 'active' : ''}`}
+                onClick={() => onFilterCategory('ALL')}
+              >
+                All Products ({products.length})
+              </button>
+              {categories.map((category) => {
+                const isActive = selectedCategoryId === category.id
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`product-filter-pill ${isActive ? 'active' : ''}`}
+                    onClick={() => onFilterCategory(category.id)}
+                  >
+                    {category.name}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Loading Skeletons */}
+        {isLoading ? (
+          <div className="products-grid" aria-label="Loading products">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              <article key={n} className="product-card" style={{ pointerEvents: 'none' }}>
+                <div className="product-skeleton-image" />
+                <div className="product-body">
+                  <div className="product-skeleton-tag" />
+                  <div className="product-skeleton-title" />
+                  <div className="product-skeleton-title-2" />
+                  <div className="product-skeleton-footer">
+                    <div className="product-skeleton-price" />
+                    <div className="product-skeleton-badge" />
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="products-state-card" role="alert">
+            <div className="products-state-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <h3 className="products-state-title">Unable to Load Products</h3>
+            <p className="products-state-desc">{error}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="btn-primary"
+              style={{ padding: '0.65rem 1.6rem', fontSize: '0.92rem' }}
+            >
+              Retry Loading
+            </button>
+          </div>
+        ) : products.length === 0 ? (
+          <div className="products-state-card">
+            <div className="products-state-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+                <line x1="3" y1="6" x2="21" y2="6" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
+              </svg>
+            </div>
+            <h3 className="products-state-title">No Products Published Yet</h3>
+            <p className="products-state-desc">
+              Our approved merchants are preparing their collections. Check back soon or explore our departments!
+            </p>
+          </div>
+        ) : displayedProducts.length === 0 ? (
+          <div className="products-state-card">
+            <div className="products-state-icon" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                <line x1="7" y1="7" x2="7.01" y2="7" />
+              </svg>
+            </div>
+            <h3 className="products-state-title">
+              No products in &ldquo;{activeCategory?.name || 'this category'}&rdquo;
+            </h3>
+            <p className="products-state-desc">
+              There are currently no items listed under this department. Check out our other collections or view all products.
+            </p>
+            <button
+              type="button"
+              onClick={() => onFilterCategory('ALL')}
+              className="btn-primary"
+              style={{ marginTop: '1.25rem', padding: '0.65rem 1.6rem', fontSize: '0.92rem' }}
+            >
+              View All Products
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="products-grid" role="region" aria-label="Featured products">
+              {displayedProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onSelectProduct={onSelectProduct}
+                  onAddToCart={onAddToCart}
+                  showQuickAdd={true}
+                />
+              ))}
+            </div>
+
+            {selectedCategoryId !== 'ALL' && activeCategory && (
+              <div style={{ textAlign: 'center', marginTop: '2.5rem' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onSelectCategory(activeCategory)}
+                  style={{ padding: '0.75rem 2rem', fontSize: '0.95rem' }}
+                >
+                  Browse Full {activeCategory.name} Department →
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  )
+}
+

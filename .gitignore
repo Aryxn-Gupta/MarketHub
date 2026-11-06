@@ -22,3 +22,50 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+
+
+# Backend environment and secrets
+backend/.env
+backend/.venv/
+backend/__pycache__/
+backend/uploads/*
+!backend/uploads/products/
+!backend/uploads/products/.gitkeep
+
+
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+backend/.venv/
+
+# Database files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.dump
+
+# User uploaded/private files
+backend/private_uploads/
+backend/uploads/*
+!backend/uploads/products/
+!backend/uploads/products/.gitkeep
+
+# Backups and temporary files
+backups/
+scratch/
+backend/scratch/
+
+# Logs
+*.log

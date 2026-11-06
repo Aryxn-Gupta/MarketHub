@@ -1,0 +1,51 @@
+/* ==========================================================================
+   MarketHub - ThemeToggle Component Styles
+   ========================================================================== */
+
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-full, 9999px);
+  background-color: var(--bg-surface-hover, #F1F3F5);
+  color: var(--text-primary, #1A1D1F);
+  border: 1px solid var(--border-medium, rgba(0, 0, 0, 0.12));
+  cursor: pointer;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 0;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.theme-toggle-btn:hover {
+  background-color: var(--color-lime, #C8F169);
+  color: #121312;
+  border-color: var(--color-lime, #C8F169);
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(200, 241, 105, 0.35);
+}
+
+.theme-toggle-btn:active {
+  transform: translateY(0);
+}
+
+.theme-toggle-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.theme-toggle-btn:hover .theme-toggle-icon {
+  transform: rotate(20deg) scale(1.1);
+}
+
+/* Dashboard specific variant if needed */
+.theme-toggle-dashboard {
+  width: 36px;
+  height: 36px;
+}

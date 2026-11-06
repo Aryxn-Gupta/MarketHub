@@ -1,0 +1,145 @@
+/* ==========================================================================
+   MarketHub - Design Tokens & Theme Variables
+   Default Clean Light Mode + Global Charcoal Dark Mode
+   ========================================================================== */
+
+:root {
+  /* Brand Accent Tokens - Gen-Z Electric Palette */
+  --color-lime: #C8F169;
+  --color-lime-hover: #b2dd53;
+  --color-lime-text: #15803D;    /* Accessible high-contrast green text in Light Mode */
+  --color-purple: #7C3AED;       /* Electric Purple */
+  --color-purple-hover: #6D28D9;
+  --color-purple-light: rgba(124, 58, 237, 0.08);
+  --color-purple-text: #6D28D9;
+  --color-coral: #FF5E62;        /* Vibrant Coral */
+  --color-coral-hover: #E0484C;
+  --color-coral-light: rgba(255, 94, 98, 0.08);
+  --color-pink: #F2A6B3;
+  --color-pink-hover: #e593a1;
+
+  /* Default Light Mode Palette - Warm Editorial Off-White */
+  --bg-primary: #FAF9F5;         /* Warm off-white editorial background */
+  --bg-secondary: #FFFFFF;       /* Crisp white topbar & sidebar */
+  --bg-surface: #FFFFFF;         /* White cards, tables, modals */
+  --bg-surface-hover: #F4F2EC;   /* Subtle warm hover state */
+  --bg-muted: #EDEBE4;           /* Subtle tags & input fills */
+  --bg-card: #FFFFFF;            /* Card backgrounds */
+  --bg-hover: #F4F2EC;           /* Hover backgrounds */
+  --bg-elevated: #FFFFFF;        /* Elevated modals / drawers */
+  
+  --text-primary: #1A1D1F;       /* Crisp readable dark text */
+  --text-secondary: #4A5056;     /* Secondary subheaders */
+  --text-muted: #6C727A;         /* Muted labels & captions */
+  --text-on-lime: #121312;       /* ALWAYS dark text on lime for high contrast */
+
+  --border-subtle: rgba(0, 0, 0, 0.08); /* 1px subtle divider */
+  --border-medium: rgba(0, 0, 0, 0.16); /* Standard card border */
+  --border-bold: #1A1D1F;        /* Bold borders & outlines */
+  --border-color: rgba(0, 0, 0, 0.08); /* Generic border compatibility alias */
+
+  /* Input fields */
+  --input-bg: #FFFFFF;
+  --input-border: rgba(0, 0, 0, 0.16);
+  --input-focus: #C8F169;
+
+  /* Semantic Status Tokens (Light Mode - high contrast accessible colors) */
+  --status-success-bg: rgba(16, 185, 129, 0.14);
+  --status-success-text: #059669;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-text: #D97706;
+  --status-danger-bg: rgba(239, 68, 68, 0.14);
+  --status-danger-text: #DC2626;
+  --status-info-bg: rgba(59, 130, 246, 0.14);
+  --status-info-text: #2563EB;
+
+  /* Elevation Shadows */
+  --shadow-sm: 0 1px 3px rgba(20, 23, 22, 0.04), 0 1px 2px rgba(20, 23, 22, 0.02);
+  --shadow-md: 0 4px 16px rgba(20, 23, 22, 0.06), 0 2px 6px rgba(20, 23, 22, 0.03);
+  --shadow-lg: 0 14px 34px rgba(20, 23, 22, 0.09);
+  --shadow-card: 0 3px 14px rgba(20, 23, 22, 0.04);
+  --shadow-card-hover: 0 12px 30px rgba(20, 23, 22, 0.08);
+  --shadow-solid: 3px 3px 0px #1A1D1F;
+  --shadow-solid-hover: 5px 5px 0px #1A1D1F;
+
+  /* Compatibility Aliases for Storefront & Shared Components */
+  --color-cream: var(--bg-primary);
+  --color-dark: var(--text-primary);
+  --color-white: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-hover);
+  --color-border: var(--border-subtle);
+  --color-border-bold: var(--border-bold);
+  --color-text-muted: var(--text-muted);
+
+  /* Radii & Transitions */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 9999px;
+  --transition-smooth: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ==========================================================================
+   Global Dark Mode Override
+   ========================================================================== */
+[data-theme="dark"] {
+  /* Coordinated Charcoal Dark Mode Palette */
+  --bg-primary: #121312;         /* Deep rich charcoal page background */
+  --bg-secondary: #181917;       /* Dark sidebar / topbar */
+  --bg-surface: #1E201D;         /* Dark card & modal surface */
+  --bg-surface-hover: #262925;   /* Dark hover state */
+  --bg-muted: #2A2D28;           /* Muted input fills & tags */
+  --bg-card: #1E201D;            /* Dark card backgrounds */
+  --bg-hover: #262925;           /* Dark hover backgrounds */
+  --bg-elevated: #242723;        /* Elevated modals / drawers */
+
+  --text-primary: #F7F5EF;       /* High-contrast light text */
+  --text-secondary: #C2C5BC;     /* Medium-contrast secondary text */
+  --text-muted: #8D9088;         /* Subdued captions & metadata */
+  --text-on-lime: #121312;       /* ALWAYS dark text on lime for high contrast */
+  --color-lime-text: #C8F169;    /* Bright lime text in Dark Mode */
+  --color-purple: #9D7BFF;       /* Bright electric purple in Dark Mode */
+  --color-purple-hover: #8B5CF6;
+  --color-purple-light: rgba(157, 123, 255, 0.16);
+  --color-purple-text: #C4B5FD;
+  --color-coral: #FF7675;        /* Bright coral in Dark Mode */
+  --color-coral-hover: #FF5E62;
+  --color-coral-light: rgba(255, 118, 117, 0.16);
+
+  --border-subtle: rgba(247, 245, 239, 0.09);
+  --border-medium: rgba(247, 245, 239, 0.18);
+  --border-bold: rgba(247, 245, 239, 0.32);
+  --border-color: rgba(247, 245, 239, 0.09); /* Generic border compatibility alias */
+
+  /* Input fields */
+  --input-bg: #181917;
+  --input-border: rgba(247, 245, 239, 0.18);
+  --input-focus: #C8F169;
+
+  /* Semantic Status Tokens (Dark Mode - bright vivid readable text on dark tint) */
+  --status-success-bg: rgba(52, 211, 153, 0.2);
+  --status-success-text: #34D399;
+  --status-warning-bg: rgba(251, 191, 36, 0.2);
+  --status-warning-text: #FBBF24;
+  --status-danger-bg: rgba(248, 113, 113, 0.2);
+  --status-danger-text: #F87171;
+  --status-info-bg: rgba(96, 165, 250, 0.2);
+  --status-info-text: #60A5FA;
+
+  /* Shadows (dark ambient shadows, NO solid white blocks!) */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 12px 30px rgba(0, 0, 0, 0.6);
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-solid: 3px 3px 0px rgba(0, 0, 0, 0.6);
+  --shadow-solid-hover: 5px 5px 0px rgba(0, 0, 0, 0.8);
+
+  /* Compatibility Aliases for Storefront & Shared Components */
+  --color-cream: var(--bg-primary);
+  --color-dark: var(--text-primary);
+  --color-white: var(--bg-surface);
+  --color-surface-muted: var(--bg-surface-hover);
+  --color-border: var(--border-subtle);
+  --color-border-bold: var(--color-lime);
+  --color-text-muted: var(--text-muted);
+}

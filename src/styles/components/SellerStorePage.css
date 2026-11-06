@@ -1,0 +1,232 @@
+/* MarketHub Boutique Seller Store Page */
+
+.store-page {
+  min-height: 100vh;
+  background: var(--bg-primary, #F8F9FA);
+  color: var(--text-primary, #1A1D1F);
+  padding-bottom: 5rem;
+}
+
+.store-banner {
+  height: 240px;
+  background-size: cover;
+  background-position: center;
+  background-color: var(--bg-muted, #E9ECEF);
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+}
+
+.store-banner-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(248, 249, 250, 0.1) 0%, rgba(248, 249, 250, 0.9) 100%);
+}
+
+[data-theme="dark"] .store-banner-overlay {
+  background: linear-gradient(180deg, rgba(18, 19, 18, 0.1) 0%, rgba(18, 19, 18, 0.9) 100%);
+}
+
+.store-header-container {
+  position: relative;
+  z-index: 2;
+  margin-top: -60px;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+}
+
+.store-header-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.75rem;
+  flex-wrap: wrap;
+}
+
+.store-logo-wrapper {
+  width: 110px;
+  height: 110px;
+  border-radius: 18px;
+  border: 4px solid var(--bg-surface, #FFFFFF);
+  box-shadow: var(--shadow-md, 0 10px 25px rgba(0, 0, 0, 0.1));
+  background: var(--bg-surface-hover, #F1F3F5);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-theme="dark"] .store-logo-wrapper {
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+}
+
+.store-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.store-logo-placeholder {
+  font-size: 2.5rem;
+}
+
+.store-info-content {
+  flex: 1;
+  min-width: 260px;
+}
+
+.store-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.store-name {
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  margin: 0;
+  color: var(--text-primary, #1A1D1F);
+}
+
+.store-verified-pill {
+  background: rgba(200, 241, 105, 0.2);
+  color: var(--color-lime-text, #15803D);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+[data-theme="dark"] .store-verified-pill {
+  color: var(--color-lime, #C8F169);
+}
+
+.store-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  font-size: 0.88rem;
+  color: var(--text-muted, #6C727A);
+  margin-bottom: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.store-desc {
+  font-size: 0.95rem;
+  color: var(--text-secondary, #4A5056);
+  max-width: 780px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.store-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 2rem 0 1.5rem;
+  flex-wrap: wrap;
+}
+
+.store-category-pills {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.store-cat-pill {
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border-medium, rgba(0, 0, 0, 0.15));
+  color: var(--text-secondary, #4A5056);
+  padding: 0.45rem 1rem;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.store-cat-pill:hover,
+.store-cat-pill.is-active {
+  background: var(--color-lime, #C8F169);
+  color: var(--text-on-lime, #121312);
+  border-color: var(--color-lime, #C8F169);
+}
+
+.store-products-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 1.5rem;
+}
+
+.store-product-card {
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+
+.store-product-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--color-lime, #C8F169);
+  box-shadow: var(--shadow-md);
+}
+
+.store-product-img-box {
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--bg-muted, #E9ECEF);
+  overflow: hidden;
+  position: relative;
+}
+
+.store-product-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s ease;
+}
+
+.store-product-card:hover .store-product-img {
+  transform: scale(1.04);
+}
+
+.store-product-info {
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.store-product-name {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary, #1A1D1F);
+  margin-bottom: 0.4rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.store-product-price {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--color-lime-text, #15803D);
+  margin-top: auto;
+}
+
+[data-theme="dark"] .store-product-price {
+  color: var(--color-lime, #C8F169);
+}
