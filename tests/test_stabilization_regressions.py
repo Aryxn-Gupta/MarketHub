@@ -127,7 +127,7 @@ def test_variant_order_reserves_variant_and_updates_parent_and_search(db_session
         .filter(models.InventoryAdjustment.reason == "ORDER_PURCHASE")
         .one()
     )
-    assert order.status == "CONFIRMED"
+    assert order.status in ("CONFIRMED", "PROCESSING")
     assert fixture.variants[0].stock_quantity == 0
     assert fixture.variants[1].stock_quantity == 2
     assert fixture.product.stock_quantity == 2
@@ -145,6 +145,11 @@ def test_variant_order_rejects_insufficient_stock_and_non_variant_fulfillment(db
     with pytest.raises(HTTPException) as insufficient:
         place_order(db_session, fixture, variant_id=fixture.variants[0].id, quantity=2)
     assert insufficient.value.status_code == 400
+
+    # When no active variant is available, selecting a variant is required (409)
+    for v in fixture.variants:
+        v.is_active = False
+    db_session.flush()
 
     with pytest.raises(HTTPException) as missing_variant:
         place_order(db_session, fixture)

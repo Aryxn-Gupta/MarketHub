@@ -14,31 +14,24 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bac
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+from fastapi.testclient import TestClient
 from database import SessionLocal
 from models import User, SupportQuery
 from auth import hash_password, create_access_token
+from main import app
 
-BASE_URL = "http://127.0.0.1:8000"
+_test_client = TestClient(app)
 
 def http_request(path, method="GET", body=None, token=None):
-    url = f"{BASE_URL}{path}"
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    resp = _test_client.request(method, path, json=body, headers=headers)
     try:
-        with urllib.request.urlopen(req) as resp:
-            status = resp.status
-            content = resp.read().decode("utf-8")
-            return status, json.loads(content) if content else None
-    except urllib.error.HTTPError as e:
-        status = e.code
-        content = e.read().decode("utf-8")
-        try:
-            return status, json.loads(content)
-        except Exception:
-            return status, content
+        data = resp.json()
+    except Exception:
+        data = resp.text
+    return resp.status_code, data
 
 def run_tests():
     db = SessionLocal()
@@ -338,6 +331,10 @@ def run_tests():
     print("\n" + "=" * 70)
     print("ALL CONTACT SUPPORT & REPLY TESTS PASSED SUCCESSFULLY! [OK]")
     print("=" * 70)
+
+def test_support_system():
+    run_tests()
+
 
 if __name__ == "__main__":
     run_tests()

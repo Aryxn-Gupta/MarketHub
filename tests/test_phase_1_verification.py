@@ -275,6 +275,7 @@ def test_task4_alembic_migrations():
             "0011_customer_support_system",
             "0012_admin_controls",
             "0013_seller_review_replies",
+            "0014_homepage_management",
             "ada6ba64881e",
         ], f"Expected valid alembic revision, got {current_rev}"
     finally:

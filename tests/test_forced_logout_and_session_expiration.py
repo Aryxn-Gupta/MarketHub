@@ -192,5 +192,9 @@ def run_tests():
         db.close()
 
 
+def test_forced_logout_and_session_expiration():
+    run_tests()
+
+
 if __name__ == "__main__":
     run_tests()

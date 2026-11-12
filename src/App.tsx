@@ -36,30 +36,30 @@ import type { HomepageConfig, HomepageSection } from './types/homepage'
 import './styles/components/Homepage.css'
 
 const AdminDashboard = lazy(() =>
-  import('./components/admin/AdminDashboard').then((module) => ({ default: module.AdminDashboard }))
+  import('./pages/admin/AdminDashboardPage').then((module) => ({ default: module.AdminDashboardPage }))
 )
 const SellerDashboard = lazy(() =>
-  import('./components/seller/SellerDashboard').then((module) => ({ default: module.SellerDashboard }))
+  import('./pages/seller/SellerDashboardPage').then((module) => ({ default: module.SellerDashboardPage }))
 )
 const SellerRegistrationPage = lazy(() =>
-  import('./components/seller/SellerRegistrationPage').then((module) => ({
+  import('./pages/seller/SellerRegistrationPage').then((module) => ({
     default: module.SellerRegistrationPage,
   }))
 )
 const SearchResultsPage = lazy(() =>
-  import('./components/SearchResultsPage').then((module) => ({ default: module.SearchResultsPage }))
+  import('./pages/buyer/SearchResultsPage').then((module) => ({ default: module.SearchResultsPage }))
 )
 const CategoryPage = lazy(() =>
-  import('./components/CategoryPage').then((module) => ({ default: module.CategoryPage }))
+  import('./pages/buyer/CategoryPage').then((module) => ({ default: module.CategoryPage }))
 )
 const ProductDetailPage = lazy(() =>
-  import('./components/ProductDetailPage').then((module) => ({ default: module.ProductDetailPage }))
+  import('./pages/buyer/ProductDetailPage').then((module) => ({ default: module.ProductDetailPage }))
 )
 const SellerStorePage = lazy(() =>
-  import('./components/store/SellerStorePage').then((module) => ({ default: module.SellerStorePage }))
+  import('./pages/store/SellerStorePage').then((module) => ({ default: module.SellerStorePage }))
 )
 const WishlistPage = lazy(() =>
-  import('./components/WishlistPage').then((module) => ({ default: module.WishlistPage }))
+  import('./pages/buyer/WishlistPage').then((module) => ({ default: module.WishlistPage }))
 )
 
 function RouteLoadingFallback() {

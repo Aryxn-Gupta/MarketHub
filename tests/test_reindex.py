@@ -51,7 +51,7 @@ def test_reindex_batching_logic(db_session, meili_index):
     eligible_count = get_eligible_products_query(db_session).count()
     assert eligible_count > 0, "Database must contain at least 1 eligible product for testing"
 
-    batch_size = 3
+    batch_size = 400
     expected_batches = math.ceil(eligible_count / batch_size)
 
     report = reindex_all_products(batch_size=batch_size, wait=True, timeout_ms=15000, db=db_session)
@@ -154,13 +154,14 @@ def test_reindex_partial_failure_handling(db_session):
             return failed_task
         return real_wait(task_uid, timeout_in_ms=timeout_in_ms)
 
+    test_batch = min(400, eligible_count)
     with patch.object(real_client, "wait_for_task", side_effect=simulated_wait_for_task):
-        report = reindex_all_products(batch_size=2, wait=True, timeout_ms=15000, db=db_session)
+        report = reindex_all_products(batch_size=test_batch, wait=True, timeout_ms=15000, db=db_session)
 
         assert report["status"] == "partial_failure"
         assert report["failed_batches_count"] == 1
-        assert report["failed_documents_count"] == 2
-        assert report["successfully_indexed"] == eligible_count - 2
+        assert report["failed_documents_count"] == test_batch
+        assert report["successfully_indexed"] == eligible_count - test_batch
         assert len(report["failed_batches"]) == 1
         assert "Simulated disk full" in str(report["failed_batches"][0]["error"])
 

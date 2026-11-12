@@ -152,5 +152,9 @@ def run_tests():
         db.close()
 
 
+def test_tab_navigation_and_logout_isolation():
+    run_tests()
+
+
 if __name__ == "__main__":
     run_tests()

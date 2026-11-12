@@ -92,6 +92,14 @@ def category_test_data():
     db.refresh(empty_cat)
     db.refresh(populated_cat)
 
+    seller_app = models.SellerApplication(
+        user_id=seller.id,
+        shop_name=f"Shop {suffix}",
+        status="APPROVED",
+    )
+    db.add(seller_app)
+    db.commit()
+
     # 2 Products in populated_cat
     p1 = models.Product(
         seller_id=seller.id,

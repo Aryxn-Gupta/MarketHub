@@ -323,5 +323,9 @@ def run_rejected_seller_tests():
         db.close()
 
 
+def test_complete_rejected_seller_flow():
+    run_rejected_seller_tests()
+
+
 if __name__ == "__main__":
     run_rejected_seller_tests()
