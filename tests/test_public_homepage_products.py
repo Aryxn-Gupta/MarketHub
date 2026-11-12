@@ -151,7 +151,7 @@ def run_tests():
         assert "seller_email" not in item
         assert "hashed_password" not in item
         assert "pickup_address" not in item
-        print(f"[PASS] Criterion 2 & 3: Public API returns eligible product with image, name, price, stock ({item['name']} - ${item['price']})")
+        print(f"[PASS] Criterion 2 & 3: Public API returns eligible product with image, name, price, stock ({item['name']} - ₹{item['price']})")
 
         # ---------------------------------------------------------------------
         # Criterion 4: Inactive and admin-suspended products are not shown

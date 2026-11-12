@@ -11,7 +11,7 @@ Features:
 - Distributes products evenly across approved sellers.
 - Validates against existing categories (IDs 1-5).
 - Enforces unique SKUs (e.g. MKTHUB-ELEC-0001) and realistic names, descriptions,
-  prices ($12.99 - $1,999.00), and stock levels (8 - 100).
+  prices (₹12.99 - ₹1,999.00), and stock levels (8 - 100).
 - Sets is_active=True and moderation_status='APPROVED' for marketplace eligibility.
 - Uses high-quality, verified Unsplash image URLs per category.
 - Bulk inserts in configurable batches (default: 100) with safe transactional commits.
@@ -494,7 +494,7 @@ def print_summary(report: dict[str, Any]) -> None:
                 f"  [{sample['sku']}] {sample['name'][:35]:<35} | "
                 f"Cat: {sample['category'][:15]:<15} | "
                 f"Seller: {sample['seller_id']} | "
-                f"Price: ${sample['price']} | Stock: {sample['stock']}"
+                f"Price: ₹{sample['price']} | Stock: {sample['stock']}"
             )
     print("=" * 70)
 

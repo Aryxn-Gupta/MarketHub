@@ -10,6 +10,7 @@ import type {
 import { addressService } from '../../services/addressService'
 import { orderService } from '../../services/orderService'
 import { cartService } from '../../services/cartService'
+import { formatPrice } from '../../utils/currency'
 import '../../styles/components/CheckoutModal.css'
 
 interface CheckoutModalProps {
@@ -191,7 +192,7 @@ export function CheckoutModal({
               {placedOrder.payment_method === 'COD'
                 ? 'Payment due on delivery'
                 : 'Payment pending — no payment was collected, and the order will not be dispatched until payment is verified'}
-              : <strong>${placedOrder.total_amount.toFixed(2)}</strong>
+              : <strong>{formatPrice(placedOrder.total_amount)}</strong>
             </p>
 
             <div className="checkout-success-actions">
@@ -467,7 +468,7 @@ export function CheckoutModal({
                 Calculating boutique line items and shipping...
               </div>
             ) : summaryError ? (
-              <div style={{ color: '#EF4444', fontSize: '0.88rem' }}>{summaryError}</div>
+              <div style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.88rem' }}>{summaryError}</div>
             ) : summary ? (
               <div>
                 {summary.groups.map((grp) => (
@@ -475,7 +476,7 @@ export function CheckoutModal({
                     <div className="checkout-seller-group-header">
                       <span>Merchant: <strong>{grp.store_name}</strong></span>
                       <span style={{ fontSize: '0.78rem', color: 'var(--color-lime-text)' }}>
-                        Subtotal: ${grp.group_subtotal.toFixed(2)}
+                        Subtotal: {formatPrice(grp.group_subtotal)}
                       </span>
                     </div>
                     {grp.items.map((it) => (
@@ -488,7 +489,7 @@ export function CheckoutModal({
                           <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>× {it.quantity}</span>
                         </div>
                         <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                          ${(it.unit_price * it.quantity).toFixed(2)}
+                          {formatPrice(it.unit_price * it.quantity)}
                         </span>
                       </div>
                     ))}
@@ -567,10 +568,10 @@ export function CheckoutModal({
         <div className="checkout-footer">
           <div className="checkout-summary-breakdown">
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Subtotal: <strong>${summary ? summary.subtotal.toFixed(2) : '0.00'}</strong> • Shipping: <strong>${summary ? summary.shipping_fee.toFixed(2) : '0.00'}</strong>
+              Subtotal: <strong>{formatPrice(summary?.subtotal ?? 0)}</strong> • Shipping: <strong>{formatPrice(summary?.shipping_fee ?? 0)}</strong>
             </div>
             <div className="checkout-summary-total">
-              Total: ${summary ? summary.total.toFixed(2) : '0.00'}
+              Total: {formatPrice(summary?.total ?? 0)}
             </div>
           </div>
 
@@ -584,7 +585,7 @@ export function CheckoutModal({
               <span>Securing Order...</span>
             ) : (
               <>
-                <span>Place Order (${summary ? summary.total.toFixed(2) : '0.00'})</span>
+                <span>Place Order ({formatPrice(summary?.total ?? 0)})</span>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <path d="m9 18 6-6-6-6" />
                 </svg>

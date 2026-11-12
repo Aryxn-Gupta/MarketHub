@@ -252,7 +252,7 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
                     </button>
                   </div>
                   {replyError && replyError.id === inq.id && (
-                    <div style={{ color: '#F87171', fontSize: '0.82rem', marginTop: '0.4rem' }}>
+                    <div style={{ color: 'var(--status-danger-text, #F87171)', fontSize: '0.82rem', marginTop: '0.4rem' }}>
                       {replyError.msg}
                     </div>
                   )}

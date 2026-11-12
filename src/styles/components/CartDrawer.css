@@ -273,6 +273,14 @@
   background: rgba(239, 68, 68, 0.12);
 }
 
+[data-theme="dark"] .cart-item-remove-btn {
+  color: #F87171;
+}
+
+[data-theme="dark"] .cart-item-remove-btn:hover {
+  background: rgba(248, 113, 113, 0.16);
+}
+
 .cart-drawer-footer {
   padding: 1.25rem 1.5rem;
   border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
@@ -343,4 +351,9 @@
 .cart-btn-clear:hover {
   color: #EF4444;
   border-color: rgba(239, 68, 68, 0.4);
+}
+
+[data-theme="dark"] .cart-btn-clear:hover {
+  color: #F87171;
+  border-color: rgba(248, 113, 113, 0.4);
 }

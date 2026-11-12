@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { OrderResponse } from '../../types/order'
 import * as adminService from '../../services/adminService'
+import { formatPrice } from '../../utils/currency'
 
 const PAGE_SIZE = 20
 
@@ -10,7 +11,7 @@ function formatDate(value: string): string {
 }
 
 function formatMoney(value: number): string {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(value)
+  return formatPrice(value)
 }
 
 export function AdminOrdersTab() {

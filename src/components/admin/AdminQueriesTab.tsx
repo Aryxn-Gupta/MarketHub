@@ -453,7 +453,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
           <div className="admin-state-box">
             <div
               className="admin-state-icon"
-              style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}
+              style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #EF4444)' }}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="10" />

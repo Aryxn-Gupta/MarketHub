@@ -21,7 +21,7 @@ async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> 
   return res.json()
 }
 
-export async function getPublicStoreProfile(sellerId: number): Promise<PublicStoreProfile> {
+export async function getPublicStoreProfile(sellerId: number | string): Promise<PublicStoreProfile> {
   const res = await fetch(STORE_ENDPOINTS.PUBLIC_PROFILE(sellerId))
   if (!res.ok) {
     throw new Error('Merchant store not found or unavailable')

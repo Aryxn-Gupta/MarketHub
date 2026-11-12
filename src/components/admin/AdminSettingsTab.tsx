@@ -173,7 +173,7 @@ export function AdminSettingsTab() {
             <div className="admin-state-box">
               <div
                 className="admin-state-icon"
-                style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}
+                style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #EF4444)' }}
               >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10" />
@@ -256,7 +256,7 @@ export function AdminSettingsTab() {
                               autoFocus
                             />
                             {editError && (
-                              <div style={{ color: '#EF4444', fontSize: '0.75rem', marginTop: '0.25rem' }}>
+                              <div style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.75rem', marginTop: '0.25rem' }}>
                                 {editError}
                               </div>
                             )}
@@ -336,7 +336,7 @@ export function AdminSettingsTab() {
       {pendingSave && (
         <div
           className="admin-seller-modal-backdrop"
-          style={{ zIndex: 1200, backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
+          style={{ zIndex: 1200, backgroundColor: 'var(--modal-overlay, rgba(0, 0, 0, 0.65))' }}
           role="presentation"
         >
           <div

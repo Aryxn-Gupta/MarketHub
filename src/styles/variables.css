@@ -42,6 +42,77 @@
   --input-bg: #FFFFFF;
   --input-border: rgba(0, 0, 0, 0.16);
   --input-focus: #C8F169;
+  --input-text: #1A1D1F;
+  --input-placeholder: #8D9088;
+  --input-disabled-bg: #F4F2EC;
+
+  /* Modals & Drawers */
+  --modal-bg: #FFFFFF;
+  --modal-overlay: rgba(18, 19, 18, 0.65);
+  --modal-border: rgba(0, 0, 0, 0.12);
+  --modal-header-bg: #FFFFFF;
+  --drawer-bg: #FFFFFF;
+  --drawer-border: rgba(0, 0, 0, 0.12);
+
+  /* Tables */
+  --table-header-bg: #F8FAFC;
+  --table-header-text: #475569;
+  --table-row-hover: #F1F5F9;
+  --table-row-alt: #FAFAFA;
+  --table-border: rgba(0, 0, 0, 0.08);
+
+  /* Charts */
+  --chart-grid: rgba(0, 0, 0, 0.07);
+  --chart-axis-text: #64748B;
+  --chart-bar-bg: rgba(59, 130, 246, 0.15);
+  --chart-tooltip-bg: #0F172A;
+  --chart-tooltip-text: #FFFFFF;
+
+  /* Badges & Pills */
+  --badge-neutral-bg: #EDEBE4;
+  --badge-neutral-text: #4A5056;
+  --badge-neutral-border: rgba(0, 0, 0, 0.08);
+
+  /* Admin Workspace Tokens (Light Mode Defaults) */
+  --admin-page-bg: #F8FAFC;
+  --admin-sidebar-bg: #0F172A;
+  --admin-sidebar-border: #1E293B;
+  --admin-sidebar-text: #94A3B8;
+  --admin-sidebar-text-hover: #F8FAFC;
+  --admin-sidebar-active-bg: #1E293B;
+  --admin-sidebar-active-text: #FFFFFF;
+  --admin-sidebar-active-border: #3B82F6;
+  --admin-sidebar-group-title: #64748B;
+  --admin-topbar-bg: #FFFFFF;
+  --admin-topbar-border: #E2E8F0;
+  --admin-surface-bg: #FFFFFF;
+  --admin-surface-hover: #F1F5F9;
+  --admin-border-subtle: #E2E8F0;
+  --admin-border-medium: #CBD5E1;
+  --admin-text-primary: #0F172A;
+  --admin-text-secondary: #475569;
+  --admin-text-muted: #64748B;
+  --admin-primary: #2563EB;
+
+  /* Seller Workspace Tokens (Light Mode Defaults) */
+  --seller-page-bg: #F8FAFC;
+  --seller-sidebar-bg: #FFFFFF;
+  --seller-sidebar-border: #E2E8F0;
+  --seller-sidebar-text: #475569;
+  --seller-sidebar-text-hover: #0F172A;
+  --seller-sidebar-active-bg: #0F172A;
+  --seller-sidebar-active-text: #FFFFFF;
+  --seller-topbar-bg: #FFFFFF;
+  --seller-topbar-border: #E2E8F0;
+  --seller-surface-bg: #FFFFFF;
+  --seller-surface-hover: #F1F5F9;
+  --seller-border-subtle: #E2E8F0;
+  --seller-text-primary: #0F172A;
+  --seller-text-secondary: #475569;
+  --seller-text-muted: #64748B;
+  --seller-primary-btn-bg: #0F172A;
+  --seller-primary-btn-hover: #1E293B;
+  --seller-primary-btn-text: #FFFFFF;
 
   /* Semantic Status Tokens (Light Mode - high contrast accessible colors) */
   --status-success-bg: rgba(16, 185, 129, 0.14);
@@ -115,6 +186,77 @@
   --input-bg: #181917;
   --input-border: rgba(247, 245, 239, 0.18);
   --input-focus: #C8F169;
+  --input-text: #F7F5EF;
+  --input-placeholder: #6E726A;
+  --input-disabled-bg: #222521;
+
+  /* Modals & Drawers */
+  --modal-bg: #1E201D;
+  --modal-overlay: rgba(0, 0, 0, 0.78);
+  --modal-border: rgba(247, 245, 239, 0.16);
+  --modal-header-bg: #1E201D;
+  --drawer-bg: #1E201D;
+  --drawer-border: rgba(247, 245, 239, 0.16);
+
+  /* Tables */
+  --table-header-bg: #181917;
+  --table-header-text: #C2C5BC;
+  --table-row-hover: #262925;
+  --table-row-alt: #1B1D1A;
+  --table-border: rgba(247, 245, 239, 0.09);
+
+  /* Charts */
+  --chart-grid: rgba(247, 245, 239, 0.08);
+  --chart-axis-text: #8D9088;
+  --chart-bar-bg: rgba(157, 123, 255, 0.22);
+  --chart-tooltip-bg: #121312;
+  --chart-tooltip-text: #F7F5EF;
+
+  /* Badges & Pills */
+  --badge-neutral-bg: #2A2D28;
+  --badge-neutral-text: #C2C5BC;
+  --badge-neutral-border: rgba(247, 245, 239, 0.12);
+
+  /* Admin Workspace Tokens (Dark Mode) */
+  --admin-page-bg: #090D16;
+  --admin-sidebar-bg: #050811;
+  --admin-sidebar-border: #1E293B;
+  --admin-sidebar-text: #94A3B8;
+  --admin-sidebar-text-hover: #F8FAFC;
+  --admin-sidebar-active-bg: #1E293B;
+  --admin-sidebar-active-text: #FFFFFF;
+  --admin-sidebar-active-border: #3B82F6;
+  --admin-sidebar-group-title: #475569;
+  --admin-topbar-bg: #0F172A;
+  --admin-topbar-border: #1E293B;
+  --admin-surface-bg: #0F172A;
+  --admin-surface-hover: #1E293B;
+  --admin-border-subtle: #1E293B;
+  --admin-border-medium: #334155;
+  --admin-text-primary: #F8FAFC;
+  --admin-text-secondary: #94A3B8;
+  --admin-text-muted: #64748B;
+  --admin-primary: #3B82F6;
+
+  /* Seller Workspace Tokens (Dark Mode) */
+  --seller-page-bg: #0D1117;
+  --seller-sidebar-bg: #161B22;
+  --seller-sidebar-border: #30363D;
+  --seller-sidebar-text: #8B949E;
+  --seller-sidebar-text-hover: #F0F6FC;
+  --seller-sidebar-active-bg: #21262D;
+  --seller-sidebar-active-text: #F0F6FC;
+  --seller-topbar-bg: #161B22;
+  --seller-topbar-border: #30363D;
+  --seller-surface-bg: #161B22;
+  --seller-surface-hover: #21262D;
+  --seller-border-subtle: #30363D;
+  --seller-text-primary: #F0F6FC;
+  --seller-text-secondary: #8B949E;
+  --seller-text-muted: #6E7681;
+  --seller-primary-btn-bg: #238636;
+  --seller-primary-btn-hover: #2EA043;
+  --seller-primary-btn-text: #FFFFFF;
 
   /* Semantic Status Tokens (Dark Mode - bright vivid readable text on dark tint) */
   --status-success-bg: rgba(52, 211, 153, 0.2);

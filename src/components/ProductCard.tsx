@@ -3,6 +3,7 @@ import type { PublicProduct } from '../types/product'
 import { resolveProductImageUrl } from '../services/productService'
 import { wishlistService } from '../services/wishlistService'
 import { cartService } from '../services/cartService'
+import { formatPrice } from '../utils/currency'
 
 export interface ProductCardProps {
   product: PublicProduct
@@ -93,13 +94,18 @@ export function ProductCard({
     if (isOutOfStock || isAdding) return
 
     setIsAdding(true)
+    const activeVariants = product.variants?.filter((v) => v.is_active && v.stock_quantity > 0) ?? []
+    const defaultVariant = activeVariants[0] ?? product.variants?.find((v) => v.is_active)
+
     const res = cartService.addToCart({
       productId: product.id,
+      variantId: defaultVariant?.id ?? null,
+      variant: defaultVariant?.title ?? null,
       name: product.name,
-      price: sellingPrice,
+      price: defaultVariant ? Number(defaultVariant.price) : sellingPrice,
       imageUrl: product.image_url,
       quantity: 1,
-      maxStock: product.stock_quantity,
+      maxStock: defaultVariant ? defaultVariant.stock_quantity : product.stock_quantity,
       sellerId: product.seller_id ?? undefined,
       storeName: product.store_name,
     })
@@ -262,9 +268,9 @@ export function ProductCard({
 
         <div className="product-footer">
           <div className="product-price-stack">
-            <span className="product-price">${sellingPrice.toFixed(2)}</span>
+            <span className="product-price">{formatPrice(sellingPrice)}</span>
             {hasGenuineDiscount && originalPrice && (
-              <span className="product-original-price">${originalPrice.toFixed(2)}</span>
+              <span className="product-original-price">{formatPrice(originalPrice)}</span>
             )}
           </div>
 

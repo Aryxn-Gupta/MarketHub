@@ -9,6 +9,7 @@ import type {
   ReturnInspectionPayload,
   ReplacementDispatchPayload,
 } from '../../types/seller'
+import { formatPrice } from '../../utils/currency'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 
@@ -277,7 +278,7 @@ export function SellerReturnsTab({
           </div>
         ) : error ? (
           <div className="seller-empty-state">
-            <p style={{ color: '#EF4444' }}>{error}</p>
+            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
         ) : filteredReturns.length === 0 ? (
           <div className="seller-empty-state">
@@ -321,10 +322,10 @@ export function SellerReturnsTab({
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
                         Order #{item.order_id} &bull; Customer: {item.customer_name}
                       </div>
-                      <div style={{ fontSize: '0.72rem', color: '#059669', fontWeight: 600 }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>
                         {item.request_type || 'RETURN'}
                         {item.price_difference_amount !== null && item.price_difference_amount !== undefined
-                          ? ` · Price difference ${item.price_difference_amount > 0 ? '+' : ''}${item.price_difference_amount.toFixed(2)}`
+                          ? ` · Price difference ${item.price_difference_amount > 0 ? '+' : ''}${formatPrice(item.price_difference_amount)}`
                           : ''}
                       </div>
                     </td>
@@ -505,10 +506,10 @@ export function SellerReturnsTab({
                         </form>
                       )}
                       {actionError && (schedulingItem?.id === item.id || inspectionItem?.id === item.id || dispatchItem?.id === item.id) && (
-                        <div role="alert" style={{ color: '#EF4444', fontSize: '0.72rem' }}>{actionError}</div>
+                        <div role="alert" style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.72rem' }}>{actionError}</div>
                       )}
                       {actionSuccess?.returnId === item.id && (
-                        <div role="status" style={{ color: '#059669', fontSize: '0.72rem', fontWeight: 500 }}>
+                        <div role="status" style={{ color: 'var(--status-success-text, #059669)', fontSize: '0.72rem', fontWeight: 500 }}>
                           {actionSuccess.message}
                         </div>
                       )}
@@ -583,7 +584,7 @@ export function SellerReturnsTab({
             <form onSubmit={handleSubmitReview}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {modalError}
                   </div>
                 )}

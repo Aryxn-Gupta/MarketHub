@@ -41,7 +41,7 @@ export function HeroSection({
         <div className="hero-editorial-left">
           <div className="hero-editorial-badge">
             <span className="hero-badge-sparkle" aria-hidden="true">✦</span>
-            <span>Gen-Z Curated Storefront • 2026 Edition</span>
+            <span>Curated Storefront • 2026 Edition</span>
           </div>
 
           <h1 className="hero-editorial-title">

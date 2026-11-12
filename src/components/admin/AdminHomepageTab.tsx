@@ -27,6 +27,7 @@ import {
   getAdminCatalogCategories,
 } from '../../services/homepageService'
 import { AdminNotification, type AdminNotificationType } from './AdminNotification'
+import { formatPrice } from '../../utils/currency'
 import '../../styles/components/AdminHomepage.css'
 
 export function AdminHomepageTab() {
@@ -548,7 +549,7 @@ export function AdminHomepageTab() {
     return (
       <div className="admin-loading-state" style={{ padding: '3rem', textAlign: 'center' }}>
         <div className="admin-spinner" />
-        <p style={{ marginTop: '1rem', color: '#64748B' }}>Loading Homepage Management System...</p>
+        <p style={{ marginTop: '1rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>Loading Homepage Management System...</p>
       </div>
     )
   }
@@ -556,7 +557,7 @@ export function AdminHomepageTab() {
   if (error || !config) {
     return (
       <div className="admin-error-state" style={{ padding: '2rem', textAlign: 'center' }}>
-        <p style={{ color: '#EF4444', fontWeight: 600 }}>{error || 'Failed to load configuration'}</p>
+        <p style={{ color: 'var(--status-danger-text, #EF4444)', fontWeight: 600 }}>{error || 'Failed to load configuration'}</p>
         <button
           type="button"
           className="admin-homepage-btn admin-homepage-btn-primary"
@@ -637,7 +638,7 @@ export function AdminHomepageTab() {
         <div className="admin-homepage-sections-panel">
           <div className="admin-panel-title">
             <span>Storefront Sections ({config.sections.length})</span>
-            <small style={{ fontSize: '0.75rem', color: '#64748B', fontWeight: 500 }}>
+            <small style={{ fontSize: '0.75rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))', fontWeight: 500 }}>
               Drag or use arrows to reorder
             </small>
           </div>
@@ -832,7 +833,7 @@ export function AdminHomepageTab() {
                   <h4 style={{ margin: '0 0 0.5rem 0', color: 'var(--admin-text-primary, #0F172A)' }}>
                     Automatic Algorithm Mode Active
                   </h4>
-                  <p style={{ margin: 0, fontSize: '0.875rem', color: '#64748B', maxWidth: '520px', marginInline: 'auto' }}>
+                  <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))', maxWidth: '520px', marginInline: 'auto' }}>
                     This section automatically selects the top {activeSection.max_items || 8} approved catalog items
                     based on live database sorting (e.g. latest additions or trending sales).
                     Switch to <strong>Manual Curated</strong> mode above if you prefer to handpick individual items.
@@ -851,7 +852,7 @@ export function AdminHomepageTab() {
                         border: '1px dashed var(--admin-card-border, #CBD5E1)',
                       }}
                     >
-                      <p style={{ margin: '0 0 1rem 0', color: '#64748B', fontWeight: 500 }}>
+                      <p style={{ margin: '0 0 1rem 0', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))', fontWeight: 500 }}>
                         No items curated in this section yet.
                       </p>
                       {activeSection.section_key === 'categories' ? (
@@ -911,14 +912,14 @@ export function AdminHomepageTab() {
 
                               {price != null && (
                                 <div className="admin-item-pricing">
-                                  <span className="admin-item-price">${Number(price).toFixed(2)}</span>
+                                  <span className="admin-item-price">{formatPrice(price)}</span>
                                   {origPrice != null && origPrice > price && (
                                     <span className="admin-item-original-price">
-                                      ${Number(origPrice).toFixed(2)}
+                                      {formatPrice(origPrice)}
                                     </span>
                                   )}
                                   {item.discount_percentage && (
-                                    <span style={{ fontSize: '0.75rem', color: '#EF4444', fontWeight: 700 }}>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--status-danger-text, #EF4444)', fontWeight: 700 }}>
                                       ({item.discount_percentage}% OFF)
                                     </span>
                                   )}
@@ -961,7 +962,7 @@ export function AdminHomepageTab() {
                                   type="button"
                                   className="admin-icon-btn"
                                   onClick={() => handleDeleteItem(item.id)}
-                                  style={{ color: '#EF4444' }}
+                                  style={{ color: 'var(--status-danger-text, #EF4444)' }}
                                   title="Remove from Section"
                                 >
                                   ✕
@@ -1029,10 +1030,10 @@ export function AdminHomepageTab() {
               {isCatalogLoading ? (
                 <div style={{ padding: '2rem', textAlign: 'center' }}>
                   <div className="admin-spinner" />
-                  <p style={{ marginTop: '0.5rem', color: '#64748B' }}>Searching PostgreSQL catalog...</p>
+                  <p style={{ marginTop: '0.5rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>Searching PostgreSQL catalog...</p>
                 </div>
               ) : catalogProducts.length === 0 ? (
-                <p style={{ padding: '2rem', textAlign: 'center', color: '#64748B' }}>
+                <p style={{ padding: '2rem', textAlign: 'center', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>
                   No approved catalog products matched your query.
                 </p>
               ) : (
@@ -1052,8 +1053,8 @@ export function AdminHomepageTab() {
                         <div style={{ fontSize: '0.85rem', fontWeight: 600, lineClamp: 2 }}>
                           {p.name}
                         </div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-                          ${p.price.toFixed(2)} • {p.store_name || 'MarketHub'}
+                        <div style={{ fontSize: '0.75rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>
+                          {formatPrice(p.price)} • {p.store_name || 'MarketHub'}
                         </div>
                         <button
                           type="button"
@@ -1114,7 +1115,7 @@ export function AdminHomepageTab() {
                         }}
                       />
                       <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{cat.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>
                         {cat.product_count ?? 0} Products
                       </div>
                       <button
@@ -1255,7 +1256,7 @@ export function AdminHomepageTab() {
         <div className="admin-modal-overlay" onClick={() => setIsPublishModalOpen(false)}>
           <div className="admin-modal-card" style={{ maxWidth: '520px' }} onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
-              <h3 style={{ color: '#10B981', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <h3 style={{ color: 'var(--status-success-text, #10B981)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                   <polyline points="22 4 12 14.01 9 11.01" />
@@ -1294,7 +1295,7 @@ export function AdminHomepageTab() {
                     ))}
                 </ul>
               </div>
-              <p style={{ margin: 0, fontSize: '0.8rem', color: '#64748B' }}>
+              <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>
                 This operation is recorded in the administrative audit logs. All buyers will see the updated homepage immediately upon refresh.
               </p>
             </div>
@@ -1326,7 +1327,7 @@ export function AdminHomepageTab() {
         <div className="admin-modal-overlay" onClick={() => setIsDiscardModalOpen(false)}>
           <div className="admin-modal-card" style={{ maxWidth: '480px' }} onClick={(e) => e.stopPropagation()}>
             <div className="admin-modal-header">
-              <h3 style={{ color: '#EF4444' }}>Discard Draft Changes?</h3>
+              <h3 style={{ color: 'var(--status-danger-text, #EF4444)' }}>Discard Draft Changes?</h3>
               <button
                 type="button"
                 className="admin-icon-btn"
@@ -1340,7 +1341,7 @@ export function AdminHomepageTab() {
               <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--admin-text-primary, #0F172A)' }}>
                 Are you sure you want to discard your unpublished changes?
               </p>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748B' }}>
+              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--admin-text-secondary, var(--text-muted, #64748B))' }}>
                 All alterations made to section titles, visibility toggles, section order, and curated items
                 will be permanently reverted back to the currently published live storefront configuration.
               </p>

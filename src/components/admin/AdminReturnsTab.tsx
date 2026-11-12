@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { API_BASE_URL } from '../../constants/auth'
 import { getToken } from '../../services/authService'
+import { formatPrice } from '../../utils/currency'
 
 interface AdminReturnRecord {
   id: number
@@ -185,7 +186,7 @@ export function AdminReturnsTab() {
                   <td>{item.seller_name || `Seller #${item.seller_id}`}</td>
                   <td>{item.reason}</td>
                   <td><span className={`admin-status-pill admin-status-${item.status}`}>{item.status}</span></td>
-                  <td>{item.refund_status ? `${item.refund_status}${item.refund_amount == null ? '' : ` · ₹${item.refund_amount.toFixed(2)}`}` : '—'}</td>
+                  <td>{item.refund_status ? `${item.refund_status}${item.refund_amount == null ? '' : ` · ${formatPrice(item.refund_amount)}`}` : '—'}</td>
                   <td>{formatDate(item.created_at)}</td>
                   <td><button type="button" className="admin-seller-action-btn" onClick={() => setSelectedReturn(item)}>View</button></td>
                 </tr>
@@ -205,7 +206,7 @@ export function AdminReturnsTab() {
                   <td>{item.buyer_name}<br /><small>{item.buyer_email}</small></td>
                   <td>{item.seller_name || `Seller #${item.seller_id}`}</td>
                   <td>{item.reason}</td>
-                  <td>₹{item.amount.toFixed(2)}</td>
+                  <td>{formatPrice(item.amount)}</td>
                   <td><span className={`admin-status-pill admin-status-${item.status}`}>{item.status}</span></td>
                   <td>{formatDate(item.created_at)}</td>
                 </tr>

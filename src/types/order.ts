@@ -178,6 +178,7 @@ export interface OrderListResponse {
 export interface PublicStoreProfile {
   seller_id: number
   shop_name: string
+  slug?: string | null
   business_type?: string | null
   business_description?: string | null
   city?: string | null

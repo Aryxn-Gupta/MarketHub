@@ -316,6 +316,7 @@ class AdminOverviewStats(BaseModel):
     pending_applications: int
     approved_applications: int
     rejected_applications: int
+    draft_applications: int = 0
     total_products: int = 0
     active_products: int = 0
     inactive_products: int = 0
@@ -583,6 +584,7 @@ class SellerPublicInfo(BaseModel):
     """Safe public store and seller profile data for Product Detail Page."""
     seller_id: int
     shop_name: str
+    slug: str | None = None
     business_description: str | None = None
     city: str | None = None
     state: str | None = None
@@ -676,6 +678,7 @@ class PublicProductItem(BaseModel):
     is_in_stock: bool
     availability_status: str = "IN_STOCK"
     store_name: str | None = None
+    store_slug: str | None = None
     seller_id: int | None = None
     specifications: dict[str, Any] = Field(default_factory=dict)
     is_cod_eligible: bool = True
@@ -980,13 +983,22 @@ class SellerOverviewStatsResponse(BaseModel):
     inactive_products: int
     low_stock_products: int
     out_of_stock_products: int
+    total_inventory: int = 0
     new_orders: int
     processing_orders: int
+    ready_to_ship_orders: int = 0
     awaiting_shipment: int
+    shipped_orders: int = 0
     completed_orders: int
+    cancelled_orders: int = 0
+    total_orders: int = 0
     pending_returns: int
     pending_refunds: int
     total_sales: Money
+    gross_sales: Money = Decimal("0.00")
+    paid_revenue: Money = Decimal("0.00")
+    refunds_amount: Money = Decimal("0.00")
+    net_earnings: Money = Decimal("0.00")
     recent_orders: list[SellerOrderItemResponse]
     low_stock_items: list[ProductResponse]
 
@@ -1640,6 +1652,7 @@ class SellerOrdersListResponse(BaseModel):
 class PublicStoreProfileResponse(BaseModel):
     seller_id: int
     shop_name: str
+    slug: str | None = None
     business_type: str | None = None
     business_description: str | None = None
     city: str | None = None
@@ -1650,6 +1663,7 @@ class PublicStoreProfileResponse(BaseModel):
     member_since: str | None = None
     product_count: int
     rating: float | None = None
+    average_rating: float | None = None
     total_reviews: int = 0
     has_sufficient_ratings: bool = False
     categories: list[str] = []

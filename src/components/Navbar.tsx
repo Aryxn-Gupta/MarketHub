@@ -4,6 +4,7 @@ import type { PublicProduct } from '../types/product'
 import { resolveProductImageUrl, searchProducts } from '../services/productService'
 import { cartService } from '../services/cartService'
 import { wishlistService } from '../services/wishlistService'
+import { formatPrice } from '../utils/currency'
 import { ThemeToggle } from './common/ThemeToggle'
 import '../styles/components/Navbar.css'
 
@@ -505,7 +506,7 @@ export function Navbar({
                                 )}
                                 {typeof product.price === 'number' && (
                                   <span className="navbar-search-item-price">
-                                    ${product.price.toFixed(2)}
+                                    {formatPrice(product.price)}
                                   </span>
                                 )}
                                 {isOutOfStock && (

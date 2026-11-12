@@ -13,7 +13,7 @@ import * as sellerService from './services/sellerService'
 import { cartService } from './services/cartService'
 import { wishlistService } from './services/wishlistService'
 import {
-  fetchPublicProducts,
+  fetchPublicProductsResponse,
   fetchPublicCategories,
   deriveStorefrontCategories,
 } from './services/productService'
@@ -149,10 +149,15 @@ function App() {
   const [isContactSupportModalOpen, setIsContactSupportModalOpen] = useState(false)
 
   // Public Storefront Products State
+  const STOREFRONT_PAGE_SIZE = 16
   const [storefrontProducts, setStorefrontProducts] = useState<PublicProduct[]>([])
+  const [totalStorefrontProducts, setTotalStorefrontProducts] = useState<number>(0)
+  const [storefrontPage, setStorefrontPage] = useState<number>(1)
   const [isLoadingProducts, setIsLoadingProducts] = useState<boolean>(true)
+  const [isLoadingMoreProducts, setIsLoadingMoreProducts] = useState<boolean>(false)
   const [productsError, setProductsError] = useState<string | null>(null)
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'ALL'>('ALL')
+  const storefrontCacheRef = useRef<Map<number | 'ALL', { products: PublicProduct[]; total: number; page: number }>>(new Map())
   // Dynamic Admin-Controlled Homepage Configuration
   const [homepageConfig, setHomepageConfig] = useState<HomepageConfig | null>(null)
   // Dedicated search state separation:
@@ -190,13 +195,11 @@ function App() {
     [storefrontProducts]
   )
 
-  // Filtered products for homepage according strictly to active category selection (completely independent of Navbar search input)
-  const displayedProducts = useMemo<PublicProduct[]>(() => {
-    if (selectedCategoryId === 'ALL') {
-      return storefrontProducts
-    }
-    return storefrontProducts.filter((product) => product.category_id === selectedCategoryId)
-  }, [storefrontProducts, selectedCategoryId])
+  // Dynamic catalog product count across all approved categories
+  const totalCatalogCount = useMemo(() => {
+    const sum = categories.reduce((acc, c) => acc + (c.product_count || 0), 0)
+    return sum > 0 ? sum : totalStorefrontProducts
+  }, [categories, totalStorefrontProducts])
 
   // Current active category metadata (if filtered on storefront)
   const activeCategory = useMemo<StorefrontCategory | null>(() => {
@@ -217,9 +220,13 @@ function App() {
   const productMatch = currentPath.match(/^\/products\/(\d+)\/?$/i)
   const activeProductId = productMatch ? parseInt(productMatch[1], 10) : null
 
-  // Dedicated Boutique Seller Store route matching: /store/:sellerId or /stores/:sellerId
-  const storeMatch = currentPath.match(/^\/stores?\/(\d+)\/?$/i)
-  const activeStoreSellerId = storeMatch ? parseInt(storeMatch[1], 10) : null
+  // Dedicated Boutique Seller Store route matching: /store/:sellerIdOrSlug or /stores/:sellerIdOrSlug
+  const storeMatch = currentPath.match(/^\/stores?\/([a-zA-Z0-9_-]+)\/?$/i)
+  const activeStoreIdentifier = storeMatch
+    ? storeMatch[1].match(/^\d+$/)
+      ? parseInt(storeMatch[1], 10)
+      : storeMatch[1]
+    : null
 
   // Handler when user clicks a category card:
   // Navigates to dedicated Category Page (/categories/:slug) without scrolling down the homepage
@@ -230,11 +237,82 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [])
 
+  // Dedicated loader for storefront products with pagination and category filtering
+  const loadCategoryProducts = useCallback(
+    async (catId: number | 'ALL', page: number, isLoadMore = false, signal?: AbortSignal) => {
+      if (isLoadMore) {
+        setIsLoadingMoreProducts(true)
+      } else {
+        setIsLoadingProducts(true)
+        setProductsError(null)
+      }
+
+      try {
+        const res = await fetchPublicProductsResponse(
+          {
+            categoryId: catId === 'ALL' ? undefined : catId,
+            limit: STOREFRONT_PAGE_SIZE,
+            page,
+          },
+          signal
+        )
+
+        setStorefrontProducts((prev) => {
+          const updated = isLoadMore ? [...prev, ...res.products] : res.products
+          storefrontCacheRef.current.set(catId, {
+            products: updated,
+            total: res.total,
+            page,
+          })
+          return updated
+        })
+        setTotalStorefrontProducts(res.total)
+        setStorefrontPage(page)
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return
+        if (!isLoadMore) {
+          setProductsError(err instanceof Error ? err.message : 'Unable to load products. Please check your connection.')
+        } else {
+          console.error('Failed to load more products:', err)
+        }
+      } finally {
+        setIsLoadingProducts(false)
+        setIsLoadingMoreProducts(false)
+      }
+    },
+    []
+  )
+
   // Handler for category filter pills in "Featured Products" section:
-  // Selects category or resets to 'ALL' in-place WITHOUT scrolling
-  const handleFilterPillClick = useCallback((categoryId: number | 'ALL') => {
-    setSelectedCategoryId(categoryId)
-  }, [])
+  // Selects category or resets to 'ALL' in-place WITHOUT scrolling, using cached or newly fetched products
+  const handleFilterPillClick = useCallback(
+    (categoryId: number | 'ALL') => {
+      setSelectedCategoryId(categoryId)
+      const cached = storefrontCacheRef.current.get(categoryId)
+      if (cached && cached.products.length > 0) {
+        setStorefrontProducts(cached.products)
+        setTotalStorefrontProducts(cached.total)
+        setStorefrontPage(cached.page)
+        setIsLoadingProducts(false)
+        setProductsError(null)
+      } else {
+        loadCategoryProducts(categoryId, 1, false)
+      }
+    },
+    [loadCategoryProducts]
+  )
+
+  // Handler for "Load More" pagination in Featured Products section
+  const handleLoadMore = useCallback(() => {
+    if (isLoadingMoreProducts || storefrontProducts.length >= totalStorefrontProducts) return
+    const nextPage = storefrontPage + 1
+    loadCategoryProducts(selectedCategoryId, nextPage, true)
+  }, [isLoadingMoreProducts, storefrontProducts.length, totalStorefrontProducts, storefrontPage, selectedCategoryId, loadCategoryProducts])
+
+  // Handler to retry fetching products on network error
+  const handleRetryProducts = useCallback(() => {
+    loadCategoryProducts(selectedCategoryId, 1, false)
+  }, [selectedCategoryId, loadCategoryProducts])
 
   // Handler when user submits search from Navbar (Enter key, search button, suggestion, or View all button)
   const handleSearchSubmit = useCallback((query: string) => {
@@ -297,58 +375,22 @@ function App() {
     })
   }, [])
 
-  const handleRetryProducts = () => {
-    setIsLoadingProducts(true)
-    setProductsError(null)
-    isFetchingProductsRef.current = true
-    fetchPublicProducts({ limit: 50 })
-      .then((items) => {
-        setStorefrontProducts(items)
-        setIsLoadingProducts(false)
-      })
-      .catch((err) => {
-        setProductsError(err instanceof Error ? err.message : 'Unable to load products. Please check your connection.')
-        setIsLoadingProducts(false)
-      })
-      .finally(() => {
-        isFetchingProductsRef.current = false
-      })
-  }
-
   useEffect(() => {
     // Only load homepage products when actively on the storefront home route
     if (currentPath !== '/') return
-    // If products are already in memory or currently fetching, do not duplicate request
     if (storefrontProducts.length > 0 || isFetchingProductsRef.current) return
 
-    let isSubscribed = true
     const controller = new AbortController()
     isFetchingProductsRef.current = true
-    setIsLoadingProducts(true)
-    setProductsError(null)
-
-    fetchPublicProducts({ limit: 50 }, controller.signal)
-      .then((items) => {
-        if (isSubscribed) {
-          setStorefrontProducts(items)
-          setIsLoadingProducts(false)
-        }
-      })
-      .catch((err) => {
-        if (!isSubscribed || (err instanceof Error && err.name === 'AbortError')) return
-        setProductsError(err instanceof Error ? err.message : 'Unable to load products. Please check your connection.')
-        setIsLoadingProducts(false)
-      })
-      .finally(() => {
-        isFetchingProductsRef.current = false
-      })
+    loadCategoryProducts('ALL', 1, false, controller.signal).finally(() => {
+      isFetchingProductsRef.current = false
+    })
 
     return () => {
-      isSubscribed = false
       controller.abort()
       isFetchingProductsRef.current = false
     }
-  }, [currentPath, storefrontProducts.length])
+  }, [currentPath, storefrontProducts.length, loadCategoryProducts])
 
   // Fetch live published homepage layout and curation
   useEffect(() => {
@@ -1205,9 +1247,9 @@ function App() {
           onSelectCategory={handleCategoryClick}
           onSelectProduct={handleSelectProduct}
         />
-      ) : activeStoreSellerId ? (
+      ) : activeStoreIdentifier ? (
         <SellerStorePage
-          sellerId={activeStoreSellerId}
+          sellerId={activeStoreIdentifier}
           onSelectProduct={handleSelectProduct}
           onNavigateHome={() => navigate('/')}
         />
@@ -1284,18 +1326,21 @@ function App() {
                 )
               }
               case 'featured': {
-                const prodsToUse = sec.products && sec.products.length > 0 ? sec.products : storefrontProducts
                 return (
                   <FeaturedProductsSection
                     key={sec.section_key}
-                    products={prodsToUse}
-                    displayedProducts={displayedProducts}
+                    products={storefrontProducts}
                     categories={categories}
                     selectedCategoryId={selectedCategoryId}
+                    totalMatchingCount={totalStorefrontProducts}
+                    totalCatalogCount={totalCatalogCount}
                     isLoading={isLoadingProducts}
+                    isLoadingMore={isLoadingMoreProducts}
+                    hasMore={storefrontProducts.length < totalStorefrontProducts}
                     error={productsError}
                     activeCategory={activeCategory}
                     onFilterCategory={handleFilterPillClick}
+                    onLoadMore={handleLoadMore}
                     onSelectProduct={handleSelectProduct}
                     onSelectCategory={handleCategoryClick}
                     onRetry={handleRetryProducts}

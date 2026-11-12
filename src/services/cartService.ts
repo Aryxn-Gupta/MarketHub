@@ -125,7 +125,16 @@ class CartService {
           return
         }
         if (!response.ok) {
-          throw new Error(`Cart synchronization failed (HTTP ${response.status})`)
+          let detailMessage = ''
+          try {
+            const errorData = await response.json()
+            if (errorData?.detail) {
+              detailMessage = typeof errorData.detail === 'string' ? `: ${errorData.detail}` : `: ${JSON.stringify(errorData.detail)}`
+            }
+          } catch {
+            // non-json response
+          }
+          throw new Error(`Cart synchronization failed (HTTP ${response.status}${detailMessage})`)
         }
 
         const backendCart: CartResponse = await response.json()
@@ -174,10 +183,12 @@ class CartService {
 
   addToCart(item: Omit<CartItem, 'id' | 'addedAt'>): { success: boolean; message: string; cart: CartItem[] } {
     const cart = this.getCart()
-    const variantKey = item.variantId ? String(item.variantId) : (item.variant?.trim() || 'standard')
+    const variantKey = item.variantId ? String(item.variantId) : 'standard'
     const compositeId = `${item.productId}-${variantKey}`
 
-    const existingIndex = cart.findIndex((i) => i.id === compositeId)
+    const existingIndex = cart.findIndex(
+      (i) => i.id === compositeId || (i.productId === item.productId && (item.variantId != null ? i.variantId === item.variantId : (i.variantId == null)))
+    )
 
     if (existingIndex > -1) {
       const existing = cart[existingIndex]
@@ -191,8 +202,10 @@ class CartService {
       }
       cart[existingIndex] = {
         ...existing,
+        id: compositeId,
         quantity: newQty,
         variantId: item.variantId ?? existing.variantId,
+        variant: item.variant ?? existing.variant,
       }
     } else {
       if (item.quantity > item.maxStock) {
@@ -336,7 +349,13 @@ class CartService {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
     }
-    const item = this.readCart(this.getStorageKey(userId)).find((entry) => entry.id === compositeId)
+    const currentCart = this.readCart(this.getStorageKey(userId))
+    let item = currentCart.find((entry) => entry.id === compositeId)
+    if (!item && compositeId.endsWith('-standard')) {
+      const [prodIdStr] = compositeId.split('-')
+      item = currentCart.find((entry) => String(entry.productId) === prodIdStr)
+    }
+
     const backendItemId = item?.backendItemId ?? this.backendItemIds.get(compositeId)
     if (!item) {
       if (!backendItemId) return
@@ -349,7 +368,16 @@ class CartService {
         return
       }
       if (!removeResponse.ok) {
-        throw new Error(`Cart item removal failed (HTTP ${removeResponse.status})`)
+        let detailMessage = ''
+        try {
+          const errorData = await removeResponse.json()
+          if (errorData?.detail) {
+            detailMessage = typeof errorData.detail === 'string' ? `: ${errorData.detail}` : `: ${JSON.stringify(errorData.detail)}`
+          }
+        } catch {
+          // non-json response
+        }
+        throw new Error(`Cart item removal failed (HTTP ${removeResponse.status}${detailMessage})`)
       }
       this.backendItemIds.delete(compositeId)
       return
@@ -366,7 +394,16 @@ class CartService {
         return
       }
       if (!response.ok) {
-        throw new Error(`Cart quantity update failed (HTTP ${response.status})`)
+        let detailMessage = ''
+        try {
+          const errorData = await response.json()
+          if (errorData?.detail) {
+            detailMessage = typeof errorData.detail === 'string' ? `: ${errorData.detail}` : `: ${JSON.stringify(errorData.detail)}`
+          }
+        } catch {
+          // non-json response
+        }
+        throw new Error(`Cart quantity update failed (HTTP ${response.status}${detailMessage})`)
       }
       return
     }
@@ -385,29 +422,54 @@ class CartService {
       return
     }
     if (!response.ok) {
-      throw new Error(`Cart item synchronization failed (HTTP ${response.status})`)
+      let detailMessage = ''
+      try {
+        const errorData = await response.json()
+        if (errorData?.detail) {
+          detailMessage = typeof errorData.detail === 'string' ? `: ${errorData.detail}` : `: ${JSON.stringify(errorData.detail)}`
+        }
+      } catch {
+        // non-json response
+      }
+      throw new Error(`Cart item synchronization failed (HTTP ${response.status}${detailMessage})`)
     }
 
     const data: CartResponse = await response.json()
     if (getToken() !== token || this.activeUserId !== userId) return
-    const matched = data.items.find(
-      (entry) => entry.product_id === item.productId && entry.variant_id === (item.variantId ?? null)
-    )
+    const matched = data.items.find((entry) => {
+      if (item.variantId != null) {
+        return entry.product_id === item.productId && entry.variant_id === item.variantId
+      }
+      return entry.product_id === item.productId
+    })
     if (!matched) {
       throw new Error('Cart item synchronization returned no matching item')
     }
 
-    this.backendItemIds.set(compositeId, matched.id)
+    const resolvedVariantId = matched.variant_id ?? null
+    const newCompositeId = `${item.productId}-${resolvedVariantId ?? 'standard'}`
+    this.backendItemIds.set(newCompositeId, matched.id)
+    if (newCompositeId !== compositeId) {
+      this.backendItemIds.delete(compositeId)
+    }
+
     const latestCart = this.readCart(this.getStorageKey(userId))
-    const latestItem = latestCart.find((entry) => entry.id === compositeId)
+    const latestItem = latestCart.find((entry) => entry.id === compositeId || entry.id === newCompositeId || (entry.productId === item.productId && (entry.variantId ?? null) === (item.variantId ?? null)))
     if (!latestItem) {
-      await this.persistLatestItem(compositeId, userId, token)
+      await this.persistLatestItem(newCompositeId, userId, token)
       return
     }
     latestItem.backendItemId = matched.id
+    latestItem.id = newCompositeId
+    latestItem.variantId = resolvedVariantId
+    if (matched.variant_title) {
+      latestItem.variant = matched.variant_title
+    }
+    latestItem.price = matched.price
+    latestItem.maxStock = matched.max_stock
     this.saveCart(latestCart)
     if (latestItem.quantity !== matched.quantity) {
-      await this.persistLatestItem(compositeId, userId, token)
+      await this.persistLatestItem(newCompositeId, userId, token)
     }
   }
 

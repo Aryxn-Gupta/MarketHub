@@ -14,6 +14,7 @@ import {
   deleteSellerProductVariant,
 } from '../../services/sellerService'
 import { API_BASE_URL } from '../../constants/auth'
+import { formatPrice } from '../../utils/currency'
 
 function resolveImageUrl(url?: string | null): string {
   if (!url) return ''
@@ -458,7 +459,7 @@ export function SellerProductsTab({
           </div>
         ) : error ? (
           <div className="seller-empty-state">
-            <p style={{ color: '#EF4444' }}>{error}</p>
+            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
         ) : filteredProducts.length === 0 ? (
           <div className="seller-empty-state">
@@ -545,7 +546,7 @@ export function SellerProductsTab({
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{p.category_name || 'N/A'}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{p.sku || '—'}</td>
-                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>${p.price.toFixed(2)}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>{formatPrice(p.price)}</td>
                     <td>
                       <span
                         className={`status-pill ${
@@ -637,7 +638,7 @@ export function SellerProductsTab({
             <form onSubmit={handleSubmitAdd}>
               <div className="seller-modal-body">
                 {formError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {formError}
                   </div>
                 )}
@@ -671,7 +672,7 @@ export function SellerProductsTab({
                   </div>
 
                   <div className="seller-form-group">
-                    <label htmlFor={addPriceId} className="seller-form-label">Price ($ USD) *</label>
+                    <label htmlFor={addPriceId} className="seller-form-label">Price (₹ INR) *</label>
                     <input
                       id={addPriceId}
                       type="number"
@@ -728,7 +729,7 @@ export function SellerProductsTab({
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
                           {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
                         </div>
-                        <div style={{ fontSize: '0.7rem', color: '#34D399' }}>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--status-success-text, #34D399)' }}>
                           {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
                         </div>
                       </div>
@@ -766,7 +767,7 @@ export function SellerProductsTab({
                   </div>
 
                   {uploadError && (
-                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#F87171' }}>
+                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--status-danger-text, #F87171)' }}>
                       {uploadError}
                     </div>
                   )}
@@ -848,7 +849,7 @@ export function SellerProductsTab({
             <form onSubmit={handleSubmitEdit}>
               <div className="seller-modal-body">
                 {formError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {formError}
                   </div>
                 )}
@@ -881,7 +882,7 @@ export function SellerProductsTab({
                   </div>
 
                   <div className="seller-form-group">
-                    <label htmlFor={editPriceId} className="seller-form-label">Price ($ USD) *</label>
+                    <label htmlFor={editPriceId} className="seller-form-label">Price (₹ INR) *</label>
                     <input
                       id={editPriceId}
                       type="number"
@@ -935,7 +936,7 @@ export function SellerProductsTab({
                         <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
                           {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
                         </div>
-                        <div style={{ fontSize: '0.7rem', color: '#34D399' }}>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--status-success-text, #34D399)' }}>
                           {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
                         </div>
                       </div>
@@ -973,7 +974,7 @@ export function SellerProductsTab({
                   </div>
 
                   {uploadError && (
-                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: '#F87171' }}>
+                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--status-danger-text, #F87171)' }}>
                       {uploadError}
                     </div>
                   )}
@@ -1101,7 +1102,7 @@ export function SellerProductsTab({
                           <tr key={v.id}>
                             <td style={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{v.sku}</td>
                             <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{v.title}</td>
-                            <td style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>${Number(v.price).toFixed(2)}</td>
+                            <td style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>{formatPrice(v.price)}</td>
                             <td>
                               <span className={`status-pill ${v.stock_quantity === 0 ? 'danger' : v.stock_quantity <= 5 ? 'warning' : 'neutral'}`}>
                                 {v.stock_quantity} units
@@ -1173,7 +1174,7 @@ export function SellerProductsTab({
                       />
                     </div>
                     <div>
-                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Price ($) *</label>
+                      <label className="seller-form-label" style={{ fontSize: '0.75rem' }}>Price (₹ INR) *</label>
                       <input
                         type="number"
                         step="0.01"

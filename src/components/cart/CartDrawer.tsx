@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { cartService, type CartItem } from '../../services/cartService'
 import { resolveProductImageUrl } from '../../services/productService'
+import { formatPrice } from '../../utils/currency'
 import '../../styles/components/CartDrawer.css'
 
 interface CartDrawerProps {
@@ -143,7 +144,7 @@ export function CartDrawer({
                           <span className="cart-item-variant">Variant: {item.variant}</span>
                         )}
                         <div className="cart-item-price-row">
-                          <span className="cart-item-price">${(item.price * item.quantity).toFixed(2)}</span>
+                          <span className="cart-item-price">{formatPrice(item.price * item.quantity)}</span>
                           <div className="cart-item-qty-control">
                             <button
                               type="button"
@@ -190,7 +191,7 @@ export function CartDrawer({
           <div className="cart-drawer-footer">
             <div className="cart-drawer-summary-row">
               <span>Subtotal</span>
-              <span>${subtotal.toFixed(2)}</span>
+              <span>{formatPrice(subtotal)}</span>
             </div>
             <div className="cart-drawer-summary-row">
               <span>Shipping</span>
@@ -198,7 +199,7 @@ export function CartDrawer({
             </div>
             <div className="cart-drawer-summary-row cart-drawer-total-row">
               <span>Estimated Total</span>
-              <span className="cart-drawer-total-amount">${subtotal.toFixed(2)}</span>
+              <span className="cart-drawer-total-amount">{formatPrice(subtotal)}</span>
             </div>
             <button
               type="button"

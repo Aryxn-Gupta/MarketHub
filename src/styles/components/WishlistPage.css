@@ -87,6 +87,12 @@
   margin-bottom: 0.9rem;
 }
 
+[data-theme="dark"] .wishlist-eyebrow {
+  color: #121312;
+  background-color: var(--color-pink, #F2A6B3);
+  border-color: var(--color-pink, #F2A6B3);
+}
+
 .wishlist-eyebrow-heart {
   font-size: 0.85rem;
 }
@@ -287,6 +293,24 @@
 .badge-out-of-stock {
   background: rgba(239, 68, 68, 0.92);
   color: #FFFFFF;
+}
+
+[data-theme="dark"] .badge-in-stock {
+  background: rgba(34, 197, 94, 0.22);
+  color: #4ADE80;
+  border: 1px solid rgba(74, 222, 128, 0.35);
+}
+
+[data-theme="dark"] .badge-low-stock {
+  background: rgba(245, 158, 11, 0.22);
+  color: #FBBF24;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+}
+
+[data-theme="dark"] .badge-out-of-stock {
+  background: rgba(239, 68, 68, 0.22);
+  color: #F87171;
+  border: 1px solid rgba(248, 113, 113, 0.35);
 }
 
 .badge-discount {
@@ -618,6 +642,12 @@
   width: 100%;
   text-align: center;
   box-shadow: 0 20px 45px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .wishlist-modal-card {
+  background-color: var(--bg-surface, #1E201D);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7);
 }
 
 .wishlist-modal-icon {

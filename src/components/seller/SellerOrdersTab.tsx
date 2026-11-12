@@ -6,6 +6,7 @@ import type {
 } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { formatPrice } from '../../utils/currency'
 
 interface SellerOrdersTabProps {
   orders: SellerOrderItem[]
@@ -164,7 +165,7 @@ export function SellerOrdersTab({
           </div>
         ) : error ? (
           <div className="seller-empty-state">
-            <p style={{ color: '#EF4444' }}>{error}</p>
+            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
         ) : filteredOrders.length === 0 ? (
           <div className="seller-empty-state">
@@ -207,7 +208,7 @@ export function SellerOrdersTab({
                     <td>
                       <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.product_name}</div>
                       <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        Qty: {item.quantity} &times; ${item.price_at_purchase.toFixed(2)}
+                        Qty: {item.quantity} &times; {formatPrice(item.price_at_purchase)}
                       </div>
                     </td>
                     <td>
@@ -218,7 +219,7 @@ export function SellerOrdersTab({
                       </div>
                     </td>
                     <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
-                      ${item.total_item_price.toFixed(2)}
+                      {formatPrice(item.total_item_price)}
                     </td>
                     <td>
                       <span className={`status-pill ${item.payment_status === 'PAID' ? 'success' : 'warning'}`}>
@@ -330,7 +331,7 @@ export function SellerOrdersTab({
             <form onSubmit={handleFulfillmentSubmit}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {modalError}
                   </div>
                 )}

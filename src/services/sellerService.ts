@@ -578,8 +578,8 @@ export async function replyToSellerInquiry(
   })
 }
 
-export async function getSellerAnalytics(period = '30d'): Promise<SellerAnalyticsData> {
-  return authFetch<SellerAnalyticsData>(SELLER_ENDPOINTS.ANALYTICS(period))
+export async function getSellerAnalytics(period = '30d', startDate?: string, endDate?: string): Promise<SellerAnalyticsData> {
+  return authFetch<SellerAnalyticsData>(SELLER_ENDPOINTS.ANALYTICS(period, startDate, endDate))
 }
 
 // Function aliases for fetch-style naming

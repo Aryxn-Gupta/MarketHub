@@ -31,6 +31,7 @@ import {
 } from '../services/productService'
 import { cartService } from '../services/cartService'
 import { wishlistService } from '../services/wishlistService'
+import { formatPrice } from '../utils/currency'
 import { recentlyViewedService } from '../services/recentlyViewedService'
 import { getToken } from '../services/authService'
 import {
@@ -90,7 +91,7 @@ export interface ProductDetailPageProps {
   onSelectCategory: (category: StorefrontCategory) => void
   onSelectProduct: (product: PublicProduct) => void
   onOpenCheckout?: (directBuyItem?: DirectBuyItem) => void
-  onNavigateToStore?: (sellerId: number) => void
+  onNavigateToStore?: (sellerId: number | string) => void
 }
 
 export function ProductDetailPage({
@@ -103,6 +104,7 @@ export function ProductDetailPage({
   onSelectCategory,
   onSelectProduct,
   onOpenCheckout,
+  onNavigateToStore,
 }: ProductDetailPageProps) {
   // 1. Core Product Data State
   const [product, setProduct] = useState<PublicProduct | null>(() => {
@@ -412,7 +414,7 @@ export function ProductDetailPage({
 
   // Effective price based on selected variant or base product
   const priceMetrics = useMemo(() => {
-    if (!product) return { sellingPrice: '0.00' }
+    if (!product) return { sellingPrice: '0.00', formattedPrice: '₹0.00' }
     const sellingPrice = selectedVariant
       ? typeof selectedVariant.price === 'number'
         ? selectedVariant.price
@@ -421,7 +423,10 @@ export function ProductDetailPage({
       ? product.price
       : parseFloat(String(product.price)) || 0
 
-    return { sellingPrice: sellingPrice.toFixed(2) }
+    return {
+      sellingPrice: sellingPrice.toFixed(2),
+      formattedPrice: formatPrice(sellingPrice),
+    }
   }, [product, selectedVariant])
 
   // Inventory & Stock Status based on selected variant or base product
@@ -975,20 +980,75 @@ export function ProductDetailPage({
               <h1 className="pdp-title">{product.name}</h1>
 
               {/* Merchant Store Attribution */}
-              {(product.store_name || product.seller_info?.shop_name) && (
-                <div className="pdp-merchant-bar">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                    <polyline points="9 22 9 12 15 12 15 22" />
-                  </svg>
-                  <span>
-                    Sold by <strong>{product.seller_info?.shop_name || product.store_name}</strong>
-                  </span>
-                  {product.seller_info?.is_verified && (
-                    <span className="pdp-verified-check">Verified</span>
-                  )}
-                </div>
-              )}
+              {(product.store_name || product.seller_info?.shop_name) && (() => {
+                const sellerTarget = product.store_slug || product.seller_info?.slug || product.seller_id || product.seller_info?.seller_id
+                const sellerName = product.seller_info?.shop_name || product.store_name || 'Boutique Merchant'
+                const isSellerClickable = Boolean(sellerTarget && onNavigateToStore)
+
+                const handleStoreNavigation = () => {
+                  if (sellerTarget && onNavigateToStore) {
+                    onNavigateToStore(sellerTarget)
+                  }
+                }
+
+                return (
+                  <div
+                    className={`pdp-merchant-bar ${isSellerClickable ? 'is-clickable' : ''}`}
+                    onClick={isSellerClickable ? handleStoreNavigation : undefined}
+                    role={isSellerClickable ? 'button' : undefined}
+                    tabIndex={isSellerClickable ? 0 : undefined}
+                    onKeyDown={
+                      isSellerClickable
+                        ? (e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              handleStoreNavigation()
+                            }
+                          }
+                        : undefined
+                    }
+                    title={isSellerClickable ? `Visit ${sellerName}'s storefront` : undefined}
+                    aria-label={isSellerClickable ? `Sold by ${sellerName}. Click to visit storefront.` : undefined}
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                      <polyline points="9 22 9 12 15 12 15 22" />
+                    </svg>
+                    <span>
+                      Sold by <strong className={isSellerClickable ? 'pdp-seller-link' : ''}>{sellerName}</strong>
+                    </span>
+                    {(product.seller_info?.is_verified ?? true) && (
+                      <span className="pdp-verified-check">Verified</span>
+                    )}
+                    {isSellerClickable && (
+                      <svg
+                        className="pdp-merchant-arrow"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    )}
+                  </div>
+                )
+              })()}
 
               {/* Star Rating Quick Badge */}
               <div className="pdp-rating-pill-row">
@@ -1012,7 +1072,7 @@ export function ProductDetailPage({
             {/* Pricing Section */}
             <div className="pdp-pricing-card">
               <div className="pdp-price-row">
-                <span className="pdp-selling-price">${priceMetrics.sellingPrice}</span>
+                <span className="pdp-selling-price">{priceMetrics.formattedPrice}</span>
               </div>
 
               {/* Stock Availability Indicator */}
@@ -1305,7 +1365,7 @@ export function ProductDetailPage({
               <div className="pdp-my-review-header">
                 <div>
                   <span className="pdp-my-review-badge">Your Review</span>
-                  <span style={{ marginLeft: '8px', color: '#EAB308' }}>
+                  <span style={{ marginLeft: '8px', color: 'var(--status-warning-text, #F59E0B)' }}>
                     {'★'.repeat(reviewsData.user_review.rating)}
                     {'☆'.repeat(5 - reviewsData.user_review.rating)}
                   </span>
@@ -1547,7 +1607,7 @@ export function ProductDetailPage({
       {/* MOBILE STICKY PURCHASE BOTTOM BAR */}
       <div className="pdp-mobile-sticky-bar" aria-label="Quick purchase actions">
         <div className="pdp-sticky-price-box">
-          <span className="pdp-sticky-price">${priceMetrics.sellingPrice}</span>
+          <span className="pdp-sticky-price">{priceMetrics.formattedPrice}</span>
         </div>
         <div className="pdp-sticky-cta-group">
           <button

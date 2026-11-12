@@ -4,6 +4,7 @@ import type { AdminProductItem } from '../../types/admin'
 import { getAdminCategories, getAdminProducts, moderateProduct } from '../../services/adminService'
 import { API_BASE_URL } from '../../constants/auth'
 import { AdminNotification } from './AdminNotification'
+import { formatPrice } from '../../utils/currency'
 
 export interface AdminSellerProductsTabProps {
   onRefreshStats?: () => void
@@ -258,7 +259,7 @@ export function AdminSellerProductsTab({
               ))}
             </select>
             {categoriesError && (
-              <span role="alert" style={{ color: '#EF4444', fontSize: '0.78rem' }}>
+              <span role="alert" style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.78rem' }}>
                 Categories unavailable.{' '}
                 <button type="button" className="admin-seller-text-button" onClick={() => void fetchCategories()}>
                   Retry
@@ -347,7 +348,7 @@ export function AdminSellerProductsTab({
             <p>Loading seller product listings...</p>
           </div>
         ) : error ? (
-          <div style={{ padding: '2.5rem', textAlign: 'center', color: '#EF4444' }}>
+          <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--status-danger-text, #EF4444)' }}>
             <p>{error}</p>
             <button
               type="button"
@@ -466,7 +467,7 @@ export function AdminSellerProductsTab({
                     <td style={{ color: 'var(--text-secondary)' }}>{p.category_name || 'Unassigned'}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{p.sku || '—'}</td>
                     <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
-                      ${p.price.toFixed(2)}
+                      {formatPrice(p.price)}
                     </td>
                     <td>
                       <span

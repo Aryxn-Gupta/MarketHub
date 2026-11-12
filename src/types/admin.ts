@@ -11,6 +11,7 @@ export interface AdminOverviewStats {
   pending_applications: number
   approved_applications: number
   rejected_applications: number
+  draft_applications?: number
   // Product & order metrics clearly indicate whether the tables exist yet in the database
   total_products: number
   active_products: number
@@ -75,7 +76,7 @@ export interface RegistrationTrendItem {
 
 // Slice of seller applications by status (for percentage distribution bars)
 export interface ApplicationDistributionItem {
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | string
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT' | string
   count: number
   percentage: number
 }

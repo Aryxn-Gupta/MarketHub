@@ -2,6 +2,7 @@ import { useState, useId, useMemo } from 'react'
 import type { SellerRefundItem, RefundReviewPayload } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { formatPrice } from '../../utils/currency'
 
 interface SellerRefundsTabProps {
   refunds: SellerRefundItem[]
@@ -114,7 +115,7 @@ export function SellerRefundsTab({
           </div>
         ) : error ? (
           <div className="seller-empty-state">
-            <p style={{ color: '#EF4444' }}>{error}</p>
+            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
         ) : filteredRefunds.length === 0 ? (
           <div className="seller-empty-state">
@@ -159,8 +160,8 @@ export function SellerRefundsTab({
                         Order #{item.order_id} &bull; Customer: {item.customer_name}
                       </div>
                     </td>
-                    <td style={{ fontWeight: 800, color: '#FBBF24', fontSize: '0.92rem' }}>
-                      ${item.amount.toFixed(2)}
+                    <td style={{ fontWeight: 800, color: 'var(--status-warning-text, #FBBF24)', fontSize: '0.92rem' }}>
+                      {formatPrice(item.amount)}
                     </td>
                     <td style={{ maxWidth: '220px' }}>
                       <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>{item.reason}</span>
@@ -270,7 +271,7 @@ export function SellerRefundsTab({
             <form onSubmit={handleSubmitReview}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {modalError}
                   </div>
                 )}
@@ -281,7 +282,7 @@ export function SellerRefundsTab({
                     Order #{reviewingItem.order_id} &bull; {reviewingItem.product_name}
                   </div>
                   <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--color-primary-dark)', marginTop: '0.3rem' }}>
-                    Claim Amount: ${reviewingItem.amount.toFixed(2)}
+                    Claim Amount: {formatPrice(reviewingItem.amount)}
                   </div>
                   <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
                     Customer Reason: &ldquo;{reviewingItem.reason}&rdquo;

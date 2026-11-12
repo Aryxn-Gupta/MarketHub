@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { AdminDashboardStatsResponse } from '../../types/admin'
+import { formatPrice, formatCompactCurrency } from '../../utils/currency'
 
 interface AdminOverviewTabProps {
   stats: AdminDashboardStatsResponse | null
@@ -43,6 +44,76 @@ function toLocalDateString(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+/**
+ * Format ISO date string (YYYY-MM-DD) to short readable month and day (e.g. "Nov 06").
+ */
+function formatChartDate(isoDate: string): string {
+  if (!isoDate) return ''
+  try {
+    const parts = isoDate.split('-')
+    if (parts.length === 3) {
+      const year = parseInt(parts[0], 10)
+      const month = parseInt(parts[1], 10) - 1
+      const day = parseInt(parts[2], 10)
+      const d = new Date(year, month, day)
+      return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+    }
+    const d = new Date(isoDate)
+    return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+  } catch {
+    return isoDate.slice(5)
+  }
+}
+
+/**
+ * Format ISO date string (YYYY-MM-DD) to full readable label for tooltip (e.g. "Nov 06, 2026").
+ */
+function formatTooltipDate(isoDate: string): string {
+  if (!isoDate) return ''
+  try {
+    const parts = isoDate.split('-')
+    if (parts.length === 3) {
+      const year = parseInt(parts[0], 10)
+      const month = parseInt(parts[1], 10) - 1
+      const day = parseInt(parts[2], 10)
+      const d = new Date(year, month, day)
+      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    }
+    return formatDate(isoDate)
+  } catch {
+    return isoDate
+  }
+}
+
+/**
+ * Determine which X-axis date label indices should show text to avoid overlap and clipping.
+ */
+function getVisibleLabelIndices(total: number): Set<number> {
+  const visible = new Set<number>()
+  if (total <= 8) {
+    for (let i = 0; i < total; i++) visible.add(i)
+    return visible
+  }
+  const step = Math.ceil(total / 6)
+  for (let i = 0; i < total; i += step) {
+    visible.add(i)
+  }
+  if (!visible.has(total - 1)) {
+    if (visible.has(total - 2) && total > 3) {
+      visible.delete(total - 2)
+    }
+    visible.add(total - 1)
+  }
+  return visible
+}
+
+/**
+ * Helper to format compact currency (e.g. ₹1.2k, ₹273k).
+ */
+function formatCurrencyShort(amount: number): string {
+  return formatCompactCurrency(amount)
 }
 
 /**
@@ -138,8 +209,38 @@ export function AdminOverviewTab({
     return Math.max(...counts, 5)
   }, [stats])
   const maxActivitySales = useMemo(
-    () => Math.max(...(stats?.activity_trends || []).map((item) => item.gross_sales), 1),
+    () => Math.max(...(stats?.activity_trends || []).map((item) => Number(item.gross_sales) || 0), 1),
     [stats]
+  )
+
+  // Summary metrics for User Registration Trends
+  const regMetrics = useMemo(() => {
+    const trends = stats?.registration_trends || []
+    if (!trends.length) return { total: 0, avg: '0', peak: 0 }
+    const total = trends.reduce((acc, t) => acc + (t.count || 0), 0)
+    const peak = Math.max(...trends.map((t) => t.count || 0), 0)
+    const avg = trends.length > 0 ? (total / trends.length).toFixed(1) : '0'
+    return { total, avg, peak }
+  }, [stats?.registration_trends])
+
+  // Summary metrics for Paid Gross Sales Trend
+  const salesMetrics = useMemo(() => {
+    const trends = stats?.activity_trends || []
+    if (!trends.length) return { total: 0, avg: 0, peak: 0 }
+    const total = trends.reduce((acc, t) => acc + (Number(t.gross_sales) || 0), 0)
+    const peak = Math.max(...trends.map((t) => Number(t.gross_sales) || 0), 0)
+    const avg = trends.length > 0 ? Math.round(total / trends.length) : 0
+    return { total, avg, peak }
+  }, [stats?.activity_trends])
+
+  const visibleRegIndices = useMemo(
+    () => getVisibleLabelIndices(stats?.registration_trends?.length || 0),
+    [stats?.registration_trends]
+  )
+
+  const visibleSalesIndices = useMemo(
+    () => getVisibleLabelIndices(stats?.activity_trends?.length || 0),
+    [stats?.activity_trends]
   )
 
   if (error) {
@@ -314,11 +415,19 @@ export function AdminOverviewTab({
           <div className="admin-stat-value">{stats?.overview?.total_applications ?? 0}</div>
           <div className="admin-stat-sub">
             <span>
-              <span style={{ color: '#F59E0B', fontWeight: 600 }}>{stats?.overview?.pending_applications ?? 0}</span> pending
+              <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>{stats?.overview?.pending_applications ?? 0}</span> pending
             </span>
             <span style={{ opacity: 0.4 }}>•</span>
             <span>
-              <span style={{ color: '#F87171', fontWeight: 600 }}>{stats?.overview?.rejected_applications ?? 0}</span> rejected
+              <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.approved_applications ?? 0}</span> approved
+            </span>
+            <span style={{ opacity: 0.4 }}>•</span>
+            <span>
+              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.rejected_applications ?? 0}</span> rejected
+            </span>
+            <span style={{ opacity: 0.4 }}>•</span>
+            <span>
+              <span style={{ color: 'var(--status-info-text, #818CF8)', fontWeight: 600 }}>{stats?.overview?.draft_applications ?? 0}</span> drafts
             </span>
           </div>
         </div>
@@ -368,15 +477,15 @@ export function AdminOverviewTab({
           <div className="admin-stat-value">{stats?.overview?.total_orders ?? 0}</div>
           <div className="admin-stat-sub">
             <span>
-              <span style={{ color: '#FBBF24', fontWeight: 600 }}>{stats?.overview?.pending_orders ?? 0}</span> in progress
+              <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_orders ?? 0}</span> in progress
             </span>
             <span style={{ opacity: 0.4 }}>•</span>
             <span>
-              <span style={{ color: '#34D399', fontWeight: 600 }}>{stats?.overview?.completed_orders ?? 0}</span> completed
+              <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.completed_orders ?? 0}</span> completed
             </span>
             <span style={{ opacity: 0.4 }}>•</span>
             <span>
-              <span style={{ color: '#F87171', fontWeight: 600 }}>{stats?.overview?.cancelled_orders ?? 0}</span> cancelled
+              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.cancelled_orders ?? 0}</span> cancelled
             </span>
           </div>
         </div>
@@ -411,9 +520,7 @@ export function AdminOverviewTab({
           </div>
           <div className="admin-stat-label">Gross sales · selected period</div>
           <div className="admin-stat-value">
-            {new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(
-              stats?.overview?.gross_sales ?? 0
-            )}
+            {formatPrice(stats?.overview?.gross_sales ?? 0)}
           </div>
           <div className="admin-stat-sub">Paid, non-cancelled item totals before refunds</div>
         </div>
@@ -450,15 +557,15 @@ export function AdminOverviewTab({
           <div className="admin-stat-value">{stats?.overview?.completed_payments ?? 0} paid</div>
           <div className="admin-stat-sub">
             <span>
-              <span style={{ color: '#FBBF24', fontWeight: 600 }}>{stats?.overview?.pending_payments ?? 0}</span> pending
+              <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_payments ?? 0}</span> pending
             </span>
             <span style={{ opacity: 0.4 }}>•</span>
             <span>
-              <span style={{ color: '#F87171', fontWeight: 600 }}>{stats?.overview?.failed_payments ?? 0}</span> failed
+              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.failed_payments ?? 0}</span> failed
             </span>
             <span style={{ opacity: 0.4 }}>•</span>
             <span>
-              <span style={{ color: '#A78BFA', fontWeight: 600 }}>{stats?.overview?.refunded_payments ?? 0}</span> refunded
+              <span style={{ color: 'var(--color-purple, #7C3AED)', fontWeight: 600 }}>{stats?.overview?.refunded_payments ?? 0}</span> refunded
             </span>
           </div>
         </div>
@@ -565,11 +672,30 @@ export function AdminOverviewTab({
         <div className="admin-card">
           <div className="admin-card-header">
             <div>
-              <h3 className="admin-card-title">User Registration Trends</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <h3 className="admin-card-title">User Registration Trends</h3>
+                <span className="admin-chart-legend-badge">
+                  <span className="admin-chart-legend-dot" style={{ backgroundColor: '#3B82F6' }} />
+                  Registrations
+                </span>
+              </div>
               <p className="admin-card-subtitle">Daily new user registrations</p>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-
+              <div className="admin-chart-summary-pills">
+                <div className="admin-chart-summary-pill" title="Total registrations in period">
+                  <span className="pill-label">Total</span>
+                  <span className="pill-val">{regMetrics.total}</span>
+                </div>
+                <div className="admin-chart-summary-pill" title="Average registrations per day">
+                  <span className="pill-label">Avg/Day</span>
+                  <span className="pill-val">{regMetrics.avg}</span>
+                </div>
+                <div className="admin-chart-summary-pill" title="Peak single-day registrations">
+                  <span className="pill-label">Peak</span>
+                  <span className="pill-val">{regMetrics.peak}</span>
+                </div>
+              </div>
               <button
                 type="button"
                 className="admin-section-nav-btn"
@@ -592,9 +718,13 @@ export function AdminOverviewTab({
               </div>
             ) : (
               <div className="admin-bar-chart">
-                {stats.registration_trends.map((item) => {
-                  const barHeight = Math.max((item.count / maxTrendCount) * 150, 6)
-                  const label = item.date.slice(5) // e.g. "10-23"
+                {stats.registration_trends.map((item, idx, arr) => {
+                  const barHeight = item.count > 0 ? Math.max(Math.round((item.count / maxTrendCount) * 140), 6) : 0
+                  const isVisibleLabel = visibleRegIndices.has(idx)
+                  const formattedDate = formatChartDate(item.date)
+                  const tooltipDate = formatTooltipDate(item.date)
+                  const isFirst = idx <= 1
+                  const isLast = idx >= arr.length - 2
 
                   return (
                     <div
@@ -604,19 +734,28 @@ export function AdminOverviewTab({
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
-                      title={`Click to view users (${item.date}: ${item.count} users)`}
+                      title={`Click to view users (${tooltipDate}: ${item.count} users)`}
                     >
-                      <div className="admin-chart-tooltip">
-                        {item.date}: {item.count} {item.count === 1 ? 'user' : 'users'}
+                      <div
+                        className="admin-chart-tooltip"
+                        style={{
+                          left: isFirst ? '0' : isLast ? 'auto' : '50%',
+                          right: isLast ? '0' : 'auto',
+                          transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                        }}
+                      >
+                        {tooltipDate}: {item.count} {item.count === 1 ? 'user' : 'users'}
                       </div>
                       <div className="admin-chart-bar-wrapper">
                         <div
                           className="admin-chart-bar"
                           style={{ height: `${barHeight}px` }}
-                          aria-label={`${item.date}: ${item.count} users`}
+                          aria-label={`${tooltipDate}: ${item.count} users`}
                         />
                       </div>
-                      <div className="admin-chart-date-label">{label}</div>
+                      <div className="admin-chart-date-label">
+                        {isVisibleLabel ? formattedDate : '\u00A0'}
+                      </div>
                     </div>
                   )
                 })}
@@ -650,10 +789,13 @@ export function AdminOverviewTab({
             {stats?.application_distribution?.map((item) => {
               const isApproved = item.status === 'APPROVED'
               const isPending = item.status === 'PENDING'
+              const isDraft = item.status === 'DRAFT'
               const color = isApproved
                 ? '#34D399'
                 : isPending
                 ? '#F59E0B'
+                : isDraft
+                ? '#818CF8'
                 : '#F87171'
 
               return (
@@ -717,31 +859,59 @@ export function AdminOverviewTab({
         <div className="admin-card">
           <div className="admin-card-header">
             <div>
-              <h3 className="admin-card-title">Paid Gross Sales Trend</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <h3 className="admin-card-title">Paid Gross Sales Trend</h3>
+                <span className="admin-chart-legend-badge">
+                  <span className="admin-chart-legend-dot" style={{ backgroundColor: '#10B981' }} />
+                  Paid Sales (₹)
+                </span>
+              </div>
               <p className="admin-card-subtitle">Paid, non-cancelled order item value; excludes shipping and refunds</p>
             </div>
-            {onNavigateToOrders && (
-              <button
-                type="button"
-                className="admin-section-nav-btn"
-                onClick={onNavigateToOrders}
-                title="View orders and sales"
-              >
-                <span>Orders</span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </button>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <div className="admin-chart-summary-pills">
+                <div className="admin-chart-summary-pill" title="Total gross sales in period">
+                  <span className="pill-label">Total</span>
+                  <span className="pill-val">{formatCurrencyShort(salesMetrics.total)}</span>
+                </div>
+                <div className="admin-chart-summary-pill" title="Average gross sales per day">
+                  <span className="pill-label">Avg/Day</span>
+                  <span className="pill-val">{formatCurrencyShort(salesMetrics.avg)}</span>
+                </div>
+                <div className="admin-chart-summary-pill" title="Peak single-day gross sales">
+                  <span className="pill-label">Peak</span>
+                  <span className="pill-val">{formatCurrencyShort(salesMetrics.peak)}</span>
+                </div>
+              </div>
+              {onNavigateToOrders && (
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={onNavigateToOrders}
+                  title="View orders and sales"
+                >
+                  <span>Orders</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              )}
+            </div>
           </div>
           <div className="admin-chart-container">
             {!stats?.activity_trends?.length ? (
               <div className="admin-state-msg">No activity for the selected period.</div>
             ) : (
               <div className="admin-bar-chart">
-                {stats.activity_trends.map((item) => {
-                  const barHeight = Math.max((item.gross_sales / maxActivitySales) * 150, item.gross_sales ? 6 : 0)
+                {stats.activity_trends.map((item, idx, arr) => {
+                  const barHeight = item.gross_sales > 0 ? Math.max(Math.round((item.gross_sales / maxActivitySales) * 140), 6) : 0
+                  const isVisibleLabel = visibleSalesIndices.has(idx)
+                  const formattedDate = formatChartDate(item.date)
+                  const tooltipDate = formatTooltipDate(item.date)
+                  const isFirst = idx <= 1
+                  const isLast = idx >= arr.length - 2
+
                   return (
                     <div
                       key={item.date}
@@ -750,19 +920,28 @@ export function AdminOverviewTab({
                       role={onNavigateToOrders ? 'button' : undefined}
                       tabIndex={onNavigateToOrders ? 0 : undefined}
                       onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-                      title={`Click to view orders for ${item.date}`}
+                      title={`Click to view orders for ${tooltipDate}`}
                     >
-                      <div className="admin-chart-tooltip">
-                        {item.date}: {new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(item.gross_sales)} · {item.orders} orders
+                      <div
+                        className="admin-chart-tooltip"
+                        style={{
+                          left: isFirst ? '0' : isLast ? 'auto' : '50%',
+                          right: isLast ? '0' : 'auto',
+                          transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                        }}
+                      >
+                        {tooltipDate}: {formatPrice(item.gross_sales)} · {item.orders} {item.orders === 1 ? 'order' : 'orders'}
                       </div>
                       <div className="admin-chart-bar-wrapper">
                         <div
-                          className="admin-chart-bar"
+                          className="admin-chart-bar admin-chart-bar-sales"
                           style={{ height: `${barHeight}px` }}
-                          aria-label={`${item.date}: ${item.gross_sales} gross sales`}
+                          aria-label={`${tooltipDate}: ${item.gross_sales} gross sales`}
                         />
                       </div>
-                      <div className="admin-chart-date-label">{item.date.slice(5)}</div>
+                      <div className="admin-chart-date-label">
+                        {isVisibleLabel ? formattedDate : '\u00A0'}
+                      </div>
                     </div>
                   )
                 })}
@@ -867,7 +1046,7 @@ export function AdminOverviewTab({
                     <td><span style={{ fontWeight: 600 }}>{item.product_name}</span></td>
                     <td>{item.seller_name}</td>
                     <td>{item.units_sold}</td>
-                    <td><strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(item.gross_sales)}</strong></td>
+                    <td><strong>{formatPrice(item.gross_sales)}</strong></td>
                   </tr>
                 )) : <tr><td colSpan={4}>No paid product sales in this period.</td></tr>}
               </tbody>
@@ -906,7 +1085,7 @@ export function AdminOverviewTab({
                   >
                     <td><div><span style={{ fontWeight: 600 }}>{item.shop_name}</span></div><small style={{ color: 'var(--text-muted)' }}>{item.seller_name}</small></td>
                     <td>{item.orders}</td>
-                    <td><strong>{new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(item.gross_sales)}</strong></td>
+                    <td><strong>{formatPrice(item.gross_sales)}</strong></td>
                   </tr>
                 )) : <tr><td colSpan={3}>No paid seller sales in this period.</td></tr>}
               </tbody>

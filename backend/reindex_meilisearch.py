@@ -345,7 +345,7 @@ def main() -> None:
             print(f"  • Verified: {sv.get('verified')}")
             print(f"  • Estimated Total Hits: {sv.get('estimated_total_hits')}")
             for p in sv.get("sample_products", []):
-                print(f"    - [{p.get('id')}] {p.get('name')} | ${p.get('price')} | Seller: {p.get('seller_name')} | In Stock: {p.get('in_stock')}")
+                print(f"    - [{p.get('id')}] {p.get('name')} | ₹{p.get('price')} | Seller: {p.get('seller_name')} | In Stock: {p.get('in_stock')}")
 
         print("=" * 65)
 

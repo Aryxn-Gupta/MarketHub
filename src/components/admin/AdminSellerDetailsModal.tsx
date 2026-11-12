@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { AdminUserItem } from '../../types/admin'
 import type { OrderResponse } from '../../types/order'
 import { getAdminOrders, updateSellerAccountStatus } from '../../services/adminService'
+import { formatPrice } from '../../utils/currency'
 import { AdminNotification } from './AdminNotification'
 
 interface AdminSellerDetailsModalProps {
@@ -233,7 +234,7 @@ export function AdminSellerDetailsModal({
                             <td>{order.order_number}</td>
                             <td>{formatDate(order.created_at)}</td>
                             <td><span className={`admin-status-pill admin-status-${order.status}`}>{order.status}</span></td>
-                            <td>{new Intl.NumberFormat(undefined, { style: 'currency', currency: 'INR' }).format(order.total_amount)}</td>
+                            <td>{formatPrice(order.total_amount)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -300,7 +301,7 @@ export function AdminSellerDetailsModal({
       {showConfirmModal && (
         <div
           className="admin-seller-modal-backdrop"
-          style={{ zIndex: 1200, backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
+          style={{ zIndex: 1200, backgroundColor: 'var(--modal-overlay, rgba(0, 0, 0, 0.65))' }}
           role="presentation"
         >
           <div
@@ -310,11 +311,11 @@ export function AdminSellerDetailsModal({
               width: '92%',
               margin: 'auto',
               padding: '1.75rem',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+              boxShadow: 'var(--shadow-lg, 0 25px 50px -12px rgba(0, 0, 0, 0.7))',
               borderRadius: '12px',
               border: showConfirmModal === 'SUSPEND'
-                ? '1px solid rgba(239, 68, 68, 0.4)'
-                : '1px solid rgba(16, 185, 129, 0.4)',
+                ? '1px solid var(--status-danger-text, rgba(239, 68, 68, 0.4))'
+                : '1px solid var(--status-success-text, rgba(16, 185, 129, 0.4))',
             }}
             role="dialog"
             aria-modal="true"
@@ -325,7 +326,7 @@ export function AdminSellerDetailsModal({
               style={{
                 margin: '0 0 0.5rem',
                 fontSize: '1.15rem',
-                color: showConfirmModal === 'SUSPEND' ? '#F87171' : '#34D399',
+                color: showConfirmModal === 'SUSPEND' ? 'var(--status-danger-text, #F87171)' : 'var(--status-success-text, #34D399)',
               }}
             >
               {showConfirmModal === 'SUSPEND' ? 'Suspend Seller Account' : 'Reactivate Seller Account'}
@@ -342,7 +343,7 @@ export function AdminSellerDetailsModal({
               style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}
             >
               {showConfirmModal === 'SUSPEND' ? 'Suspension Reason' : 'Reactivation Reason'}
-              <span style={{ color: '#EF4444' }}> *</span>
+              <span style={{ color: 'var(--status-danger-text, #EF4444)' }}> *</span>
               <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
                 (minimum 5 characters)
               </span>

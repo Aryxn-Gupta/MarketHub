@@ -39,6 +39,18 @@ export interface SalesTrendPoint {
   date: string
   sales: number
   orders: number
+  paid_sales?: number
+  units?: number
+}
+
+export interface OrderTrendPoint {
+  date: string
+  orders: number
+  delivered?: number
+  delivered_orders?: number
+  in_progress?: number
+  in_progress_orders?: number
+  cancelled?: number
 }
 
 export interface TopSellingProduct {
@@ -47,15 +59,26 @@ export interface TopSellingProduct {
   units_sold: number
   revenue: number
   image_url?: string | null
+  sku?: string | null
+  current_stock?: number
+  is_active?: boolean
 }
 
 export interface SellerAnalyticsData {
   period: string
+  period_start?: string
+  period_end?: string
+  gross_sales: number
   total_sales: number
+  paid_revenue: number
+  refunds_amount: number
+  seller_earnings: number
   total_orders: number
   average_order_value: number
   total_products: number
   active_products: number
+  inactive_products?: number
+  total_inventory?: number
   low_stock_products: number
   out_of_stock_products: number
   pending_orders: number
@@ -66,7 +89,10 @@ export interface SellerAnalyticsData {
   cancelled_orders: number
   total_returns: number
   pending_returns: number
+  total_refunds?: number
+  pending_refunds?: number
   sales_trend: SalesTrendPoint[]
+  orders_trend?: OrderTrendPoint[]
   top_products: TopSellingProduct[]
 }
 
@@ -569,13 +595,22 @@ export interface SellerOverviewStats {
   inactive_products: number
   low_stock_products: number
   out_of_stock_products: number
+  total_inventory?: number
   new_orders: number
   processing_orders: number
+  ready_to_ship_orders?: number
   awaiting_shipment: number
+  shipped_orders?: number
   completed_orders: number
+  cancelled_orders?: number
+  total_orders?: number
   pending_returns: number
   pending_refunds: number
   total_sales: number
+  gross_sales?: number
+  paid_revenue?: number
+  refunds_amount?: number
+  net_earnings?: number
   recent_orders: SellerOrderItem[]
   low_stock_items: SellerProduct[]
 }

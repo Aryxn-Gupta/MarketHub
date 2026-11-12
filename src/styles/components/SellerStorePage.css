@@ -230,3 +230,83 @@
 [data-theme="dark"] .store-product-price {
   color: var(--color-lime, #C8F169);
 }
+
+/* Stock Badges on Store Cards */
+.store-stock-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background-color: rgba(239, 68, 68, 0.9);
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  z-index: 2;
+}
+
+.store-stock-badge.is-low {
+  background-color: rgba(245, 158, 11, 0.9);
+}
+
+/* Skeleton Loading State */
+.store-skeleton-pulse {
+  background: linear-gradient(90deg, var(--bg-muted, #E9ECEF) 25%, var(--bg-surface-hover, #F1F3F5) 50%, var(--bg-muted, #E9ECEF) 75%);
+  background-size: 200% 100%;
+  animation: storeShimmer 1.5s infinite;
+  border-radius: 8px;
+}
+
+[data-theme="dark"] .store-skeleton-pulse {
+  background: linear-gradient(90deg, #1E232A 25%, #282E37 50%, #1E232A 75%);
+  background-size: 200% 100%;
+}
+
+@keyframes storeShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* Empty State Container */
+.store-empty-box {
+  text-align: center;
+  padding: 4rem 1.5rem;
+  background-color: var(--bg-surface, #FFFFFF);
+  border: 1px dashed var(--border-medium, rgba(0, 0, 0, 0.15));
+  border-radius: 12px;
+  margin: 1.5rem 0;
+}
+
+[data-theme="dark"] .store-empty-box {
+  border-color: rgba(255, 255, 255, 0.15);
+}
+
+.store-empty-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 1rem;
+  color: var(--text-muted, #6C727A);
+  opacity: 0.7;
+}
+
+.store-empty-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary, #1A1D1F);
+  margin-bottom: 0.5rem;
+}
+
+.store-empty-desc {
+  font-size: 0.88rem;
+  color: var(--text-muted, #6C727A);
+  max-width: 420px;
+  margin: 0 auto 1.5rem;
+  line-height: 1.45;
+}

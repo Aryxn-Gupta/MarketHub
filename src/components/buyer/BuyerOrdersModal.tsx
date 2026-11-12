@@ -9,6 +9,7 @@ import {
 import { getToken } from '../../services/authService'
 import { resolveProductImageUrl } from '../../services/productService'
 import { cartService } from '../../services/cartService'
+import { formatPrice } from '../../utils/currency'
 import '../../styles/components/BuyerModals.css'
 
 interface BuyerOrdersModalProps {
@@ -762,7 +763,7 @@ export function BuyerOrdersModal({
             </div>
           ) : error ? (
             <div className="buyer-empty-orders">
-              <div className="buyer-empty-icon-wrap" style={{ color: '#EF4444' }}>
+              <div className="buyer-empty-icon-wrap" style={{ color: 'var(--status-danger-text, #EF4444)' }}>
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
@@ -854,7 +855,7 @@ export function BuyerOrdersModal({
                       <div className="order-meta-col">
                         <span className="order-meta-label">TOTAL AMOUNT</span>
                         <span className="order-meta-val order-meta-val-accent">
-                          ${typeof order.total_amount === 'number' ? order.total_amount.toFixed(2) : order.total_amount}
+                          {formatPrice(order.total_amount)}
                         </span>
                       </div>
 
@@ -1228,11 +1229,11 @@ export function BuyerOrdersModal({
 
                                   {/* Price Adjustment Details for Exchanges */}
                                   {relatedReturn?.price_difference_amount != null && (
-                                    <div style={{ fontSize: '0.76rem', color: '#FBBF24', fontWeight: 600 }}>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--status-warning-text, #FBBF24)', fontWeight: 600 }}>
                                       {relatedReturn.price_difference_status === 'PAYMENT_REQUIRED'
-                                        ? `⚠️ Additional payment of $${Number(relatedReturn.price_difference_amount).toFixed(2)} is due prior to dispatch.`
+                                        ? `⚠️ Additional payment of ${formatPrice(relatedReturn.price_difference_amount)} is due prior to dispatch.`
                                         : relatedReturn.price_difference_status === 'REFUND_ELIGIBLE' || relatedReturn.price_difference_status === 'REFUND_REQUESTED'
-                                          ? `✓ Price adjustment refund of $${Math.abs(Number(relatedReturn.price_difference_amount)).toFixed(2)} will be returned.`
+                                          ? `✓ Price adjustment refund of ${formatPrice(Math.abs(Number(relatedReturn.price_difference_amount)))} will be returned.`
                                           : 'Exchange value is even.'}
                                     </div>
                                   )}
@@ -1242,7 +1243,7 @@ export function BuyerOrdersModal({
                                     <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
                                       {relatedReturn.refunds.map((ref) => (
                                         <div key={ref.id}>
-                                          Refund Status: <strong>{ref.status}</strong> · ${Number(ref.amount).toFixed(2)}
+                                          Refund Status: <strong>{ref.status}</strong> · {formatPrice(ref.amount)}
                                           {ref.notes ? ` (${ref.notes})` : ''}
                                         </div>
                                       ))}
@@ -1386,7 +1387,7 @@ export function BuyerOrdersModal({
                                           </option>
                                           {exchangeOptions.map((opt) => (
                                             <option key={opt.id} value={opt.id}>
-                                              {opt.title} · ${opt.price.toFixed(2)} ({opt.stock_quantity} in stock)
+                                              {opt.title} · {formatPrice(opt.price)} ({opt.stock_quantity} in stock)
                                             </option>
                                           ))}
                                         </select>
@@ -1420,7 +1421,7 @@ export function BuyerOrdersModal({
                                   </div>
 
                                   {returnFormError && (
-                                    <div role="alert" style={{ color: '#EF4444', fontSize: '0.76rem', fontWeight: 700 }}>
+                                    <div role="alert" style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.76rem', fontWeight: 700 }}>
                                       {returnFormError}
                                     </div>
                                   )}
@@ -1456,10 +1457,10 @@ export function BuyerOrdersModal({
                           <div className="order-item-secondary">
                             <div className="order-item-price-block">
                               <span className="order-item-subtotal">
-                                ${(it.price_at_purchase * it.quantity).toFixed(2)}
+                                {formatPrice(it.price_at_purchase * it.quantity)}
                               </span>
                               <span className="order-item-qty-rate">
-                                Qty: {it.quantity} × ${it.price_at_purchase.toFixed(2)}
+                                Qty: {it.quantity} × {formatPrice(it.price_at_purchase)}
                               </span>
                             </div>
 
@@ -1591,22 +1592,22 @@ export function BuyerOrdersModal({
                       <div className="order-financial-list">
                         <div className="order-financial-row">
                           <span>Items Subtotal:</span>
-                          <span>${order.subtotal?.toFixed(2) ?? (order.total_amount - (order.shipping_fee || 0)).toFixed(2)}</span>
+                          <span>{formatPrice(order.subtotal ?? (order.total_amount - (order.shipping_fee || 0)))}</span>
                         </div>
                         <div className="order-financial-row">
                           <span>Shipping Fee:</span>
-                          <span>{order.shipping_fee > 0 ? `$${order.shipping_fee.toFixed(2)}` : 'FREE'}</span>
+                          <span>{order.shipping_fee > 0 ? formatPrice(order.shipping_fee) : 'FREE'}</span>
                         </div>
                         {order.discount_amount > 0 && (
-                          <div className="order-financial-row" style={{ color: '#10B981' }}>
+                          <div className="order-financial-row" style={{ color: 'var(--status-success-text, #10B981)' }}>
                             <span>Savings / Discount:</span>
-                            <span>-${order.discount_amount.toFixed(2)}</span>
+                            <span>-{formatPrice(order.discount_amount)}</span>
                           </div>
                         )}
                         <div className="order-financial-row is-total">
                           <span>Grand Total:</span>
                           <span className="order-financial-total-amount">
-                            ${typeof order.total_amount === 'number' ? order.total_amount.toFixed(2) : order.total_amount}
+                            {formatPrice(order.total_amount)}
                           </span>
                         </div>
                       </div>
@@ -1649,7 +1650,7 @@ export function BuyerOrdersModal({
                             <button
                               type="button"
                               className="btn-cancel-order"
-                              style={{ background: '#EF4444', color: '#FFFFFF', borderColor: '#EF4444' }}
+                              style={{ background: 'var(--status-danger-text, #EF4444)', color: '#FFFFFF', borderColor: 'var(--status-danger-text, #EF4444)' }}
                               disabled={isSubmittingCancel}
                               onClick={() => handleCancelOrder(order.id)}
                             >

@@ -1,4 +1,5 @@
 import type { SellerOverviewStats, SellerActiveTab } from '../../types/seller'
+import { formatPrice } from '../../utils/currency'
 
 interface SellerOverviewTabProps {
   stats: SellerOverviewStats | null
@@ -26,8 +27,8 @@ export function SellerOverviewTab({
 
   if (error || !stats) {
     return (
-      <div className="seller-card" style={{ borderColor: 'rgba(239, 68, 68, 0.3)' }}>
-        <h3 style={{ color: '#EF4444', marginBottom: '0.5rem' }}>Unable to load dashboard data</h3>
+      <div className="seller-card" style={{ borderColor: 'var(--status-danger-border, rgba(239, 68, 68, 0.3))' }}>
+        <h3 style={{ color: 'var(--status-danger-text, #EF4444)', marginBottom: '0.5rem' }}>Unable to load dashboard data</h3>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>{error || 'No stats received from backend.'}</p>
       </div>
     )
@@ -96,7 +97,7 @@ export function SellerOverviewTab({
           </div>
           <div className="seller-kpi-value">{stats.total_products}</div>
           <div className="seller-kpi-subtext">
-            {stats.active_products} active &bull; {stats.inactive_products} inactive
+            {stats.active_products} active &bull; {stats.inactive_products} inactive &bull; {stats.total_inventory ?? 0} units
           </div>
         </div>
 
@@ -104,7 +105,7 @@ export function SellerOverviewTab({
         <div className="seller-kpi-card" onClick={() => onNavigateTab('inventory')} style={{ cursor: 'pointer' }}>
           <div className="seller-kpi-header">
             <span className="seller-kpi-label">Low Stock Alerts</span>
-            <div className="seller-kpi-icon" style={{ backgroundColor: stats.low_stock_products > 0 ? 'rgba(245, 158, 11, 0.15)' : undefined, color: stats.low_stock_products > 0 ? '#FBBF24' : undefined }}>
+            <div className="seller-kpi-icon" style={{ backgroundColor: stats.low_stock_products > 0 ? 'var(--status-warning-bg, rgba(245, 158, 11, 0.15))' : undefined, color: stats.low_stock_products > 0 ? 'var(--status-warning-text, #FBBF24)' : undefined }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
                 <line x1="12" y1="9" x2="12" y2="13" />
@@ -112,7 +113,7 @@ export function SellerOverviewTab({
               </svg>
             </div>
           </div>
-          <div className="seller-kpi-value" style={{ color: stats.low_stock_products > 0 ? '#FBBF24' : 'var(--text-primary)' }}>
+          <div className="seller-kpi-value" style={{ color: stats.low_stock_products > 0 ? 'var(--status-warning-text, #FBBF24)' : 'var(--text-primary)' }}>
             {stats.low_stock_products}
           </div>
           <div className="seller-kpi-subtext">
@@ -132,16 +133,16 @@ export function SellerOverviewTab({
               </svg>
             </div>
           </div>
-          <div className="seller-kpi-value">{stats.processing_orders + stats.new_orders}</div>
+          <div className="seller-kpi-value">{stats.awaiting_shipment ?? (stats.processing_orders + stats.new_orders)}</div>
           <div className="seller-kpi-subtext">
-            {stats.new_orders} new &bull; {stats.completed_orders} completed
+            {stats.new_orders} new &bull; {stats.shipped_orders ?? 0} shipped &bull; {stats.completed_orders} delivered
           </div>
         </div>
 
         {/* Total Sales */}
-        <div className="seller-kpi-card">
+        <div className="seller-kpi-card" onClick={() => onNavigateTab('analytics')} style={{ cursor: 'pointer' }}>
           <div className="seller-kpi-header">
-            <span className="seller-kpi-label">Completed Sales</span>
+            <span className="seller-kpi-label">Gross Sales</span>
             <div className="seller-kpi-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <line x1="12" x2="12" y1="2" y2="22" />
@@ -149,11 +150,11 @@ export function SellerOverviewTab({
               </svg>
             </div>
           </div>
-          <div className="seller-kpi-value" style={{ color: 'var(--color-primary-dark)' }}>
-            ${stats.total_sales.toFixed(2)}
+          <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #10B981)' }}>
+            {formatPrice(stats.gross_sales ?? stats.total_sales ?? 0)}
           </div>
           <div className="seller-kpi-subtext">
-            From {stats.completed_orders} delivered orders
+            Paid: {formatPrice(stats.paid_revenue ?? 0)} &bull; {stats.completed_orders} delivered
           </div>
         </div>
 
@@ -220,7 +221,7 @@ export function SellerOverviewTab({
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{item.customer_email}</div>
                       </td>
                       <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
-                        ${item.total_item_price.toFixed(2)}
+                        {formatPrice(item.total_item_price)}
                       </td>
                       <td>
                         <span className={`status-pill ${item.fulfillment_status === 'DELIVERED' ? 'success' : item.fulfillment_status === 'SHIPPED' ? 'info' : item.fulfillment_status === 'CANCELLED' ? 'danger' : 'warning'}`}>
@@ -253,7 +254,7 @@ export function SellerOverviewTab({
 
           {stats.low_stock_items.length === 0 ? (
             <div className="seller-empty-state" style={{ padding: '2rem' }}>
-              <p style={{ color: '#10B981' }}>All products currently have healthy inventory levels!</p>
+              <p style={{ color: 'var(--status-success-text, #10B981)' }}>All products currently have healthy inventory levels!</p>
             </div>
           ) : (
             <div className="seller-table-container">

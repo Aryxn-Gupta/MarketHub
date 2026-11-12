@@ -142,6 +142,16 @@
   border-color: #EF4444;
 }
 
+[data-theme="dark"] .admin-homepage-btn-danger-outline {
+  color: #F87171;
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+[data-theme="dark"] .admin-homepage-btn-danger-outline:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.15);
+  border-color: #F87171;
+}
+
 .admin-homepage-btn-secondary {
   background: var(--admin-card-border, #E2E8F0);
   color: var(--admin-text-primary, #0F172A);

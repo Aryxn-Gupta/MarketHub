@@ -373,6 +373,56 @@
   margin-bottom: 0.85rem;
 }
 
+.pdp-merchant-bar.is-clickable {
+  cursor: pointer;
+  padding: 0.3rem 0.65rem;
+  margin-left: -0.65rem;
+  border-radius: 6px;
+  transition: background-color 0.18s ease, color 0.18s ease, transform 0.15s ease;
+  user-select: none;
+}
+
+.pdp-merchant-bar.is-clickable:hover {
+  background-color: var(--bg-surface-hover, rgba(0, 0, 0, 0.04));
+  color: var(--text-primary);
+}
+
+.pdp-merchant-bar.is-clickable:hover .pdp-seller-link {
+  color: var(--color-lime-text, #15803D);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pdp-merchant-bar.is-clickable:focus-visible {
+  outline: 2px solid var(--color-lime, #C8F169);
+  outline-offset: 2px;
+}
+
+.pdp-merchant-arrow {
+  opacity: 0.5;
+  margin-left: 0.15rem;
+  transition: transform 0.18s ease, opacity 0.18s ease, color 0.18s ease;
+  flex-shrink: 0;
+}
+
+.pdp-merchant-bar.is-clickable:hover .pdp-merchant-arrow {
+  opacity: 1;
+  transform: translateX(3px);
+  color: var(--color-lime-text, #15803D);
+}
+
+[data-theme='dark'] .pdp-merchant-bar.is-clickable:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme='dark'] .pdp-merchant-bar.is-clickable:hover .pdp-seller-link {
+  color: var(--color-lime, #C8F169);
+}
+
+[data-theme='dark'] .pdp-merchant-bar.is-clickable:hover .pdp-merchant-arrow {
+  color: var(--color-lime, #C8F169);
+}
+
 .pdp-verified-check {
   display: inline-block;
   padding: 0.15rem 0.5rem;

@@ -17,6 +17,7 @@ export interface ProductVariant {
 export interface SellerPublicInfo {
   seller_id: number
   shop_name: string
+  slug?: string | null
   business_description?: string | null
   city?: string | null
   state?: string | null
@@ -75,6 +76,7 @@ export interface PublicProduct {
   is_in_stock: boolean
   availability_status: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK'
   store_name?: string | null
+  store_slug?: string | null
   seller_id?: number | null
   specifications?: Record<string, unknown> | null
   is_cod_eligible?: boolean

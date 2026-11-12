@@ -408,7 +408,7 @@ export function SearchResultsPage({
               {/* Price Range Filter Form */}
               <form className="search-price-form" onSubmit={handleApplyPriceFilter}>
                 <div className="search-price-inputs">
-                  <span className="search-price-currency">$</span>
+                  <span className="search-price-currency">₹</span>
                   <input
                     type="number"
                     min="0"
@@ -484,7 +484,7 @@ export function SearchResultsPage({
               )}
               {(appliedMinPrice !== undefined || appliedMaxPrice !== undefined) && (
                 <span className="search-active-pill">
-                  Price: ${appliedMinPrice ?? 0} &ndash; ${appliedMaxPrice ?? 'Any'}
+                  Price: ₹{appliedMinPrice ?? 0} &ndash; {appliedMaxPrice !== undefined ? `₹${appliedMaxPrice}` : 'Any'}
                   <button
                     type="button"
                     onClick={() => {

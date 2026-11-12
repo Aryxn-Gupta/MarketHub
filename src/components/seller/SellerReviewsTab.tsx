@@ -184,13 +184,13 @@ export function SellerReviewsTab({
             >
               {summary.average > 0 ? summary.average.toFixed(1) : '—'}
             </div>
-            <div style={{ display: 'flex', gap: '3px', margin: '0.4rem 0', color: '#F59E0B' }}>
+            <div style={{ display: 'flex', gap: '3px', margin: '0.4rem 0', color: 'var(--status-warning-text, #F59E0B)' }}>
               {[1, 2, 3, 4, 5].map((star) => (
                 <span
                   key={star}
                   style={{
                     fontSize: '1.25rem',
-                    color: star <= Math.round(summary.average) ? '#F59E0B' : 'var(--border-medium, #D1D5DB)',
+                    color: star <= Math.round(summary.average) ? 'var(--status-warning-text, #F59E0B)' : 'var(--border-medium, #D1D5DB)',
                   }}
                 >
                   ★
@@ -235,7 +235,7 @@ export function SellerReviewsTab({
                   }}
                 >
                   <span>{stars}</span>
-                  <span style={{ color: '#F59E0B' }}>★</span>
+                  <span style={{ color: 'var(--status-warning-text, #F59E0B)' }}>★</span>
                 </button>
 
                 <div
@@ -519,9 +519,9 @@ export function SellerReviewsTab({
                   </div>
 
                   <div style={{ textAlign: 'right' }}>
-                    <div style={{ display: 'flex', gap: '2px', color: '#F59E0B' }}>
+                    <div style={{ display: 'flex', gap: '2px', color: 'var(--status-warning-text, #F59E0B)' }}>
                       {[1, 2, 3, 4, 5].map((s) => (
-                        <span key={s} style={{ fontSize: '1rem', color: s <= review.rating ? '#F59E0B' : '#D1D5DB' }}>
+                        <span key={s} style={{ fontSize: '1rem', color: s <= review.rating ? 'var(--status-warning-text, #F59E0B)' : 'var(--border-medium, #D1D5DB)' }}>
                           ★
                         </span>
                       ))}
@@ -725,7 +725,7 @@ export function SellerReviewsTab({
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
                 <span style={{ fontWeight: 700 }}>{replyingReview.customer_name || 'Buyer'}</span>
-                <span style={{ color: '#F59E0B' }}>{'★'.repeat(Math.round(replyingReview.rating))}</span>
+                <span style={{ color: 'var(--status-warning-text, #F59E0B)' }}>{'★'.repeat(Math.round(replyingReview.rating))}</span>
               </div>
               {replyingReview.product_name && (
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginBottom: '0.35rem' }}>

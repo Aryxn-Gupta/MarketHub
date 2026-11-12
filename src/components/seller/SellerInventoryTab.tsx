@@ -6,6 +6,7 @@ import type {
 } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { formatPrice } from '../../utils/currency'
 
 interface SellerInventoryTabProps {
   inventory: InventoryItem[]
@@ -211,7 +212,7 @@ export function SellerInventoryTab({
           </div>
         ) : error ? (
           <div className="seller-empty-state">
-            <p style={{ color: '#EF4444' }}>{error}</p>
+            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
         ) : filteredList.length === 0 ? (
           <div className="seller-empty-state">
@@ -245,7 +246,7 @@ export function SellerInventoryTab({
                     </td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{item.sku}</td>
                     <td style={{ color: 'var(--text-secondary)' }}>{item.category_name || 'N/A'}</td>
-                    <td style={{ color: 'var(--color-primary-dark)', fontWeight: 600 }}>${item.price.toFixed(2)}</td>
+                    <td style={{ color: 'var(--color-primary-dark)', fontWeight: 600 }}>{formatPrice(item.price)}</td>
                     <td style={{ fontWeight: 800, fontSize: '0.92rem' }}>{item.stock_quantity}</td>
                     <td>
                       {item.is_out_of_stock ? (
@@ -335,7 +336,7 @@ export function SellerInventoryTab({
             <form onSubmit={handleAdjustSubmit}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#F87171', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
                     {modalError}
                   </div>
                 )}
@@ -510,7 +511,7 @@ export function SellerInventoryTab({
                       {pagedAdjustments.map((log) => (
                         <tr key={log.id}>
                           <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{log.product_name || `Product #${log.product_id}`}</td>
-                          <td style={{ fontWeight: 800, color: log.change_quantity > 0 ? '#10B981' : '#F87171' }}>
+                          <td style={{ fontWeight: 800, color: log.change_quantity > 0 ? 'var(--status-success-text, #10B981)' : 'var(--status-danger-text, #F87171)' }}>
                             {log.change_quantity > 0 ? `+${log.change_quantity}` : log.change_quantity}
                           </td>
                           <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>

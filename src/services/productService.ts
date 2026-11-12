@@ -29,19 +29,31 @@ export function deriveStorefrontCategories(
   products: PublicProduct[],
   baseCategories: StorefrontCategory[] = []
 ): StorefrontCategory[] {
+  const isTestCategory = (name?: string, slug?: string) => {
+    const n = (name || '').toLowerCase()
+    const s = (slug || '').toLowerCase()
+    return n.includes('test') || s.includes('test')
+  }
+
   const map = new Map<number, StorefrontCategory>(
-    baseCategories.map((cat) => [cat.id, { ...cat }])
+    baseCategories
+      .filter((cat) => !isTestCategory(cat.name, cat.slug))
+      .map((cat) => [cat.id, { ...cat }])
   )
 
   for (const product of products) {
     if (product.category_id && !map.has(product.category_id)) {
       const name = product.category_name || product.category || `Category ${product.category_id}`
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+      if (isTestCategory(name, slug)) {
+        continue
+      }
       map.set(product.category_id, {
         id: product.category_id,
         name,
         slug,
         image: getCategoryCoverImage(slug),
+        product_count: undefined,
       })
     }
   }

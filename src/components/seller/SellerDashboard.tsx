@@ -596,7 +596,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   </div>
                   <div className="seller-restricted-info-row">
                     <span className="info-label">Current Status:</span>
-                    <span className="info-val" style={{ color: '#D97706' }}>Pending Administrative Decision</span>
+                    <span className="info-val" style={{ color: 'var(--status-warning-text, #D97706)' }}>Pending Administrative Decision</span>
                   </div>
                 </div>
               </>

@@ -985,6 +985,12 @@
   letter-spacing: -0.02em;
 }
 
+[data-theme="dark"] .seller-avatar-badge {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-medium);
+  color: var(--color-lime);
+}
+
 .seller-title-group {
   overflow: hidden;
 }
@@ -1017,6 +1023,11 @@
   background-color: rgba(16, 185, 129, 0.12);
   padding: 0.15rem 0.45rem;
   border-radius: var(--radius-full);
+}
+
+[data-theme="dark"] .seller-verified-tag {
+  color: #34D399;
+  background-color: rgba(52, 211, 153, 0.18);
 }
 
 .seller-stats-sub {
@@ -1404,6 +1415,18 @@
   transform: scale(1.02);
 }
 
+[data-theme="dark"] .product-card-quick-add-btn {
+  background-color: rgba(30, 32, 29, 0.92);
+  border-color: rgba(247, 245, 239, 0.2);
+  color: #F7F5EF;
+}
+
+[data-theme="dark"] .product-card-quick-add-btn:hover:not(:disabled) {
+  background-color: var(--color-lime);
+  color: var(--text-on-lime, #121312);
+  border-color: var(--color-lime);
+}
+
 .product-card-quick-add-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
@@ -1434,6 +1457,11 @@
   background-color: rgba(245, 158, 11, 0.12);
   padding: 0.15rem 0.45rem;
   border-radius: var(--radius-full);
+}
+
+[data-theme="dark"] .product-rating-pill {
+  color: #FBBF24;
+  background-color: rgba(251, 191, 36, 0.18);
 }
 
 .product-price-stack {

@@ -129,6 +129,7 @@ export function AdminApplicationsTab({
             { id: 'PENDING', label: 'Pending Review' },
             { id: 'APPROVED', label: 'Approved' },
             { id: 'REJECTED', label: 'Rejected' },
+            { id: 'DRAFT', label: 'Drafts' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -231,13 +232,13 @@ export function AdminApplicationsTab({
                       {app.status !== 'PENDING' && (
                         <div style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                           {app.notification_status === 'SENT' ? (
-                            <span style={{ color: '#10B981', fontWeight: 600 }}>Notified</span>
+                            <span style={{ color: 'var(--status-success-text, #10B981)', fontWeight: 600 }}>Notified</span>
                           ) : app.notification_status === 'FAILED' ? (
-                            <span style={{ color: '#EF4444', fontWeight: 600 }} title={app.notification_error || 'Delivery failed'}>
+                            <span style={{ color: 'var(--status-danger-text, #EF4444)', fontWeight: 600 }} title={app.notification_error || 'Delivery failed'}>
                               Failed
                             </span>
                           ) : app.notification_status === 'PENDING' ? (
-                            <span style={{ color: '#F59E0B', fontWeight: 600 }}>⏳ Queued</span>
+                            <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>⏳ Queued</span>
                           ) : (
                             <span style={{ color: 'var(--text-muted)' }}>—</span>
                           )}
@@ -312,14 +313,18 @@ export function AdminApplicationsTab({
                           Rejected: {formatDate(app.reviewed_at || app.created_at)}
                         </div>
                         {app.reapplication_eligible_at && (
-                          <div style={{ fontSize: '0.72rem', color: '#F59E0B', marginTop: '0.15rem' }}>
+                          <div style={{ fontSize: '0.72rem', color: 'var(--status-warning-text, #F59E0B)', marginTop: '0.15rem' }}>
                             Eligible: {formatDate(app.reapplication_eligible_at)}
                           </div>
                         )}
                       </div>
-                    ) : (
+                    ) : app.status === 'APPROVED' ? (
                       <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                         Approved: {formatDate(app.reviewed_at || app.created_at)}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: '0.78rem', color: 'var(--status-info-text, #818CF8)', fontWeight: 600 }}>
+                        Incomplete Draft
                       </span>
                     )}
                   </td>
@@ -433,7 +438,7 @@ export function AdminApplicationsTab({
                   color: 'var(--text-secondary, #4A5056)',
                 }}
               >
-                Rejection Reason <span style={{ color: '#EF4444' }}>* (Mandatory)</span>
+                Rejection Reason <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>* (Mandatory)</span>
               </label>
               <textarea
                 id="admin-rejection-reason"
@@ -668,12 +673,12 @@ export function AdminApplicationsTab({
                   <div><strong>Review Date:</strong> {formatDateTime(detailApp.reviewed_at)}</div>
                 )}
                 {detailApp.rejection_reason && (
-                  <div style={{ marginTop: '0.35rem', color: '#EF4444' }}>
+                  <div style={{ marginTop: '0.35rem', color: 'var(--status-danger-text, #EF4444)' }}>
                     <strong>Rejection Reason:</strong> {detailApp.rejection_reason}
                   </div>
                 )}
                 {detailApp.reapplication_eligible_at && (
-                  <div style={{ marginTop: '0.25rem', color: '#F59E0B' }}>
+                  <div style={{ marginTop: '0.25rem', color: 'var(--status-warning-text, #F59E0B)' }}>
                     <strong>Next Eligible Reapplication Date (30 Days):</strong> {formatDateTime(detailApp.reapplication_eligible_at)}
                   </div>
                 )}
@@ -687,7 +692,7 @@ export function AdminApplicationsTab({
                   )}
                 </div>
                 {detailApp.notification_error && (
-                  <div style={{ color: '#EF4444', fontSize: '0.78rem', marginTop: '0.2rem' }}>
+                  <div style={{ color: 'var(--status-danger-text, #EF4444)', fontSize: '0.78rem', marginTop: '0.2rem' }}>
                     Error: {detailApp.notification_error}
                   </div>
                 )}

@@ -11,7 +11,7 @@ import logging
 import threading
 from typing import Literal
 from decimal import Decimal
-from datetime import datetime, timezone, timedelta, date, time
+from datetime import datetime, timezone, timedelta, date, time as dt_time
 from fastapi import FastAPI, Depends, HTTPException, status, Query, Header, UploadFile, File
 from starlette.requests import Request
 from fastapi.staticfiles import StaticFiles
@@ -618,12 +618,37 @@ def _get_sellable_product(db: Session, product_id: int, *, for_update: bool = Fa
     return query.first()
 
 
-def _has_product_variants(db: Session, product_id: int) -> bool:
-    return (
-        db.query(ProductVariant.id)
-        .filter(ProductVariant.product_id == product_id)
+def _has_product_variants(db: Session, product_id: int, active_only: bool = True) -> bool:
+    query = db.query(ProductVariant.id).filter(ProductVariant.product_id == product_id)
+    if active_only:
+        query = query.filter(ProductVariant.is_active.is_(True))
+    return query.first() is not None
+
+
+def _get_default_variant(db: Session, product_id: int) -> ProductVariant | None:
+    """Return the first active in-stock variant, or the first active variant if none in stock."""
+    # 1. Prefer active variant that is in stock
+    var = (
+        db.query(ProductVariant)
+        .filter(
+            ProductVariant.product_id == product_id,
+            ProductVariant.is_active.is_(True),
+            ProductVariant.stock_quantity > 0,
+        )
+        .order_by(ProductVariant.id.asc())
         .first()
-        is not None
+    )
+    if var:
+        return var
+    # 2. Otherwise return first active variant
+    return (
+        db.query(ProductVariant)
+        .filter(
+            ProductVariant.product_id == product_id,
+            ProductVariant.is_active.is_(True),
+        )
+        .order_by(ProductVariant.id.asc())
+        .first()
     )
 
 
@@ -777,6 +802,8 @@ def list_public_products(
             Product.price > 0,
             Product.name.isnot(None),
             func.length(func.trim(Product.name)) > 0,
+            ~Category.name.ilike("%test%"),
+            ~Category.slug.ilike("%test%"),
         )
     )
 
@@ -804,6 +831,7 @@ def list_public_products(
                 )
                 .label("rn"),
             )
+            .join(Category, Product.category_id == Category.id)
             .filter(
                 Product.seller_id.in_(approved_seller_ids_query),
                 Product.is_active == True,
@@ -811,6 +839,8 @@ def list_public_products(
                 Product.price > 0,
                 Product.name.isnot(None),
                 func.length(func.trim(Product.name)) > 0,
+                ~Category.name.ilike("%test%"),
+                ~Category.slug.ilike("%test%"),
             )
         )
         if in_stock_only:
@@ -828,6 +858,30 @@ def list_public_products(
         rows = query.order_by(desc(Product.id)).offset(offset).limit(limit).all()
 
     items = []
+    product_ids = [p.id for p, _, _ in rows]
+    variants_by_product: dict[int, list[ProductVariantItem]] = {}
+    if product_ids:
+        db_variants = (
+            db.query(ProductVariant)
+            .filter(ProductVariant.product_id.in_(product_ids), ProductVariant.is_active == True)
+            .order_by(ProductVariant.id.asc())
+            .all()
+        )
+        for v in db_variants:
+            variants_by_product.setdefault(v.product_id, []).append(
+                ProductVariantItem(
+                    id=v.id,
+                    product_id=v.product_id,
+                    sku=v.sku,
+                    title=v.title,
+                    attributes=v.attributes or {},
+                    price=v.price,
+                    stock_quantity=v.stock_quantity,
+                    is_active=v.is_active,
+                    is_in_stock=v.stock_quantity > 0,
+                )
+            )
+
     for p, cat_name, s_name in rows:
         is_in_stock = p.stock_quantity > 0
         if p.stock_quantity <= 0:
@@ -852,6 +906,7 @@ def list_public_products(
                 is_in_stock=is_in_stock,
                 availability_status=avail_status,
                 store_name=s_name,
+                store_slug=re.sub(r'[^a-zA-Z0-9]+', '-', s_name.lower()).strip('-') if s_name else (str(p.seller_id) if p.seller_id else None),
                 seller_id=p.seller_id,
                 specifications=p.specifications or {},
                 is_cod_eligible=p.is_cod_eligible,
@@ -859,6 +914,7 @@ def list_public_products(
                 return_window_days=p.return_window_days,
                 warranty_duration=p.warranty_duration,
                 warranty_details=p.warranty_details,
+                variants=variants_by_product.get(p.id, []),
             )
         )
 
@@ -1059,9 +1115,12 @@ def get_public_product(
         .filter(SellerApplication.user_id == p.seller_id, SellerApplication.status == "APPROVED")
         .first()
     )
+    effective_shop_name = s_name or (seller_app.shop_name if seller_app else "MarketHub Boutique")
+    seller_slug = re.sub(r'[^a-zA-Z0-9]+', '-', effective_shop_name.lower()).strip('-') if effective_shop_name else str(p.seller_id)
     seller_info = SellerPublicInfo(
         seller_id=p.seller_id,
-        shop_name=s_name or (seller_app.shop_name if seller_app else "MarketHub Boutique"),
+        shop_name=effective_shop_name,
+        slug=seller_slug,
         business_description=seller_app.business_description if seller_app else None,
         city=seller_app.city if seller_app else None,
         state=seller_app.state if seller_app else None,
@@ -1094,6 +1153,7 @@ def get_public_product(
         is_in_stock=is_in_stock,
         availability_status=avail_status,
         store_name=s_name,
+        store_slug=seller_slug,
         seller_id=p.seller_id,
         specifications=p.specifications or {},
         is_cod_eligible=p.is_cod_eligible if p.is_cod_eligible is not None else True,
@@ -2458,13 +2518,15 @@ def get_seller_overview_stats(
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
-    """Fetch live database metrics, recent orders, low-stock items, and inquiries for the seller."""
+    """Fetch live database metrics, recent orders, low-stock items, and inventory for the seller."""
     s_id = seller.seller_id
 
+    # 1. Product & Catalog totals
     prod_stats = db.query(
         func.count(Product.id).label("total"),
         func.count(case((Product.is_active == True, Product.id))).label("active"),
         func.count(case((Product.is_active == False, Product.id))).label("inactive"),
+        func.coalesce(func.sum(Product.stock_quantity), 0).label("total_inv"),
         func.count(case((and_(Product.stock_quantity <= 5, Product.stock_quantity > 0), Product.id))).label("low_stock"),
         func.count(case((Product.stock_quantity == 0, Product.id))).label("out_of_stock"),
     ).filter(Product.seller_id == s_id).first()
@@ -2472,26 +2534,59 @@ def get_seller_overview_stats(
     total_products = prod_stats.total if prod_stats else 0
     active_products = prod_stats.active if prod_stats else 0
     inactive_products = prod_stats.inactive if prod_stats else 0
+    total_inventory = int(prod_stats.total_inv if prod_stats else 0)
     low_stock_products = prod_stats.low_stock if prod_stats else 0
     out_of_stock_products = prod_stats.out_of_stock if prod_stats else 0
 
-    order_stats = db.query(
-        func.count(case((OrderItem.fulfillment_status == "PENDING", OrderItem.id))).label("new_orders"),
-        func.count(case((OrderItem.fulfillment_status == "PROCESSING", OrderItem.id))).label("processing_orders"),
-        func.count(case((OrderItem.fulfillment_status == "DELIVERED", OrderItem.id))).label("completed_orders"),
-        func.sum(case((OrderItem.fulfillment_status == "DELIVERED", OrderItem.quantity * OrderItem.price_at_purchase))).label("total_sales"),
-    ).filter(OrderItem.seller_id == s_id).first()
+    # 2. Orders & Line Items
+    items_query = (
+        db.query(OrderItem, Order)
+        .join(Order, OrderItem.order_id == Order.id)
+        .filter(OrderItem.seller_id == s_id)
+    )
+    all_seller_items = items_query.all()
 
-    new_orders = order_stats.new_orders if order_stats else 0
-    processing_orders = order_stats.processing_orders if order_stats else 0
-    awaiting_shipment = processing_orders
-    completed_orders = order_stats.completed_orders if order_stats else 0
-    total_sales = Decimal(str(order_stats.total_sales or "0.00")) if order_stats and order_stats.total_sales is not None else Decimal("0.00")
+    distinct_orders = {ord.id for it, ord in all_seller_items}
+    total_orders = len(distinct_orders)
 
+    new_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "PENDING")
+    processing_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "PROCESSING")
+    ready_to_ship_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "READY_TO_SHIP")
+    awaiting_shipment = processing_orders + ready_to_ship_orders
+    shipped_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "SHIPPED")
+    completed_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "DELIVERED")
+    cancelled_orders = sum(1 for it, ord in all_seller_items if (it.fulfillment_status or "").upper() == "CANCELLED")
+
+    # 3. Revenue & Sales
+    valid_items = [
+        it for it, ord in all_seller_items
+        if (it.fulfillment_status or "").upper() != "CANCELLED" and (ord.status or "").upper() != "CANCELLED"
+    ]
+    gross_sales = sum(
+        Decimal(str(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase)))
+        for it in valid_items
+    ) or Decimal("0.00")
+
+    paid_items = [
+        it for it, ord in all_seller_items
+        if (it.fulfillment_status or "").upper() != "CANCELLED" and (ord.status or "").upper() != "CANCELLED" and ord.payment_status == "PAID"
+    ]
+    paid_revenue = sum(
+        Decimal(str(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase)))
+        for it in paid_items
+    ) or Decimal("0.00")
+
+    # 4. Returns & Refunds
     pending_returns = db.query(func.count(ReturnRequest.id)).filter(ReturnRequest.seller_id == s_id, ReturnRequest.status == "PENDING").scalar() or 0
     pending_refunds = db.query(func.count(RefundRequest.id)).filter(RefundRequest.seller_id == s_id, RefundRequest.status == "REQUESTED").scalar() or 0
+    refunds_amount = db.query(func.coalesce(func.sum(RefundRequest.amount), Decimal("0.00"))).filter(
+        RefundRequest.seller_id == s_id,
+        RefundRequest.status.in_(["APPROVED", "PROCESSED"])
+    ).scalar() or Decimal("0.00")
 
-    # Recent orders (top 5)
+    net_earnings = max(Decimal("0.00"), paid_revenue - refunds_amount)
+
+    # 5. Recent orders (top 5)
     recent_order_items = (
         db.query(OrderItem, Order, Product)
         .join(Order, OrderItem.order_id == Order.id)
@@ -2523,7 +2618,7 @@ def get_seller_overview_stats(
         for item, order, product in recent_order_items
     ]
 
-    # Low stock items (top 5)
+    # 6. Low stock items (top 5)
     low_stock_rows = (
         db.query(Product, Category.name.label("category_name"))
         .join(Category, Product.category_id == Category.id)
@@ -2556,15 +2651,24 @@ def get_seller_overview_stats(
         total_products=total_products,
         active_products=active_products,
         inactive_products=inactive_products,
+        total_inventory=total_inventory,
         low_stock_products=low_stock_products,
         out_of_stock_products=out_of_stock_products,
         new_orders=new_orders,
         processing_orders=processing_orders,
+        ready_to_ship_orders=ready_to_ship_orders,
         awaiting_shipment=awaiting_shipment,
+        shipped_orders=shipped_orders,
         completed_orders=completed_orders,
+        cancelled_orders=cancelled_orders,
+        total_orders=total_orders,
         pending_returns=pending_returns,
         pending_refunds=pending_refunds,
-        total_sales=total_sales,
+        total_sales=gross_sales,
+        gross_sales=gross_sales,
+        paid_revenue=paid_revenue,
+        refunds_amount=refunds_amount,
+        net_earnings=net_earnings,
         recent_orders=recent_orders_list,
         low_stock_items=low_stock_list,
     )
@@ -4562,7 +4666,7 @@ def create_product_variant(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
     if prod.seller_id != seller.seller_id and seller.user.role != "ADMIN":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to edit this product")
-    if not _has_product_variants(db, prod.id) and prod.stock_quantity > 0:
+    if not _has_product_variants(db, prod.id, active_only=False) and prod.stock_quantity > 0:
         raise HTTPException(
             status_code=409,
             detail="Set legacy product stock to zero before creating its first variant, then assign stock to variants",
@@ -4790,8 +4894,8 @@ def get_admin_dashboard_stats(
     if start_d > end_d:
         start_d, end_d = end_d, start_d
 
-    start_dt = datetime.combine(start_d, time.min)
-    end_dt = datetime.combine(end_d, time.max)
+    start_dt = datetime.combine(start_d, dt_time.min)
+    end_dt = datetime.combine(end_d, dt_time.max)
     start_str = start_d.isoformat()
     end_str = end_d.isoformat()
     num_days = (end_d - start_d).days + 1
@@ -4850,6 +4954,7 @@ def get_admin_dashboard_stats(
     pending_applications = status_counts.get("PENDING", 0)
     approved_applications = status_counts.get("APPROVED", 0)
     rejected_applications = status_counts.get("REJECTED", 0)
+    draft_applications = status_counts.get("DRAFT", 0)
 
     # 3. Marketplace catalog products (catalog totals)
     total_products = db.query(func.count(Product.id)).scalar() or 0
@@ -4876,6 +4981,7 @@ def get_admin_dashboard_stats(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != "CANCELLED",
+            Order.payment_status == "PAID",
         )
         .scalar()
     ) or Decimal("0.00")
@@ -4939,7 +5045,7 @@ def get_admin_dashboard_stats(
 
     # 6. Application status percentage distribution
     application_distribution = []
-    for st in ["APPROVED", "PENDING", "REJECTED"]:
+    for st in ["APPROVED", "PENDING", "REJECTED", "DRAFT"]:
         cnt = status_counts.get(st, 0)
         pct = (
             round((cnt / total_applications * 100), 1)
@@ -4964,6 +5070,7 @@ def get_admin_dashboard_stats(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != "CANCELLED",
+            Order.payment_status == "PAID",
         )
         .group_by(order_day_col)
         .all()
@@ -5047,6 +5154,7 @@ def get_admin_dashboard_stats(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != 'CANCELLED',
+            Order.payment_status == 'PAID',
         )
         .group_by(OrderItem.product_id, Product.name, OrderItem.product_name_snapshot, OrderItem.seller_id)
         .order_by(func.sum(func.coalesce(OrderItem.subtotal, OrderItem.price_at_purchase * OrderItem.quantity)).desc())
@@ -5077,6 +5185,7 @@ def get_admin_dashboard_stats(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != 'CANCELLED',
+            Order.payment_status == 'PAID',
         )
         .group_by(OrderItem.seller_id)
         .order_by(func.sum(func.coalesce(OrderItem.subtotal, OrderItem.price_at_purchase * OrderItem.quantity)).desc())
@@ -5169,6 +5278,7 @@ def get_admin_dashboard_stats(
             "pending_applications": pending_applications,
             "approved_applications": approved_applications,
             "rejected_applications": rejected_applications,
+            "draft_applications": draft_applications,
             "total_products": total_products,
             "active_products": active_products,
             "inactive_products": inactive_products,
@@ -5368,13 +5478,16 @@ def list_seller_applications(
         .join(User, SellerApplication.user_id == User.id)
     )
 
-    # Incomplete drafts must NEVER appear in admin review queue
-    query = query.filter(SellerApplication.status != "DRAFT")
-
-    if status and status.upper() != "ALL":
+    # Incomplete drafts do not appear in general review queue unless specifically requested
+    if status and status.upper() == "DRAFT":
+        query = query.filter(SellerApplication.status == "DRAFT")
+    elif status and status.upper() != "ALL":
         query = query.filter(SellerApplication.status == status.upper())
     elif not status:
         query = query.filter(SellerApplication.status == "PENDING")
+    else:
+        # ALL submissions in the review queue excludes unsubmitted drafts
+        query = query.filter(SellerApplication.status != "DRAFT")
 
     results = query.order_by(SellerApplication.created_at.desc(), SellerApplication.id.desc()).all()
 
@@ -6368,7 +6481,9 @@ def add_to_cart(
         if not var:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product variant not found")
     elif _has_product_variants(db, prod.id):
-        raise HTTPException(status_code=409, detail="Select an active variant before adding this product to your cart")
+        var = _get_default_variant(db, prod.id)
+        if not var:
+            raise HTTPException(status_code=409, detail="This product has no active variants available for purchase")
 
     available_stock = var.stock_quantity if var else prod.stock_quantity
     if available_stock < payload.quantity:
@@ -6378,18 +6493,27 @@ def add_to_cart(
         )
 
     cart = get_or_create_cart(current_user.id, db)
-    existing_item = (
+    # Lock the cart row to serialize concurrent additions and avoid duplicate rows
+    db.query(Cart).filter(Cart.id == cart.id).with_for_update().first()
+
+    target_variant_id = var.id if var else None
+    existing_items = (
         db.query(CartItem)
         .filter(
             CartItem.cart_id == cart.id,
             CartItem.product_id == payload.product_id,
-            CartItem.variant_id == payload.variant_id,
+            CartItem.variant_id == target_variant_id,
         )
-        .first()
+        .order_by(CartItem.id.asc())
+        .all()
     )
 
-    if existing_item:
-        new_quantity = existing_item.quantity + payload.quantity
+    if existing_items:
+        existing_item = existing_items[0]
+        total_quantity = sum(item.quantity for item in existing_items)
+        for extra in existing_items[1:]:
+            db.delete(extra)
+        new_quantity = total_quantity + payload.quantity
         if new_quantity > available_stock:
             existing_item.quantity = available_stock
         else:
@@ -6398,7 +6522,7 @@ def add_to_cart(
         new_item = CartItem(
             cart_id=cart.id,
             product_id=prod.id,
-            variant_id=var.id if var else None,
+            variant_id=target_variant_id,
             quantity=payload.quantity,
         )
         db.add(new_item)
@@ -6417,6 +6541,7 @@ def update_cart_item_quantity(
 ):
     """Update item quantity in cart. Passing quantity=0 removes the item."""
     cart = get_or_create_cart(current_user.id, db)
+    db.query(Cart).filter(Cart.id == cart.id).with_for_update().first()
     item = db.query(CartItem).filter(CartItem.id == item_id, CartItem.cart_id == cart.id).first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found")
@@ -6441,7 +6566,9 @@ def update_cart_item_quantity(
             if not var:
                 raise HTTPException(status_code=409, detail="This product variant is no longer available")
         elif _has_product_variants(db, prod.id):
-            raise HTTPException(status_code=409, detail="Select an active variant for this product")
+            var = _get_default_variant(db, prod.id)
+            if var:
+                item.variant_id = var.id
         available_stock = var.stock_quantity if var else (prod.stock_quantity if prod else 0)
         item.quantity = min(payload.quantity, available_stock)
 
@@ -6458,6 +6585,7 @@ def remove_cart_item(
 ):
     """Remove a single line item from the shopping cart."""
     cart = get_or_create_cart(current_user.id, db)
+    db.query(Cart).filter(Cart.id == cart.id).with_for_update().first()
     item = db.query(CartItem).filter(CartItem.id == item_id, CartItem.cart_id == cart.id).first()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cart item not found")
@@ -6489,6 +6617,7 @@ def sync_guest_cart(
 ):
     """Merge guest cart items into authenticated user's persistent cart without duplicates."""
     cart = get_or_create_cart(current_user.id, db)
+    db.query(Cart).filter(Cart.id == cart.id).with_for_update().first()
     for g_item in payload.items:
         prod_id = g_item.productId or g_item.product_id
         if not prod_id:
@@ -6508,30 +6637,37 @@ def sync_guest_cart(
             if not var:
                 continue
         elif _has_product_variants(db, prod.id):
-            continue
+            var = _get_default_variant(db, prod.id)
+            if not var:
+                continue
 
         max_stock = var.stock_quantity if var else prod.stock_quantity
         if max_stock <= 0:
             continue
 
-        existing = (
+        target_variant_id = var.id if var else None
+        existing_items = (
             db.query(CartItem)
             .filter(
                 CartItem.cart_id == cart.id,
                 CartItem.product_id == prod.id,
-                CartItem.variant_id == (var.id if var else None),
+                CartItem.variant_id == target_variant_id,
             )
-            .first()
+            .order_by(CartItem.id.asc())
+            .all()
         )
 
-        if existing:
+        if existing_items:
+            existing = existing_items[0]
+            for extra in existing_items[1:]:
+                db.delete(extra)
             existing.quantity = min(existing.quantity + g_item.quantity, max_stock)
         else:
             db.add(
                 CartItem(
                     cart_id=cart.id,
                     product_id=prod.id,
-                    variant_id=var.id if var else None,
+                    variant_id=target_variant_id,
                     quantity=min(g_item.quantity, max_stock),
                 )
             )
@@ -6637,8 +6773,11 @@ def move_wishlist_to_cart(
     prod = _get_sellable_product(db, payload.product_id)
     if not prod:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found or unavailable")
+    var = None
     if _has_product_variants(db, prod.id):
-        raise HTTPException(status_code=409, detail="Select a product variant before moving this item to your cart")
+        var = _get_default_variant(db, prod.id)
+        if not var:
+            raise HTTPException(status_code=409, detail="This product has no active variants available for purchase")
 
     wl = get_or_create_wishlist(current_user.id, db)
     w_item = db.query(WishlistItem).filter(
@@ -6649,16 +6788,28 @@ def move_wishlist_to_cart(
         db.delete(w_item)
 
     cart = get_or_create_cart(current_user.id, db)
-    c_item = db.query(CartItem).filter(
-        CartItem.cart_id == cart.id,
-        CartItem.product_id == prod.id,
-        CartItem.variant_id == None,
-    ).first()
+    db.query(Cart).filter(Cart.id == cart.id).with_for_update().first()
+    target_variant_id = var.id if var else None
+    available_stock = var.stock_quantity if var else prod.stock_quantity
 
-    if c_item:
-        c_item.quantity = min(c_item.quantity + 1, prod.stock_quantity)
+    existing_items = (
+        db.query(CartItem)
+        .filter(
+            CartItem.cart_id == cart.id,
+            CartItem.product_id == prod.id,
+            CartItem.variant_id == target_variant_id,
+        )
+        .order_by(CartItem.id.asc())
+        .all()
+    )
+
+    if existing_items:
+        c_item = existing_items[0]
+        for extra in existing_items[1:]:
+            db.delete(extra)
+        c_item.quantity = min(c_item.quantity + 1, available_stock)
     else:
-        db.add(CartItem(cart_id=cart.id, product_id=prod.id, variant_id=None, quantity=1))
+        db.add(CartItem(cart_id=cart.id, product_id=prod.id, variant_id=target_variant_id, quantity=1))
 
     db.commit()
     db.refresh(cart)
@@ -6695,7 +6846,9 @@ def get_checkout_summary(
             if not var:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected variant is unavailable")
         elif _has_product_variants(db, prod.id):
-            raise HTTPException(status_code=409, detail="Select an active variant before checkout")
+            var = _get_default_variant(db, prod.id)
+            if not var:
+                raise HTTPException(status_code=409, detail="Select an active variant before checkout")
 
         items_to_checkout.append((prod, var, d_item.quantity))
     else:
@@ -6722,7 +6875,10 @@ def get_checkout_summary(
                 if not var:
                     raise HTTPException(status_code=409, detail=f"Variant for product #{prod.id} is no longer available")
             elif _has_product_variants(db, prod.id):
-                raise HTTPException(status_code=409, detail=f"Select an active variant for product #{prod.id}")
+                var = _get_default_variant(db, prod.id)
+                if not var:
+                    raise HTTPException(status_code=409, detail=f"Select an active variant for product #{prod.id}")
+                c_item.variant_id = var.id
             items_to_checkout.append((prod, var, c_item.quantity))
 
     if not items_to_checkout:
@@ -6882,7 +7038,9 @@ def create_customer_order(
             if not var:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Variant #{vid} is unavailable")
         elif _has_product_variants(db, prod.id):
-            raise HTTPException(status_code=409, detail=f"Select an active variant for product #{prod.id}")
+            var = _get_default_variant(db, prod.id)
+            if not var:
+                raise HTTPException(status_code=409, detail=f"Select an active variant for product #{prod.id}")
 
         available_stock = var.stock_quantity if var else prod.stock_quantity
         if available_stock < qty:
@@ -7579,37 +7737,72 @@ def get_buyer_return_request(
 # 11. Public Storefront & Seller Store Profile (/api/stores, /api/seller/store)
 # =============================================================================
 
-@app.get("/api/stores/{seller_id}", response_model=PublicStoreProfileResponse)
+@app.get("/api/stores/{seller_id_or_slug}", response_model=PublicStoreProfileResponse)
 def get_public_store_profile(
-    seller_id: int,
+    seller_id_or_slug: str,
     db: Session = Depends(get_db),
 ):
-    """Retrieve public boutique store profile, statistics, and product catalog."""
-    seller_user = (
-        db.query(User)
-        .filter(User.id == seller_id, User.role.in_(("SELLER", "ADMIN")))
-        .first()
-    )
-    if not seller_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Store not found")
+    """Retrieve public boutique store profile, statistics, and product catalog by seller ID or shop slug."""
+    seller_user = None
+    app_rec = None
 
-    app_rec = (
-        db.query(SellerApplication)
-        .filter(
-            SellerApplication.user_id == seller_id,
-            SellerApplication.status == "APPROVED",
+    if seller_id_or_slug.isdigit():
+        s_id = int(seller_id_or_slug)
+        seller_user = (
+            db.query(User)
+            .filter(User.id == s_id, User.role.in_(("SELLER", "ADMIN")))
+            .first()
         )
-        .order_by(SellerApplication.id.desc())
-        .first()
-    )
-    if not app_rec:
+        if seller_user:
+            app_rec = (
+                db.query(SellerApplication)
+                .filter(
+                    SellerApplication.user_id == s_id,
+                    SellerApplication.status == "APPROVED",
+                )
+                .order_by(SellerApplication.id.desc())
+                .first()
+            )
+    else:
+        # Match by slug or shop name
+        raw_slug = seller_id_or_slug.strip().lower()
+        clean_name = raw_slug.replace("-", " ")
+        app_rec = (
+            db.query(SellerApplication)
+            .filter(
+                func.lower(SellerApplication.shop_name) == clean_name,
+                SellerApplication.status == "APPROVED",
+            )
+            .order_by(SellerApplication.id.desc())
+            .first()
+        )
+        if not app_rec:
+            # Check all approved applications for slugified match
+            all_apps = db.query(SellerApplication).filter(SellerApplication.status == "APPROVED").all()
+            for a in all_apps:
+                if a.shop_name:
+                    slug_candidate = re.sub(r'[^a-zA-Z0-9]+', '-', a.shop_name.lower()).strip('-')
+                    if slug_candidate == raw_slug:
+                        app_rec = a
+                        break
+        if app_rec:
+            seller_user = (
+                db.query(User)
+                .filter(User.id == app_rec.user_id, User.role.in_(("SELLER", "ADMIN")))
+                .first()
+            )
+
+    if not seller_user or not app_rec:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Store not found or is currently not an approved merchant",
         )
-    shop_name = app_rec.shop_name if app_rec.shop_name else seller_user.name
 
-    # Public products
+    seller_id = seller_user.id
+    shop_name = app_rec.shop_name if app_rec.shop_name else seller_user.name
+    store_slug = re.sub(r'[^a-zA-Z0-9]+', '-', shop_name.lower()).strip('-') if shop_name else str(seller_id)
+
+    # Public products strictly scoped to this seller
     prods = (
         db.query(Product)
         .filter(
@@ -7649,10 +7842,13 @@ def get_public_store_profile(
             image_url=p.image_url,
             category_id=p.category_id,
             category_name=p.category.name if p.category else None,
+            category=p.category.name if p.category else None,
             seller_id=p.seller_id,
             store_name=shop_name,
+            store_slug=store_slug,
             is_active=p.is_active,
             is_in_stock=p.stock_quantity > 0,
+            availability_status="OUT_OF_STOCK" if p.stock_quantity <= 0 else ("LOW_STOCK" if p.stock_quantity <= 5 else "IN_STOCK"),
             created_at=p.created_at.isoformat() if p.created_at else None,
             specifications=p.specifications or {},
             is_cod_eligible=p.is_cod_eligible,
@@ -7667,6 +7863,7 @@ def get_public_store_profile(
     return PublicStoreProfileResponse(
         seller_id=seller_id,
         shop_name=shop_name,
+        slug=store_slug,
         business_type=app_rec.business_type if app_rec else None,
         business_description=app_rec.business_description if app_rec else None,
         city=app_rec.city if app_rec else None,
@@ -7677,6 +7874,7 @@ def get_public_store_profile(
         member_since=seller_user.created_at.strftime("%B %Y") if seller_user.created_at else "2026",
         product_count=len(product_items),
         rating=avg_rating,
+        average_rating=avg_rating,
         total_reviews=total_revs,
         has_sufficient_ratings=has_sufficient,
         categories=sorted(list(cats_set)),
@@ -7732,49 +7930,95 @@ def update_seller_store(
 
 @app.get("/api/seller/analytics")
 def get_seller_analytics(
-    period: str = Query("30d", description="Time period: 7d, 30d, 90d, all"),
+    period: str = Query("30d", description="Time period: today, 7d, 30d, 90d, year, all, custom"),
+    start_date: str | None = Query(None, description="Start date YYYY-MM-DD"),
+    end_date: str | None = Query(None, description="End date YYYY-MM-DD"),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
-    """Calculate live database analytics, sales trends, and product performance for the authenticated merchant."""
+    """Calculate live database analytics, sales trends, orders trends, and product performance for the authenticated merchant."""
     s_id = seller.seller_id
-    now = datetime.now(timezone.utc)
-    start_date = None
-    days = 30
-    if period == "7d":
-        days = 7
-        start_date = now - timedelta(days=7)
-    elif period == "30d":
-        days = 30
-        start_date = now - timedelta(days=30)
-    elif period == "90d":
-        days = 90
-        start_date = now - timedelta(days=90)
-    elif period == "all":
-        days = 365
-        start_date = None
+    today = date.today()
 
-    # Base query for seller items in period
-    base_items = (
+    if end_date:
+        try:
+            end_d = date.fromisoformat(end_date.strip())
+        except Exception:
+            end_d = today
+    else:
+        end_d = today
+
+    period_lower = (period or "30d").lower()
+    if period_lower == "today":
+        start_d = end_d
+    elif period_lower == "7d":
+        start_d = end_d - timedelta(days=6)
+    elif period_lower == "30d":
+        start_d = end_d - timedelta(days=29)
+    elif period_lower == "90d":
+        start_d = end_d - timedelta(days=89)
+    elif period_lower == "year":
+        start_d = date(end_d.year, 1, 1)
+    elif period_lower == "all":
+        earliest = (
+            db.query(func.min(Order.created_at))
+            .join(OrderItem, OrderItem.order_id == Order.id)
+            .filter(OrderItem.seller_id == s_id)
+            .scalar()
+        )
+        if earliest:
+            start_d = earliest.date() if hasattr(earliest, "date") else earliest
+        else:
+            start_d = end_d - timedelta(days=29)
+    elif period_lower == "custom" and start_date:
+        try:
+            start_d = date.fromisoformat(start_date.strip())
+        except Exception:
+            start_d = end_d - timedelta(days=29)
+    else:
+        start_d = end_d - timedelta(days=29)
+
+    if start_d > end_d:
+        start_d, end_d = end_d, start_d
+
+    start_str = start_d.isoformat()
+    end_str = end_d.isoformat()
+
+    # Query all order items for this seller within the time period
+    order_day_col = cast(Order.created_at, Date)
+    items_in_period = (
         db.query(OrderItem, Order)
         .join(Order, OrderItem.order_id == Order.id)
-        .filter(OrderItem.seller_id == s_id)
+        .filter(
+            OrderItem.seller_id == s_id,
+            order_day_col >= start_d,
+            order_day_col <= end_d,
+        )
+        .all()
     )
-    if start_date:
-        base_items = base_items.filter(Order.created_at >= start_date)
 
-    items_in_period = base_items.all()
-
-    # Total Sales & Orders
-    valid_items = [it for it, ord in items_in_period if it.fulfillment_status != "CANCELLED"]
-    total_sales = float(round(sum(
-        Decimal(str(it.quantity)) * Decimal(str(it.price_at_purchase or 0))
+    # Financials
+    valid_items = [
+        it for it, ord in items_in_period
+        if (it.fulfillment_status or "").upper() != "CANCELLED" and (ord.status or "").upper() != "CANCELLED"
+    ]
+    gross_sales = float(round(sum(
+        Decimal(str(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase)))
         for it in valid_items
+    ), 2))
+
+    paid_items = [
+        it for it, ord in items_in_period
+        if (it.fulfillment_status or "").upper() != "CANCELLED" and (ord.status or "").upper() != "CANCELLED" and ord.payment_status == "PAID"
+    ]
+    paid_revenue = float(round(sum(
+        Decimal(str(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase)))
+        for it in paid_items
     ), 2))
 
     order_ids = {ord.id for it, ord in items_in_period}
     total_orders = len(order_ids)
-    aov = float(round(total_sales / total_orders, 2)) if total_orders > 0 else 0.0
+    aov = float(round(gross_sales / total_orders, 2)) if total_orders > 0 else 0.0
 
     # Fulfillment Breakdown
     status_counts = {"pending": 0, "processing": 0, "ready_to_ship": 0, "shipped": 0, "delivered": 0, "cancelled": 0}
@@ -7783,61 +8027,161 @@ def get_seller_analytics(
         if st in status_counts:
             status_counts[st] += 1
 
-    # Returns
-    returns_query = db.query(ReturnRequest).filter(ReturnRequest.seller_id == s_id)
-    if start_date:
-        returns_query = returns_query.filter(ReturnRequest.created_at >= start_date)
+    # Returns & Refunds in period
+    ret_day_col = cast(ReturnRequest.created_at, Date)
+    returns_query = db.query(ReturnRequest).filter(
+        ReturnRequest.seller_id == s_id,
+        ret_day_col >= start_d,
+        ret_day_col <= end_d,
+    )
     total_returns = returns_query.count()
     pending_returns = returns_query.filter(ReturnRequest.status == "PENDING").count()
 
-    # Product Metrics (current store state)
+    ref_day_col = cast(RefundRequest.created_at, Date)
+    refunds_query = db.query(RefundRequest).filter(
+        RefundRequest.seller_id == s_id,
+        ref_day_col >= start_d,
+        ref_day_col <= end_d,
+    )
+    total_refunds = refunds_query.count()
+    pending_refunds = refunds_query.filter(RefundRequest.status == "REQUESTED").count()
+    refunds_amount = float(round(
+        refunds_query.filter(RefundRequest.status.in_(["APPROVED", "PROCESSED"]))
+        .with_entities(func.coalesce(func.sum(RefundRequest.amount), Decimal("0.00")))
+        .scalar() or Decimal("0.00"),
+        2
+    ))
+    seller_earnings = float(round(max(0.0, paid_revenue - refunds_amount), 2))
+
+    # Product Metrics (current storefront inventory)
     total_products = db.query(Product).filter(Product.seller_id == s_id).count()
     active_products = db.query(Product).filter(Product.seller_id == s_id, Product.is_active == True).count()
+    inactive_products = max(0, total_products - active_products)
+    total_inventory = int(db.query(func.coalesce(func.sum(Product.stock_quantity), 0)).filter(Product.seller_id == s_id).scalar() or 0)
     low_stock_products = db.query(Product).filter(Product.seller_id == s_id, Product.stock_quantity <= 5, Product.stock_quantity > 0).count()
     out_of_stock_products = db.query(Product).filter(Product.seller_id == s_id, Product.stock_quantity == 0).count()
 
-    # Sales Trend by day
-    num_buckets = min(days, 30) if period != "all" else 30
+    # Daily trend buckets for Sales and Orders
+    num_days = (end_d - start_d).days + 1
     trend_buckets = {}
-    for i in range(num_buckets - 1, -1, -1):
-        dt = (now - timedelta(days=i)).strftime("%Y-%m-%d")
-        trend_buckets[dt] = {"date": dt, "sales": 0.0, "orders": 0}
+    day_orders = {}
+
+    if num_days <= 90:
+        for i in range(num_days):
+            dt = start_d + timedelta(days=i)
+            dt_str = dt.isoformat()
+            trend_buckets[dt_str] = {
+                "date": dt_str,
+                "sales": 0.0,
+                "paid_sales": 0.0,
+                "orders": 0,
+                "units": 0,
+                "delivered": 0,
+                "in_progress": 0,
+                "cancelled": 0,
+            }
+            day_orders[dt_str] = set()
+    else:
+        for i in range(min(num_days, 365)):
+            dt = start_d + timedelta(days=i)
+            dt_str = dt.isoformat()
+            trend_buckets[dt_str] = {
+                "date": dt_str,
+                "sales": 0.0,
+                "paid_sales": 0.0,
+                "orders": 0,
+                "units": 0,
+                "delivered": 0,
+                "in_progress": 0,
+                "cancelled": 0,
+            }
+            day_orders[dt_str] = set()
 
     for it, ord in items_in_period:
-        if ord.created_at and it.fulfillment_status != "CANCELLED":
-            dt_str = ord.created_at.strftime("%Y-%m-%d")
-            if dt_str in trend_buckets:
-                sub = float(Decimal(str(it.quantity)) * Decimal(str(it.price_at_purchase or 0)))
-                trend_buckets[dt_str]["sales"] = round(trend_buckets[dt_str]["sales"] + sub, 2)
-                trend_buckets[dt_str]["orders"] += 1
+        if ord.created_at:
+            d_val = ord.created_at.date() if hasattr(ord.created_at, "date") else ord.created_at
+            d_str = d_val.isoformat()
+            if d_str in trend_buckets:
+                day_orders[d_str].add(ord.id)
+                sub = float(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase))
+                st_upper = (it.fulfillment_status or "").upper()
+                ord_st = (ord.status or "").upper()
+                if st_upper != "CANCELLED" and ord_st != "CANCELLED":
+                    trend_buckets[d_str]["sales"] = round(trend_buckets[d_str]["sales"] + sub, 2)
+                    trend_buckets[d_str]["units"] += it.quantity
+                    if ord.payment_status == "PAID":
+                        trend_buckets[d_str]["paid_sales"] = round(trend_buckets[d_str]["paid_sales"] + sub, 2)
+                if st_upper == "DELIVERED":
+                    trend_buckets[d_str]["delivered"] += 1
+                elif st_upper == "CANCELLED":
+                    trend_buckets[d_str]["cancelled"] += 1
+                else:
+                    trend_buckets[d_str]["in_progress"] += 1
 
-    sales_trend = list(trend_buckets.values())
+    for d_str, oset in day_orders.items():
+        if d_str in trend_buckets:
+            trend_buckets[d_str]["orders"] = len(oset)
+
+    sales_trend = [
+        {
+            "date": v["date"],
+            "sales": v["sales"],
+            "paid_sales": v["paid_sales"],
+            "orders": v["orders"],
+            "units": v["units"],
+        }
+        for v in trend_buckets.values()
+    ]
+
+    orders_trend = [
+        {
+            "date": v["date"],
+            "orders": v["orders"],
+            "delivered": v["delivered"],
+            "in_progress": v["in_progress"],
+            "cancelled": v["cancelled"],
+        }
+        for v in trend_buckets.values()
+    ]
 
     # Top selling products
     prod_perf = {}
     for it, ord in items_in_period:
-        if it.fulfillment_status != "CANCELLED":
+        if (it.fulfillment_status or "").upper() != "CANCELLED":
             pid = it.product_id
             if pid not in prod_perf:
+                prod = db.query(Product).filter(Product.id == pid).first()
                 prod_perf[pid] = {
                     "product_id": pid,
-                    "name": it.product_name_snapshot or f"Product #{pid}",
+                    "name": prod.name if prod else (it.product_name_snapshot or f"Product #{pid}"),
+                    "image_url": prod.image_url if prod else None,
+                    "sku": prod.sku if prod else (it.sku_snapshot or None),
+                    "current_stock": prod.stock_quantity if prod else 0,
+                    "is_active": prod.is_active if prod else True,
                     "units_sold": 0,
                     "revenue": 0.0,
                 }
             prod_perf[pid]["units_sold"] += it.quantity
-            item_rev = float(Decimal(str(it.quantity)) * Decimal(str(it.price_at_purchase or 0)))
-            prod_perf[pid]["revenue"] = round(prod_perf[pid]["revenue"] + item_rev, 2)
+            sub = float(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase))
+            prod_perf[pid]["revenue"] = round(prod_perf[pid]["revenue"] + sub, 2)
 
     top_products = sorted(prod_perf.values(), key=lambda x: x["revenue"], reverse=True)[:5]
 
     return {
         "period": period,
-        "total_sales": total_sales,
+        "period_start": start_str,
+        "period_end": end_str,
+        "gross_sales": gross_sales,
+        "total_sales": gross_sales,
+        "paid_revenue": paid_revenue,
+        "refunds_amount": refunds_amount,
+        "seller_earnings": seller_earnings,
         "total_orders": total_orders,
         "average_order_value": aov,
         "total_products": total_products,
         "active_products": active_products,
+        "inactive_products": inactive_products,
+        "total_inventory": total_inventory,
         "low_stock_products": low_stock_products,
         "out_of_stock_products": out_of_stock_products,
         "pending_orders": status_counts.get("pending", 0),
@@ -7848,7 +8192,10 @@ def get_seller_analytics(
         "cancelled_orders": status_counts.get("cancelled", 0),
         "total_returns": total_returns,
         "pending_returns": pending_returns,
+        "total_refunds": total_refunds,
+        "pending_refunds": pending_refunds,
         "sales_trend": sales_trend,
+        "orders_trend": orders_trend,
         "top_products": top_products,
     }
 
@@ -7944,11 +8291,36 @@ def get_admin_order_detail(
 @app.get("/api/public/categories", response_model=list[CategoryResponse])
 def list_public_categories(db: Session = Depends(get_db)):
     """Public categories catalogue reflecting active merchant products."""
-    categories = db.query(Category).order_by(Category.name.asc()).all()
+    categories = (
+        db.query(Category)
+        .filter(
+            ~Category.name.ilike("%test%"),
+            ~Category.slug.ilike("%test%"),
+        )
+        .order_by(Category.name.asc())
+        .all()
+    )
     cat_ids = [c.id for c in categories]
+    approved_seller_ids_query = (
+        db.query(SellerApplication.user_id)
+        .join(User, User.id == SellerApplication.user_id)
+        .filter(
+            User.role.in_(["SELLER", "ADMIN"]),
+            SellerApplication.status == "APPROVED",
+        )
+        .distinct()
+    )
     counts = dict(
         db.query(Product.category_id, func.count(Product.id))
-        .filter(Product.category_id.in_(cat_ids), Product.is_active == True)
+        .filter(
+            Product.category_id.in_(cat_ids),
+            Product.seller_id.in_(approved_seller_ids_query),
+            Product.is_active == True,
+            Product.moderation_status == "APPROVED",
+            Product.price > 0,
+            Product.name.isnot(None),
+            func.length(func.trim(Product.name)) > 0,
+        )
         .group_by(Product.category_id)
         .all()
     ) if cat_ids else {}

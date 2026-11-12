@@ -198,7 +198,7 @@ export function AddressManagementModal({ isOpen, onClose }: AddressManagementMod
                         <button
                           type="button"
                           className="address-action-btn"
-                          style={{ color: '#EF4444' }}
+                          style={{ color: 'var(--status-danger-text, #EF4444)' }}
                           onClick={() => handleDelete(addr.id)}
                         >
                           Delete

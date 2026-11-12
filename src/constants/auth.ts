@@ -97,7 +97,13 @@ export const SELLER_ENDPOINTS = {
   VARIANT_ITEM: (variantId: number) => `${API_BASE_URL}/api/seller/variants/${variantId}`,
 
   // Analytics
-  ANALYTICS: (period = '30d') => `${API_BASE_URL}/api/seller/analytics?period=${period}`,
+  ANALYTICS: (period = '30d', startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (period) params.append('period', period)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/analytics?${params.toString()}`
+  },
 
   // Inventory & Stock
   INVENTORY: `${API_BASE_URL}/api/seller/inventory`,
@@ -315,7 +321,7 @@ export const ORDER_ENDPOINTS = {
 } as const
 
 export const STORE_ENDPOINTS = {
-  PUBLIC_PROFILE: (sellerId: number) => `${API_BASE_URL}/api/stores/${sellerId}`,
+  PUBLIC_PROFILE: (sellerId: number | string) => `${API_BASE_URL}/api/stores/${sellerId}`,
   UPDATE_STORE: `${API_BASE_URL}/api/seller/store`,
   ANALYTICS: `${API_BASE_URL}/api/seller/analytics`,
 } as const

@@ -49,3 +49,16 @@
   width: 36px;
   height: 36px;
 }
+
+[data-theme="dark"] .theme-toggle-btn {
+  background-color: var(--bg-surface-hover, #262925);
+  color: var(--text-primary, #F7F5EF);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+}
+
+[data-theme="dark"] .theme-toggle-btn:hover {
+  background-color: var(--color-lime, #C8F169);
+  color: var(--text-on-lime, #121312);
+  border-color: var(--color-lime, #C8F169);
+  box-shadow: 0 4px 14px rgba(200, 241, 105, 0.35);
+}

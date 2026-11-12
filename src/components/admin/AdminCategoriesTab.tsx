@@ -278,7 +278,7 @@ export function AdminCategoriesTab() {
             <div className="admin-state-box">
               <div
                 className="admin-state-icon"
-                style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}
+                style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #EF4444)' }}
               >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10" />
@@ -512,7 +512,7 @@ export function AdminCategoriesTab() {
             <form onSubmit={handleSubmit}>
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  Category Name <span style={{ color: '#EF4444' }}>*</span>
+                  Category Name <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>*</span>
                 </label>
                 <input
                   type="text"
@@ -535,7 +535,7 @@ export function AdminCategoriesTab() {
 
               <div style={{ marginBottom: '1rem' }}>
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  URL Slug <span style={{ color: '#EF4444' }}>*</span>
+                  URL Slug <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>*</span>
                   <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '0.5rem', fontSize: '0.78rem' }}>
                     (lowercase alphanumeric and hyphens only)
                   </span>

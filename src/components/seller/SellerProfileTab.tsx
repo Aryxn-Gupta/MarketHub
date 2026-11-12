@@ -310,7 +310,7 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
                 }}
               >
                 <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>Active Products</span>
-                <span style={{ fontSize: '0.84rem', fontWeight: 600, color: '#059669', fontFamily: 'ui-monospace, monospace' }}>
+                <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--status-success-text, #059669)', fontFamily: 'ui-monospace, monospace' }}>
                   {profile?.total_products ?? 0}
                 </span>
               </div>

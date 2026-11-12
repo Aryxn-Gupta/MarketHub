@@ -4,6 +4,7 @@ import type { AuthUser } from '../types/auth'
 import { wishlistService, type WishlistItem } from '../services/wishlistService'
 import { cartService } from '../services/cartService'
 import { resolveProductImageUrl } from '../services/productService'
+import { formatPrice } from '../utils/currency'
 import '../styles/components/WishlistPage.css'
 
 interface WishlistPageProps {
@@ -532,7 +533,7 @@ export function WishlistPage({
 
                     <div className="wishlist-card-price-row">
                       <span className="wishlist-card-price">
-                        ${typeof item.price === 'number' ? item.price.toFixed(2) : item.price}
+                        {formatPrice(item.price)}
                       </span>
                     </div>
 
