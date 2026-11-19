@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from app.db.session import Base
 from app.models.user import User, SellerApplication
 from app.models.product import Category, Product, ProductReview, InventoryAdjustment
+from app.models.order import Order, OrderItem, RefundRequest
 from app.models.admin import AdminAuditLog, PlatformSetting
 from app.core.dependencies import get_current_admin
 from app.api.routes.admin import (
@@ -30,6 +31,8 @@ from app.api.routes.admin import (
     update_admin_user_account_status,
     adjust_admin_product_inventory,
     update_admin_platform_setting,
+    get_admin_dashboard_stats,
+    list_seller_applications,
 )
 from app.schemas.base import (
     AdminCategoryCreate,
@@ -69,12 +72,15 @@ def db_session(db_engine):
 
 @pytest.fixture
 def test_users(db_session):
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
     admin = User(
         id=1,
         email="admin@markethub.com",
         name="MarketHub Administrator",
         role="ADMIN",
         account_status="ACTIVE",
+        created_at=now,
     )
     seller = User(
         id=2,
@@ -82,6 +88,7 @@ def test_users(db_session):
         name="Test Seller",
         role="SELLER",
         account_status="ACTIVE",
+        created_at=now,
     )
     buyer = User(
         id=3,
@@ -89,6 +96,7 @@ def test_users(db_session):
         name="Test Buyer",
         role="BUYER",
         account_status="ACTIVE",
+        created_at=now,
     )
     db_session.add_all([admin, seller, buyer])
     db_session.flush()
@@ -237,7 +245,63 @@ def test_review_moderation_and_audit(db_session, test_users):
     db_session.refresh(review)
     assert "[This review has been removed" in review.comment
 
-    # 2. Delete review
+    # Duplicate hide should return idempotent response without creating duplicate audit log
+    audit_count_before = (
+        db_session.query(AdminAuditLog)
+        .filter(
+            AdminAuditLog.entity_type == "PRODUCT_REVIEW",
+            AdminAuditLog.entity_id == str(review.id),
+            AdminAuditLog.action == "HIDE_REVIEW",
+        )
+        .count()
+    )
+    res_dup_hide = moderate_admin_review(
+        review_id=review.id,
+        payload=AdminReviewModerationPayload(action="HIDE", reason="Duplicate hide"),
+        request=req,
+        current_admin=admin,
+        db=db_session,
+    )
+    assert res_dup_hide["action"] == "HIDE"
+    assert "already hidden" in res_dup_hide["message"]
+    audit_count_after = (
+        db_session.query(AdminAuditLog)
+        .filter(
+            AdminAuditLog.entity_type == "PRODUCT_REVIEW",
+            AdminAuditLog.entity_id == str(review.id),
+            AdminAuditLog.action == "HIDE_REVIEW",
+        )
+        .count()
+    )
+    assert audit_count_after == audit_count_before
+
+    # 2. Approve review (should restore original comment)
+    res_approve = moderate_admin_review(
+        review_id=review.id,
+        payload=AdminReviewModerationPayload(
+            action="APPROVE",
+            reason="Review verified and restored",
+        ),
+        request=req,
+        current_admin=admin,
+        db=db_session,
+    )
+    assert res_approve["action"] == "APPROVE"
+    db_session.refresh(review)
+    assert review.comment == "Inappropriate spam review"
+
+    # Duplicate approve should return idempotent response without error
+    res_dup_approve = moderate_admin_review(
+        review_id=review.id,
+        payload=AdminReviewModerationPayload(action="APPROVE"),
+        request=req,
+        current_admin=admin,
+        db=db_session,
+    )
+    assert res_dup_approve["action"] == "APPROVE"
+    assert "already approved" in res_dup_approve["message"]
+
+    # 3. Delete review
     res_del = moderate_admin_review(
         review_id=review.id,
         payload=AdminReviewModerationPayload(action="DELETE"),
@@ -249,6 +313,17 @@ def test_review_moderation_and_audit(db_session, test_users):
     assert db_session.query(ProductReview).filter(ProductReview.id == review.id).first() is None
 
     # Audit log check
+    audit_approve = (
+        db_session.query(AdminAuditLog)
+        .filter(
+            AdminAuditLog.entity_type == "PRODUCT_REVIEW",
+            AdminAuditLog.entity_id == str(review.id),
+            AdminAuditLog.action == "APPROVE_REVIEW",
+        )
+        .first()
+    )
+    assert audit_approve is not None
+
     audit = (
         db_session.query(AdminAuditLog)
         .filter(
@@ -407,3 +482,231 @@ def test_platform_settings_and_audit(db_session, test_users):
         .first()
     )
     assert audit is not None
+
+
+def test_gross_sales_multivendor_calculation(db_session, test_users):
+    """Verify Gross Sales accurately handles multi-vendor orders with cancelled items and partial refunds."""
+    from decimal import Decimal
+    admin = test_users["admin"]
+    seller = test_users["seller"]
+    buyer = test_users["buyer"]
+
+    cat = Category(name="Books", slug="books")
+    db_session.add(cat)
+    db_session.flush()
+
+    p1 = Product(name="Book A", seller_id=seller.id, category_id=cat.id, price=100, stock_quantity=10)
+    p2 = Product(name="Book B", seller_id=seller.id, category_id=cat.id, price=100, stock_quantity=10)
+    p3 = Product(name="Book C", seller_id=seller.id, category_id=cat.id, price=100, stock_quantity=10)
+    db_session.add_all([p1, p2, p3])
+    db_session.flush()
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+
+    # Multi-vendor paid order with parent total of 300
+    order = Order(
+        buyer_id=buyer.id,
+        customer_name=buyer.name,
+        customer_email=buyer.email,
+        shipping_address="123 Market St",
+        total_amount=Decimal("300.00"),
+        status="CONFIRMED",
+        payment_status="PAID",
+        created_at=now,
+    )
+    db_session.add(order)
+    db_session.flush()
+
+    # Line Item 1: Active (100)
+    item1 = OrderItem(
+        order_id=order.id,
+        product_id=p1.id,
+        seller_id=seller.id,
+        quantity=1,
+        price_at_purchase=Decimal("100.00"),
+        subtotal=Decimal("100.00"),
+        fulfillment_status="PROCESSING",
+    )
+    # Line Item 2: Cancelled item in multi-vendor order (100) -> Should be excluded from Gross Sales
+    item2 = OrderItem(
+        order_id=order.id,
+        product_id=p2.id,
+        seller_id=seller.id,
+        quantity=1,
+        price_at_purchase=Decimal("100.00"),
+        subtotal=Decimal("100.00"),
+        fulfillment_status="CANCELLED",
+    )
+    # Line Item 3: Active (100) with partial refund (30) -> Net sales should be 70
+    item3 = OrderItem(
+        order_id=order.id,
+        product_id=p3.id,
+        seller_id=seller.id,
+        quantity=1,
+        price_at_purchase=Decimal("100.00"),
+        subtotal=Decimal("100.00"),
+        fulfillment_status="DELIVERED",
+    )
+    db_session.add_all([item1, item2, item3])
+    db_session.flush()
+
+    # Processed partial refund of 30.00 on item3
+    refund = RefundRequest(
+        order_item_id=item3.id,
+        seller_id=seller.id,
+        buyer_id=buyer.id,
+        amount=Decimal("30.00"),
+        reason="Partial damage in transit",
+        status="PROCESSED",
+    )
+    db_session.add(refund)
+    db_session.flush()
+
+    # Query admin dashboard stats
+    stats = get_admin_dashboard_stats(
+        start_date=None,
+        end_date=None,
+        current_admin=admin,
+        db=db_session,
+    )
+
+    # Expected: 100 (item1) + 0 (item2 cancelled) + 100 (item3) - 30 (refund) = 170.00
+    expected_sales = Decimal("170.00")
+    assert stats["overview"]["gross_sales"] == expected_sales
+
+    # Activity trends total should match gross_sales
+    total_trend_sales = sum(t["gross_sales"] for t in stats["activity_trends"])
+    assert total_trend_sales == expected_sales
+
+    # Top products should only contain item1 and item3, excluding cancelled item2
+    top_prod_ids = [p["product_id"] for p in stats["top_products"]]
+    assert p1.id in top_prod_ids
+    assert p3.id in top_prod_ids
+    assert p2.id not in top_prod_ids
+
+
+def test_admin_seller_applications_includes_drafts_in_all(db_session, test_users):
+    """Verify Admin Seller Applications includes DRAFT in ALL, preserves separate DRAFT tab, and searches/filters correctly."""
+    from datetime import datetime, timezone, timedelta
+    admin = test_users["admin"]
+
+    # Create users with various application statuses
+    user_draft = User(name="Draft Applicant", email="draft_user@example.com", role="BUYER")
+    user_pending = User(name="Pending Applicant", email="pending_user@example.com", role="BUYER")
+    user_approved = User(name="Approved Applicant", email="approved_user@example.com", role="SELLER")
+    user_rejected = User(name="Rejected Applicant", email="rejected_user@example.com", role="BUYER")
+    db_session.add_all([user_draft, user_pending, user_approved, user_rejected])
+    db_session.flush()
+
+    now = datetime.now(timezone.utc)
+    app_draft = SellerApplication(
+        user_id=user_draft.id,
+        shop_name="Draft Boutique",
+        status="DRAFT",
+        business_email="draft_boutique@example.com",
+        created_at=now - timedelta(days=2),
+    )
+    app_pending = SellerApplication(
+        user_id=user_pending.id,
+        shop_name="Pending Boutique",
+        status="PENDING",
+        created_at=now - timedelta(days=1),
+    )
+    app_approved = SellerApplication(
+        user_id=user_approved.id,
+        shop_name="Approved Boutique",
+        status="APPROVED",
+        created_at=now - timedelta(hours=12),
+    )
+    app_rejected = SellerApplication(
+        user_id=user_rejected.id,
+        shop_name="Rejected Boutique",
+        status="REJECTED",
+        rejection_reason="Incomplete paperwork",
+        created_at=now - timedelta(hours=6),
+    )
+    db_session.add_all([app_draft, app_pending, app_approved, app_rejected])
+    db_session.flush()
+
+    # 1. Query with status="ALL": MUST include all 4 statuses (DRAFT, PENDING, APPROVED, REJECTED)
+    res_all = list_seller_applications(
+        status="ALL",
+        limit=10,
+        offset=0,
+        current_admin=admin,
+        db=db_session,
+    )
+    all_app_ids = {a["id"] for a in res_all["applications"]}
+    all_statuses = {a["status"] for a in res_all["applications"]}
+
+    assert app_draft.id in all_app_ids, "DRAFT application must be included in ALL applications!"
+    assert app_pending.id in all_app_ids
+    assert app_approved.id in all_app_ids
+    assert app_rejected.id in all_app_ids
+    assert "DRAFT" in all_statuses
+
+    # Ensure no duplicates
+    app_id_list = [a["id"] for a in res_all["applications"]]
+    assert len(app_id_list) == len(set(app_id_list)), "No duplicate applications within a page!"
+
+    # 2. Query with status="DRAFT": MUST only include DRAFT applications
+    res_draft = list_seller_applications(
+        status="DRAFT",
+        limit=10,
+        offset=0,
+        current_admin=admin,
+        db=db_session,
+    )
+    for a in res_draft["applications"]:
+        assert a["status"] == "DRAFT", f"Drafts tab must only contain DRAFT, got: {a['status']}"
+    assert app_draft.id in {a["id"] for a in res_draft["applications"]}
+    assert app_pending.id not in {a["id"] for a in res_draft["applications"]}
+
+    # 3. Search for draft by applicant name
+    res_search_name = list_seller_applications(
+        status="ALL",
+        search="Draft Applicant",
+        current_admin=admin,
+        db=db_session,
+    )
+    assert any(a["id"] == app_draft.id for a in res_search_name["applications"])
+
+    # 4. Search for draft by shop name
+    res_search_shop = list_seller_applications(
+        status="ALL",
+        search="Draft Boutique",
+        current_admin=admin,
+        db=db_session,
+    )
+    assert any(a["id"] == app_draft.id for a in res_search_shop["applications"])
+
+    # 5. Search for draft by ID
+    res_search_id = list_seller_applications(
+        status="ALL",
+        search=str(app_draft.id),
+        current_admin=admin,
+        db=db_session,
+    )
+    assert any(a["id"] == app_draft.id for a in res_search_id["applications"])
+
+    # 6. Pagination check
+    page1 = list_seller_applications(
+        status="ALL",
+        limit=2,
+        offset=0,
+        current_admin=admin,
+        db=db_session,
+    )
+    page2 = list_seller_applications(
+        status="ALL",
+        limit=2,
+        offset=2,
+        current_admin=admin,
+        db=db_session,
+    )
+    p1_ids = {a["id"] for a in page1["applications"]}
+    p2_ids = {a["id"] for a in page2["applications"]}
+    assert not (p1_ids & p2_ids), "Pagination must not produce overlapping records across pages!"
+
+

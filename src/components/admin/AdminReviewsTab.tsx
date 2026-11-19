@@ -77,16 +77,19 @@ export function AdminReviewsTab() {
     setActionLoadingId(review.id)
     setNotice(null)
     try {
-      await moderateAdminReview(review.id, {
+      const res = await moderateAdminReview(review.id, {
         action,
         reason: action === 'HIDE' ? 'Content violated marketplace review policies' : undefined,
       })
 
+      const returnedComment = res && typeof res === 'object' && 'comment' in res ? (res.comment as string) : undefined
+
       if (action === 'HIDE') {
+        const newComment = returnedComment || '[This review has been removed by platform moderation for violating guidelines.]'
         setReviews((prev) =>
           prev.map((r) =>
             r.id === review.id
-              ? { ...r, comment: '[This review has been removed by platform moderation for violating guidelines.]' }
+              ? { ...r, comment: newComment }
               : r
           )
         )
@@ -95,9 +98,17 @@ export function AdminReviewsTab() {
           message: `Review ${review.id} has been hidden from the storefront.`,
         })
       } else {
+        const newComment = returnedComment || 'Review approved by platform administrator.'
+        setReviews((prev) =>
+          prev.map((r) =>
+            r.id === review.id
+              ? { ...r, comment: newComment }
+              : r
+          )
+        )
         setNotice({
           type: 'success',
-          message: `Review ${review.id} approved.`,
+          message: `Review ${review.id} approved and restored.`,
         })
       }
       setRefreshTrigger((v) => v + 1)

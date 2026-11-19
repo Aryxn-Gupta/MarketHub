@@ -27,7 +27,6 @@ from app.api.routes.admin import (
     list_admin_refunds,
     list_admin_reviews,
     get_admin_audit_logs,
-    list_admin_payments,
     get_admin_dashboard_stats,
 )
 
@@ -163,17 +162,17 @@ def test_search_seller_applications_by_id(db_session, test_admin):
     assert res["total"] == 1
     assert res["applications"][0]["id"] == 301
 
-    # Search by user ID
+    # Search by applicant email
     res = list_seller_applications(
         status="ALL",
-        search="5001",
+        search="applicant5001@test.com",
         limit=10,
         offset=0,
         current_admin=test_admin,
         db=db_session,
     )
     assert res["total"] == 1
-    assert res["applications"][0]["user_id"] == 5001
+    assert res["applications"][0]["id"] == 301
 
     # Search by shop name
     res = list_seller_applications(
@@ -226,9 +225,9 @@ def test_search_products_by_id(db_session, test_admin):
     assert res.total == 1
     assert res.products[0].id == 905
 
-    # Search by seller ID
+    # Search by seller name
     res = list_admin_products(
-        search="8001",
+        search="Gadget Co",
         category_id=None,
         status_filter="ALL",
         moderation_status="ALL",
@@ -242,6 +241,22 @@ def test_search_products_by_id(db_session, test_admin):
     )
     assert res.total == 1
     assert res.products[0].id == 905
+
+    # Searching internal foreign key (seller_id=8001) should NOT match
+    res_fk = list_admin_products(
+        search="8001",
+        category_id=None,
+        status_filter="ALL",
+        moderation_status="ALL",
+        stock_status="ALL",
+        seller_id=None,
+        page=None,
+        limit=10,
+        offset=0,
+        admin=test_admin,
+        db=db_session,
+    )
+    assert res_fk.total == 0
 
 
 def test_search_support_queries_by_id(db_session, test_admin):
@@ -336,9 +351,9 @@ def test_search_orders_by_id(db_session, test_admin):
     assert res["total"] == 1
     assert res["orders"][0].id == 750
 
-    # Search by Buyer ID
+    # Search by Customer Name
     res = list_admin_orders(
-        search="6001",
+        search="Frank Castle",
         status="ALL",
         limit=10,
         offset=0,
@@ -352,17 +367,36 @@ def test_search_orders_by_id(db_session, test_admin):
     assert res["total"] == 1
     assert res["orders"][0].id == 750
 
-    # Payments search
-    pay_res = list_admin_payments(
-        search="750",
-        payment_status="ALL",
-        page=1,
+    # Search by Customer Email
+    res = list_admin_orders(
+        search="buyer6001@test.com",
+        status="ALL",
         limit=10,
+        offset=0,
+        seller_id=None,
+        payment_status="ALL",
+        start_date=None,
+        end_date=None,
         current_admin=test_admin,
         db=db_session,
     )
-    assert pay_res.total == 1
-    assert pay_res.payments[0].order_id == 750
+    assert res["total"] == 1
+    assert res["orders"][0].id == 750
+
+    # Searching internal foreign key (buyer_id=6001) should NOT match
+    res_fk = list_admin_orders(
+        search="6001",
+        status="ALL",
+        limit=10,
+        offset=0,
+        seller_id=None,
+        payment_status="ALL",
+        start_date=None,
+        end_date=None,
+        current_admin=test_admin,
+        db=db_session,
+    )
+    assert res_fk["total"] == 0
 
 
 def test_search_reviews_by_id(db_session, test_admin):
@@ -410,8 +444,34 @@ def test_search_reviews_by_id(db_session, test_admin):
     assert res.total == 1
     assert res.reviews[0].id == 333
 
-    # Search by Product ID
+    # Search by Product Name
     res = list_admin_reviews(
+        search="Compilers",
+        product_id=None,
+        rating=None,
+        page=1,
+        limit=10,
+        current_admin=test_admin,
+        db=db_session,
+    )
+    assert res.total == 1
+    assert res.reviews[0].id == 333
+
+    # Search by Reviewer Name
+    res = list_admin_reviews(
+        search="Grace Hopper",
+        product_id=None,
+        rating=None,
+        page=1,
+        limit=10,
+        current_admin=test_admin,
+        db=db_session,
+    )
+    assert res.total == 1
+    assert res.reviews[0].id == 333
+
+    # Searching internal foreign keys (product_id=888, user_id=4001) should NOT match
+    res_fk1 = list_admin_reviews(
         search="888",
         product_id=None,
         rating=None,
@@ -420,11 +480,9 @@ def test_search_reviews_by_id(db_session, test_admin):
         current_admin=test_admin,
         db=db_session,
     )
-    assert res.total == 1
-    assert res.reviews[0].product_id == 888
+    assert res_fk1.total == 0
 
-    # Search by User ID
-    res = list_admin_reviews(
+    res_fk2 = list_admin_reviews(
         search="4001",
         product_id=None,
         rating=None,
@@ -433,8 +491,7 @@ def test_search_reviews_by_id(db_session, test_admin):
         current_admin=test_admin,
         db=db_session,
     )
-    assert res.total == 1
-    assert res.reviews[0].user_id == 4001
+    assert res_fk2.total == 0
 
 
 def test_search_audit_logs_by_id(db_session, test_admin):
@@ -466,8 +523,22 @@ def test_search_audit_logs_by_id(db_session, test_admin):
     assert res["total"] == 1
     assert res["logs"][0]["id"] == 77
 
-    # Search by Admin User ID
+    # Search by Entity ID
     res = get_admin_audit_logs(
+        action=None,
+        entity_type=None,
+        search="1048",
+        status=None,
+        limit=10,
+        offset=0,
+        current_admin=test_admin,
+        db=db_session,
+    )
+    assert res["total"] == 1
+    assert res["logs"][0]["entity_id"] == "1048"
+
+    # Searching internal admin_user_id (9999) should NOT match
+    res_fk = get_admin_audit_logs(
         action=None,
         entity_type=None,
         search="9999",
@@ -477,8 +548,7 @@ def test_search_audit_logs_by_id(db_session, test_admin):
         current_admin=test_admin,
         db=db_session,
     )
-    assert res["total"] == 1
-    assert res["logs"][0]["admin_user_id"] == 9999
+    assert res_fk["total"] == 0
 
 
 def test_search_returns_and_refunds_by_id(db_session, test_admin):

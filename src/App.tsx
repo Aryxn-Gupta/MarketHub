@@ -479,11 +479,6 @@ function App() {
           return
         }
       } else if (target === '/seller') {
-        if (token && currentUser && role === 'ADMIN') {
-          window.history.replaceState(null, '', '/admin')
-          setCurrentPath('/admin')
-          return
-        }
         if (token && currentUser && hasRestrictedSellerApplication(currentUser)) {
           window.history.replaceState(null, '', SELLER_APPLICATION_STATUS_PATH)
           setCurrentPath(SELLER_APPLICATION_STATUS_PATH)
@@ -492,8 +487,8 @@ function App() {
         if (
           !token ||
           !currentUser ||
-          role !== 'SELLER' ||
-          currentUser.seller_application_status?.toUpperCase() !== 'APPROVED'
+          (role !== 'SELLER' && role !== 'ADMIN') ||
+          hasRestrictedSellerApplication(currentUser)
         ) {
           window.history.replaceState(null, '', '/#home')
           setCurrentPath('/')
@@ -578,7 +573,7 @@ function App() {
 
     if (path === '/seller') {
       if (!activeUser) {
-        openAuthModal()
+        openSellerAuthModal()
         setProfileNotice({
           type: 'error',
           message: 'Seller access required. Please sign in with an approved seller account.',
@@ -586,9 +581,9 @@ function App() {
         return
       }
       if (role === 'ADMIN') {
-        path = '/admin'
-      } else if (role === 'SELLER' && activeUser.seller_application_status?.toUpperCase() === 'APPROVED') {
-        // Approved sellers may enter the dashboard.
+        // Admin is authorized to access the Seller Dashboard for administrative oversight
+      } else if (role === 'SELLER' && !hasRestrictedSellerApplication(activeUser)) {
+        // Approved / active sellers may enter the dashboard.
       } else if (hasRestrictedSellerApplication(activeUser)) {
         path = SELLER_APPLICATION_STATUS_PATH
       } else {
@@ -645,7 +640,7 @@ function App() {
       window.history.pushState(null, '', path)
     }
     setCurrentPath(path)
-  }, [currentUser, openAuthModal])
+  }, [currentUser, openAuthModal, openSellerAuthModal])
 
   /**
    * Initial Session Verification:
@@ -682,9 +677,8 @@ function App() {
           }
         } else if (currentWindowPath === '/seller') {
           if (role === 'ADMIN') {
-            window.history.replaceState(null, '', '/admin')
-            setCurrentPath('/admin')
-          } else if (role === 'SELLER' && user.seller_application_status?.toUpperCase() === 'APPROVED') {
+            // Keep admin on /seller
+          } else if (role === 'SELLER' && !hasRestrictedSellerApplication(user)) {
             // Approved sellers may access the dashboard.
           } else if (hasRestrictedSellerApplication(user)) {
             window.history.replaceState(null, '', SELLER_APPLICATION_STATUS_PATH)

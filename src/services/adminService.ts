@@ -335,7 +335,10 @@ export async function retrySupportReplyNotification(
 export async function getFailedNotifications(
   status = 'ALL',
   limit = 10,
-  offset = 0
+  offset = 0,
+  sellerPage = 1,
+  supportPage = 1,
+  pageSize = 10
 ): Promise<{
   summary: {
     total_failed_seller: number
@@ -343,6 +346,14 @@ export async function getFailedNotifications(
     total_failed_support: number
     total_pending_support: number
     total_issues: number
+  }
+  pagination?: {
+    seller_total: number
+    seller_page: number
+    seller_page_size: number
+    support_total: number
+    support_page: number
+    support_page_size: number
   }
   seller_notifications: Array<{
     application_id: number
@@ -371,7 +382,7 @@ export async function getFailedNotifications(
     can_retry: boolean
   }>
 }> {
-  return authFetch(ADMIN_ENDPOINTS.FAILED_NOTIFICATIONS(status, limit, offset))
+  return authFetch(ADMIN_ENDPOINTS.FAILED_NOTIFICATIONS(status, limit, offset, sellerPage, supportPage, pageSize))
 }
 
 /**

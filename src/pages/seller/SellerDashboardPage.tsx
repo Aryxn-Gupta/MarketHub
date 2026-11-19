@@ -94,10 +94,17 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 }) => {
   // Application Status State for Restricted Shell
   const [appStatus, setAppStatus] = useState<SellerApplicationStatusResponse | null>(null);
+
+  const isRestrictedApplicant =
+    currentUser.role?.toUpperCase() !== 'ADMIN' &&
+    ((appStatus && appStatus.has_applied && ['DRAFT', 'PENDING', 'REJECTED'].includes(appStatus.status || '')) ||
+      (!appStatus &&
+        Boolean(currentUser.has_seller_application) &&
+        ['DRAFT', 'PENDING', 'REJECTED'].includes(currentUser.seller_application_status?.toUpperCase() || '')));
+
   const isApprovedSeller =
     currentUser.role?.toUpperCase() === 'ADMIN' ||
-    (currentUser.role?.toUpperCase() === 'SELLER' &&
-      (appStatus ? appStatus.status === 'APPROVED' : currentUser.seller_application_status === 'APPROVED'));
+    (currentUser.role?.toUpperCase() === 'SELLER' && !isRestrictedApplicant);
 
   const [activeTab, setActiveTab] = useState<SellerActiveTab>('overview');
   const [returnsSubTab, setReturnsSubTab] = useState<'returns' | 'refunds'>('returns');
@@ -106,7 +113,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(
-    () => currentUser.role?.toUpperCase() !== 'ADMIN' && currentUser.seller_application_status !== 'APPROVED'
+    () =>
+      currentUser.role?.toUpperCase() !== 'ADMIN' &&
+      Boolean(currentUser.has_seller_application) &&
+      currentUser.seller_application_status !== 'APPROVED'
   );
 
   // Real-time ticking state for accurate countdown calculation
@@ -200,6 +210,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
   // Target navigation filter states for deep linking
   const [ordersTargetStatus, setOrdersTargetStatus] = useState<string | null>(null);
+  const [ordersTargetPaymentStatus, setOrdersTargetPaymentStatus] = useState<string | null>(null);
+  const [ordersTargetSearch, setOrdersTargetSearch] = useState<string | null>(null);
+  const [analyticsTargetSubTab, setAnalyticsTargetSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers' | null>(null);
   const [inventoryTargetFilter, setInventoryTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(null);
   const [productsTargetStatus, setProductsTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(null);
   const [inquiriesTargetFilter, setInquiriesTargetFilter] = useState<string | null>(null);
@@ -255,7 +268,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const loadOrdersPage = useCallback(async (
     page = 1,
     status = 'ALL',
-    search = ''
+    search = '',
+    paymentStatus = 'ALL'
   ) => {
     setIsLoading(true);
     try {
@@ -265,7 +279,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         status === 'ALL' ? undefined : status,
         search.trim() ? search.trim() : undefined,
         limit,
-        offset
+        offset,
+        paymentStatus === 'ALL' ? undefined : paymentStatus
       );
       setOrders(res.orders);
       setTotalOrders(res.total);
@@ -520,8 +535,17 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       }
     } else if (tab === 'orders') {
       const status = options?.orderStatus ?? 'ALL';
+      const search = options?.search ?? '';
+      const paymentStatus = options?.paymentStatus ?? 'ALL';
       setOrdersTargetStatus(status);
-      void loadOrdersPage(1, status, '');
+      setOrdersTargetSearch(search || null);
+      setOrdersTargetPaymentStatus(paymentStatus !== 'ALL' ? paymentStatus : null);
+      void loadOrdersPage(1, status, search, paymentStatus);
+    } else if (tab === 'analytics') {
+      if (options?.analyticsSubTab) {
+        setAnalyticsTargetSubTab(options.analyticsSubTab);
+      }
+      void loadTabSpecificData(tab);
     } else if (tab === 'inventory') {
       const stock = options?.stockFilter ?? options?.inventoryStatus ?? 'ALL';
       setInventoryTargetFilter(stock);
@@ -1059,6 +1083,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
               {activeTab === 'analytics' && (
                 <SellerAnalyticsTab
                   onNavigateTab={handleSelectTab}
+                  initialSubTab={analyticsTargetSubTab || undefined}
                 />
               )}
 
@@ -1100,6 +1125,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   isLoading={isLoading}
                   error={error}
                   targetStatus={ordersTargetStatus}
+                  targetPaymentStatus={ordersTargetPaymentStatus}
+                  targetSearch={ordersTargetSearch}
                   onUpdateFulfillment={handleUpdateFulfillment}
                   onOrdersQuery={loadOrdersPage}
                 />

@@ -17,12 +17,15 @@ export type SellerActiveTab =
 
 export interface SellerNavigateOptions {
   orderStatus?: string
+  paymentStatus?: string
   stockFilter?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
   inventoryStatus?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
   productStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE'
   inquiryFilter?: 'ALL' | 'UNANSWERED' | 'OPEN' | 'RESOLVED'
   subTab?: 'returns' | 'refunds'
   returnStatus?: string
+  analyticsSubTab?: 'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'
+  search?: string
 }
 
 export type SellerNavigateHandler = (tab: SellerActiveTab, options?: SellerNavigateOptions) => void

@@ -52,14 +52,8 @@ from app.services.seller_service import (
     _serialize_return,
     _change_replacement_stock,
 )
-from app.services.homepage_service import (
-    init_homepage_sections,
-    serialize_public_product_model,
-    serialize_category_model,
-    serialize_homepage_section,
-    check_has_unpublished_changes,
-)
 from app.db.session import get_db
+from app.core.search import build_search_clause
 from app.models import *
 from app.schemas import *
 from notifications import send_seller_notification, send_support_reply_notification
@@ -96,15 +90,6 @@ def get_smtp_config():
         except Exception:
             pass
     return notifications.get_smtp_config()
-from app.services.homepage_service import (
-    init_homepage_sections,
-    serialize_public_product_model,
-    serialize_category_model,
-    serialize_homepage_section,
-    check_has_unpublished_changes,
-    _homepage_serialization_batch,
-)
-
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -240,16 +225,34 @@ def get_admin_dashboard_stats(
         Order.status.in_(["PENDING", "PROCESSING", "CONFIRMED", "SHIPPED"])
     ).count()
 
-    gross_sales = (
-        db.query(func.coalesce(func.sum(Order.total_amount), Decimal("0.00")))
+    paid_items_sales = (
+        db.query(func.coalesce(func.sum(OrderItem.subtotal), Decimal("0.00")))
+        .join(Order, Order.id == OrderItem.order_id)
         .filter(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != "CANCELLED",
             Order.payment_status == "PAID",
+            OrderItem.fulfillment_status != "CANCELLED",
         )
         .scalar()
     ) or Decimal("0.00")
+
+    processed_refunds_in_period = (
+        db.query(func.coalesce(func.sum(RefundRequest.amount), Decimal("0.00")))
+        .join(OrderItem, OrderItem.id == RefundRequest.order_item_id)
+        .join(Order, Order.id == OrderItem.order_id)
+        .filter(
+            Order.created_at >= start_dt,
+            Order.created_at <= end_dt,
+            Order.status != "CANCELLED",
+            Order.payment_status == "PAID",
+            RefundRequest.status == "PROCESSED",
+        )
+        .scalar()
+    ) or Decimal("0.00")
+
+    gross_sales = max(Decimal("0.00"), paid_items_sales - processed_refunds_in_period)
 
     pending_payments = order_period_query.filter(Order.payment_status == "PENDING").count()
     completed_payments = order_period_query.filter(Order.payment_status == "PAID").count()
@@ -285,14 +288,32 @@ def get_admin_dashboard_stats(
         or 0
     )
 
+    def _parse_trend_date(d_val):
+        if d_val is None:
+            return None
+        if isinstance(d_val, date):
+            return d_val
+        if isinstance(d_val, str):
+            try:
+                return date.fromisoformat(d_val.split("T")[0])
+            except Exception:
+                return None
+        return None
+
     # 5. Daily user registration trends for the SVG bar chart
-    user_day_col = cast(User.created_at, Date).label("reg_date")
-    trends_raw = dict(
+    user_day_col = func.date(User.created_at).label("reg_date")
+    user_rows = (
         db.query(user_day_col, func.count(User.id))
         .filter(User.created_at >= start_dt, User.created_at <= end_dt)
         .group_by(user_day_col)
         .all()
     )
+    trends_raw = {}
+    for d_val, cnt in user_rows:
+        dk = _parse_trend_date(d_val)
+        if dk:
+            trends_raw[dk] = cnt
+
     if num_days <= 90:
         registration_trends = [
             {
@@ -303,18 +324,24 @@ def get_admin_dashboard_stats(
         ]
     else:
         registration_trends = [
-            {"date": str(d), "count": count}
+            {"date": d.isoformat() if isinstance(d, date) else str(d), "count": count}
             for d, count in sorted(trends_raw.items())
         ]
 
     # 5b. Daily seller onboarding/registration trends
-    seller_day_col = cast(SellerApplication.created_at, Date).label("app_date")
-    seller_trends_raw = dict(
+    seller_day_col = func.date(SellerApplication.created_at).label("app_date")
+    seller_rows = (
         db.query(seller_day_col, func.count(SellerApplication.id))
         .filter(SellerApplication.created_at >= start_dt, SellerApplication.created_at <= end_dt)
         .group_by(seller_day_col)
         .all()
     )
+    seller_trends_raw = {}
+    for d_val, cnt in seller_rows:
+        dk = _parse_trend_date(d_val)
+        if dk:
+            seller_trends_raw[dk] = cnt
+
     if num_days <= 90:
         seller_registration_trends = [
             {
@@ -325,7 +352,7 @@ def get_admin_dashboard_stats(
         ]
     else:
         seller_registration_trends = [
-            {"date": str(d), "count": count}
+            {"date": d.isoformat() if isinstance(d, date) else str(d), "count": count}
             for d, count in sorted(seller_trends_raw.items())
         ]
 
@@ -344,24 +371,55 @@ def get_admin_dashboard_stats(
             "percentage": pct,
         })
 
-    # 7. Activity trends for Paid Gross Sales Trend chart
-    order_day_col = cast(Order.created_at, Date).label("order_date")
+    # 7. Activity trends for Paid Gross Sales Trend chart (multi-vendor item-level net of refunds)
+    order_day_col = func.date(Order.created_at).label("order_date")
     order_trends_raw = (
         db.query(
             order_day_col,
-            func.count(Order.id).label("orders"),
-            func.coalesce(func.sum(Order.total_amount), Decimal("0.00")).label("sales"),
+            func.count(func.distinct(Order.id)).label("orders"),
+            func.coalesce(func.sum(OrderItem.subtotal), Decimal("0.00")).label("sales"),
         )
+        .join(OrderItem, OrderItem.order_id == Order.id)
         .filter(
             Order.created_at >= start_dt,
             Order.created_at <= end_dt,
             Order.status != "CANCELLED",
             Order.payment_status == "PAID",
+            OrderItem.fulfillment_status != "CANCELLED",
         )
         .group_by(order_day_col)
         .all()
     )
-    order_trends_map = {d: (orders, sales) for d, orders, sales in order_trends_raw}
+
+    refund_trends_raw = (
+        db.query(
+            func.date(Order.created_at).label("order_date"),
+            func.coalesce(func.sum(RefundRequest.amount), Decimal("0.00")).label("refunds"),
+        )
+        .join(OrderItem, OrderItem.id == RefundRequest.order_item_id)
+        .join(Order, Order.id == OrderItem.order_id)
+        .filter(
+            Order.created_at >= start_dt,
+            Order.created_at <= end_dt,
+            Order.status != "CANCELLED",
+            Order.payment_status == "PAID",
+            RefundRequest.status == "PROCESSED",
+        )
+        .group_by(func.date(Order.created_at))
+        .all()
+    )
+    refund_trends_map = {}
+    for d_val, ref_amt in refund_trends_raw:
+        dk = _parse_trend_date(d_val)
+        if dk:
+            refund_trends_map[dk] = ref_amt
+
+    order_trends_map = {}
+    for d_val, orders, sales in order_trends_raw:
+        dk = _parse_trend_date(d_val)
+        if dk:
+            ref_amt = refund_trends_map.get(dk, Decimal("0.00"))
+            order_trends_map[dk] = (orders, max(Decimal("0.00"), sales - ref_amt))
 
     if num_days <= 90:
         activity_trends = []
@@ -441,6 +499,7 @@ def get_admin_dashboard_stats(
             Order.created_at <= end_dt,
             Order.status != 'CANCELLED',
             Order.payment_status == 'PAID',
+            OrderItem.fulfillment_status != 'CANCELLED',
         )
         .group_by(OrderItem.product_id, Product.name, OrderItem.product_name_snapshot, OrderItem.seller_id)
         .order_by(func.sum(func.coalesce(OrderItem.subtotal, OrderItem.price_at_purchase * OrderItem.quantity)).desc())
@@ -472,6 +531,7 @@ def get_admin_dashboard_stats(
             Order.created_at <= end_dt,
             Order.status != 'CANCELLED',
             Order.payment_status == 'PAID',
+            OrderItem.fulfillment_status != 'CANCELLED',
         )
         .group_by(OrderItem.seller_id)
         .order_by(func.sum(func.coalesce(OrderItem.subtotal, OrderItem.price_at_purchase * OrderItem.quantity)).desc())
@@ -702,25 +762,17 @@ def list_admin_users(
     # Apply search filter (matches user ID, user name, email, or shop name)
     priority_order = []
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(User.id, String).ilike(term),
-            User.name.ilike(raw_like),
-            User.name.ilike(term),
-            User.email.ilike(raw_like),
-            User.email.ilike(term),
-            SellerApplication.shop_name.ilike(raw_like),
-            SellerApplication.shop_name.ilike(term),
-        ]
+        search_clause = build_search_clause(
+            search,
+            id_cols=[User.id],
+            text_cols=[User.name, User.email, SellerApplication.shop_name],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
+        clean = search.strip().lstrip('#').strip()
         if clean.isdigit():
             val = int(clean)
-            conditions.append(User.id == val)
-            conditions.append(SellerApplication.user_id == val)
             priority_order.append(case((User.id == val, 0), else_=1).asc())
-        query = query.filter(or_(*conditions))
 
     # Get total count of matching records for pagination
     total = query.count()
@@ -823,38 +875,25 @@ def list_seller_applications(
     if e_dt is not None:
         query = query.filter(SellerApplication.created_at <= e_dt)
 
-    # Incomplete drafts do not appear in general review queue unless specifically requested
-    if status and status.upper() == "DRAFT":
-        query = query.filter(SellerApplication.status == "DRAFT")
-    elif status and status.upper() != "ALL":
+    # Status filtering: "ALL" (or omitted) includes every application status (DRAFT, PENDING, APPROVED, REJECTED).
+    # Specific status filter (DRAFT, PENDING, APPROVED, REJECTED) returns matching records only.
+    if status and status.upper() != "ALL":
         query = query.filter(SellerApplication.status == status.upper())
-    elif not status:
-        query = query.filter(SellerApplication.status == "PENDING")
-    else:
-        # ALL submissions in the review queue excludes unsubmitted drafts
-        query = query.filter(SellerApplication.status != "DRAFT")
 
-    # Apply search filter (matches application ID, user ID, applicant name, email, or shop name)
+    # Apply search filter (matches application ID, applicant name, email, or shop name)
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(SellerApplication.id, String).ilike(term),
-            cast(SellerApplication.user_id, String).ilike(term),
-            User.name.ilike(raw_like),
-            User.name.ilike(term),
-            User.email.ilike(raw_like),
-            User.email.ilike(term),
-            SellerApplication.shop_name.ilike(raw_like),
-            SellerApplication.shop_name.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(SellerApplication.id == val)
-            conditions.append(SellerApplication.user_id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[SellerApplication.id],
+            text_cols=[
+                User.name,
+                User.email,
+                SellerApplication.shop_name,
+                SellerApplication.business_email,
+            ],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     results = (
@@ -1113,27 +1152,14 @@ def list_admin_products(
         query = query.filter(Product.moderation_status == moderation_status.upper())
 
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(Product.id, String).ilike(term),
-            cast(Product.seller_id, String).ilike(term),
-            Product.name.ilike(raw_like),
-            Product.name.ilike(term),
-            Product.sku.ilike(raw_like),
-            Product.sku.ilike(term),
-            User.name.ilike(raw_like),
-            User.name.ilike(term),
-            SellerApplication.shop_name.ilike(raw_like),
-            SellerApplication.shop_name.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(Product.id == val)
-            conditions.append(Product.seller_id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Product.id],
+            code_cols=[Product.sku],
+            text_cols=[Product.name, User.name, SellerApplication.shop_name],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     rows = query.order_by(desc(Product.id)).offset(offset).limit(limit).all()
@@ -1297,21 +1323,18 @@ def get_admin_support_queries(
 
     if search and search.strip():
         cleaned_search = search.strip()
-        term = f"%{cleaned_search.lower()}%"
-        # Support searching by query ID format e.g. #SQ-2 or SQ-2 or 2
-        id_str = cleaned_search.upper().replace("#SQ-", "").replace("SQ-", "").replace("#", "").strip()
-
-        search_clauses = [
-            func.lower(SupportQuery.name).like(term),
-            func.lower(SupportQuery.email).like(term),
-            func.lower(SupportQuery.subject).like(term),
-        ]
-        if id_str:
-            search_clauses.append(cast(SupportQuery.id, String).ilike(f"%{id_str}%"))
-        if id_str.isdigit():
-            search_clauses.append(SupportQuery.id == int(id_str))
-
-        base_query = base_query.filter(or_(*search_clauses))
+        s_upper = cleaned_search.upper()
+        if s_upper.startswith("#SQ-"):
+            cleaned_search = "#" + cleaned_search[4:]
+        elif s_upper.startswith("SQ-"):
+            cleaned_search = "#" + cleaned_search[3:]
+        search_clause = build_search_clause(
+            cleaned_search,
+            id_cols=[SupportQuery.id],
+            text_cols=[SupportQuery.name, SupportQuery.email, SupportQuery.subject],
+        )
+        if search_clause is not None:
+            base_query = base_query.filter(search_clause)
 
     total = base_query.count()
 
@@ -2172,6 +2195,9 @@ def get_failed_notifications(
     status_filter: str = Query("ALL", description="Filter by status: ALL, FAILED, PENDING"),
     limit: int = Query(10, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    seller_page: int = Query(1, ge=1),
+    support_page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
@@ -2185,7 +2211,15 @@ def get_failed_notifications(
     else:
         seller_query = seller_query.filter(SellerApplication.notification_status.in_(["FAILED", "PENDING"]))
 
-    seller_apps = seller_query.order_by(SellerApplication.updated_at.desc()).limit(limit).offset(offset).all()
+    seller_total = seller_query.count()
+    actual_seller_page_size = page_size or limit or 10
+    seller_offset = (seller_page - 1) * actual_seller_page_size if seller_page > 0 else offset
+    seller_apps = (
+        seller_query.order_by(SellerApplication.updated_at.desc(), SellerApplication.id.desc())
+        .offset(seller_offset)
+        .limit(actual_seller_page_size)
+        .all()
+    )
 
     # 2. Support replies query
     supp_query = (
@@ -2199,7 +2233,15 @@ def get_failed_notifications(
     else:
         supp_query = supp_query.filter(SupportQueryReply.delivery_status.in_(["FAILED", "PENDING"]))
 
-    supp_replies = supp_query.order_by(SupportQueryReply.created_at.desc()).limit(limit).offset(offset).all()
+    support_total = supp_query.count()
+    actual_support_page_size = page_size or limit or 10
+    support_offset = (support_page - 1) * actual_support_page_size if support_page > 0 else offset
+    supp_replies = (
+        supp_query.order_by(SupportQueryReply.created_at.desc(), SupportQueryReply.id.desc())
+        .offset(support_offset)
+        .limit(actual_support_page_size)
+        .all()
+    )
 
     # Total counts
     total_failed_seller = db.query(SellerApplication).filter(SellerApplication.notification_status == "FAILED").count()
@@ -2274,6 +2316,14 @@ def get_failed_notifications(
             "total_failed_other": len(formatted_other),
             "total_issues": total_failed_seller + total_pending_seller + total_failed_support + total_pending_support + len(formatted_other),
         },
+        "pagination": {
+            "seller_total": seller_total,
+            "seller_page": seller_page,
+            "seller_page_size": actual_seller_page_size,
+            "support_total": support_total,
+            "support_page": support_page,
+            "support_page_size": actual_support_page_size,
+        },
         "seller_notifications": formatted_seller,
         "support_notifications": formatted_support,
         "other_notifications": formatted_other,
@@ -2295,7 +2345,7 @@ def list_admin_orders(
 ):
     """Retrieve all marketplace customer orders with multi-vendor breakdowns (Admin only)."""
     query = db.query(Order)
-    if seller_id is not None:
+    if isinstance(seller_id, int):
         seller = (
             db.query(User.id)
             .filter(User.id == seller_id, User.role == "SELLER")
@@ -2310,47 +2360,55 @@ def list_admin_orders(
         )
         query = query.filter(Order.id.in_(seller_order_ids))
 
-    if status and status.upper() != "ALL":
+    if isinstance(status, str) and status.upper() != "ALL":
         st_val = status.upper().strip()
         if st_val == "IN_PROGRESS":
             query = query.filter(Order.status.in_(["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED"]))
+        elif st_val in ("NON_CANCELLED", "PAID_ACTIVE", "ACTIVE_PAID", "!CANCELLED", "EXCLUDE_CANCELLED"):
+            active_order_ids = (
+                db.query(OrderItem.order_id)
+                .filter(OrderItem.fulfillment_status != "CANCELLED")
+                .distinct()
+            )
+            query = query.filter(Order.status != "CANCELLED", Order.id.in_(active_order_ids))
         elif "," in st_val:
             st_list = [s.strip() for s in st_val.split(",") if s.strip()]
             query = query.filter(Order.status.in_(st_list))
         else:
             query = query.filter(Order.status == st_val)
 
-    if payment_status and payment_status.upper() != "ALL":
+    if isinstance(payment_status, str) and payment_status.upper() != "ALL":
         query = query.filter(Order.payment_status == payment_status.upper())
 
-    if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(Order.id, String).ilike(term),
-            cast(Order.buyer_id, String).ilike(term),
-            Order.order_number.ilike(raw_like),
-            Order.order_number.ilike(term),
-            Order.customer_name.ilike(raw_like),
-            Order.customer_name.ilike(term),
-            Order.customer_email.ilike(raw_like),
-            Order.customer_email.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(Order.id == val)
-            conditions.append(Order.buyer_id == val)
-        query = query.filter(or_(*conditions))
+    if isinstance(search, str) and search.strip():
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Order.id],
+            code_cols=[Order.order_number],
+            text_cols=[Order.customer_name, Order.customer_email],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
-    s_dt = _parse_query_date_boundary(start_date, is_end=False)
-    if s_dt is not None:
-        query = query.filter(Order.created_at >= s_dt)
+    if isinstance(start_date, str) and start_date.strip():
+        s_clean = start_date.strip().split("T")[0]
+        try:
+            s_d = date.fromisoformat(s_clean)
+            query = query.filter(func.date(Order.created_at) >= s_d)
+        except Exception:
+            s_dt = _parse_query_date_boundary(start_date, is_end=False)
+            if s_dt is not None:
+                query = query.filter(Order.created_at >= s_dt)
 
-    e_dt = _parse_query_date_boundary(end_date, is_end=True)
-    if e_dt is not None:
-        query = query.filter(Order.created_at <= e_dt)
+    if isinstance(end_date, str) and end_date.strip():
+        e_clean = end_date.strip().split("T")[0]
+        try:
+            e_d = date.fromisoformat(e_clean)
+            query = query.filter(func.date(Order.created_at) <= e_d)
+        except Exception:
+            e_dt = _parse_query_date_boundary(end_date, is_end=True)
+            if e_dt is not None:
+                query = query.filter(Order.created_at <= e_dt)
 
     total = query.count()
     orders = query.order_by(Order.created_at.desc()).offset(offset).limit(limit).all()
@@ -3383,37 +3441,20 @@ def list_admin_returns(
         query = query.filter(ReturnRequest.status == status)
 
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(ReturnRequest.id, String).ilike(term),
-            cast(ReturnRequest.order_item_id, String).ilike(term),
-            cast(ReturnRequest.buyer_id, String).ilike(term),
-            cast(ReturnRequest.seller_id, String).ilike(term),
-            cast(Order.id, String).ilike(term),
-            Order.order_number.ilike(raw_like),
-            Order.order_number.ilike(term),
-            OrderItem.product_name_snapshot.ilike(raw_like),
-            OrderItem.product_name_snapshot.ilike(term),
-            buyer_user.name.ilike(raw_like),
-            buyer_user.name.ilike(term),
-            buyer_user.email.ilike(raw_like),
-            buyer_user.email.ilike(term),
-            seller_user.name.ilike(raw_like),
-            seller_user.name.ilike(term),
-            ReturnRequest.reason.ilike(raw_like),
-            ReturnRequest.reason.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(ReturnRequest.id == val)
-            conditions.append(ReturnRequest.order_item_id == val)
-            conditions.append(ReturnRequest.buyer_id == val)
-            conditions.append(ReturnRequest.seller_id == val)
-            conditions.append(Order.id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[ReturnRequest.id],
+            code_cols=[Order.order_number],
+            text_cols=[
+                OrderItem.product_name_snapshot,
+                buyer_user.name,
+                buyer_user.email,
+                seller_user.name,
+                ReturnRequest.reason,
+            ],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     s_dt = _parse_query_date_boundary(start_date, is_end=False)
     if s_dt is not None:
@@ -3603,39 +3644,20 @@ def list_admin_refunds(
         query = query.filter(RefundRequest.status == status.upper())
 
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(RefundRequest.id, String).ilike(term),
-            cast(RefundRequest.return_request_id, String).ilike(term),
-            cast(RefundRequest.order_item_id, String).ilike(term),
-            cast(RefundRequest.buyer_id, String).ilike(term),
-            cast(RefundRequest.seller_id, String).ilike(term),
-            cast(Order.id, String).ilike(term),
-            Order.order_number.ilike(raw_like),
-            Order.order_number.ilike(term),
-            OrderItem.product_name_snapshot.ilike(raw_like),
-            OrderItem.product_name_snapshot.ilike(term),
-            buyer_user.name.ilike(raw_like),
-            buyer_user.name.ilike(term),
-            buyer_user.email.ilike(raw_like),
-            buyer_user.email.ilike(term),
-            seller_user.name.ilike(raw_like),
-            seller_user.name.ilike(term),
-            RefundRequest.reason.ilike(raw_like),
-            RefundRequest.reason.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(RefundRequest.id == val)
-            conditions.append(RefundRequest.return_request_id == val)
-            conditions.append(RefundRequest.order_item_id == val)
-            conditions.append(RefundRequest.buyer_id == val)
-            conditions.append(RefundRequest.seller_id == val)
-            conditions.append(Order.id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[RefundRequest.id],
+            code_cols=[Order.order_number],
+            text_cols=[
+                OrderItem.product_name_snapshot,
+                buyer_user.name,
+                buyer_user.email,
+                seller_user.name,
+                RefundRequest.reason,
+            ],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     s_dt = _parse_query_date_boundary(start_date, is_end=False)
     if s_dt is not None:
@@ -3745,77 +3767,6 @@ def update_admin_refund_status(
     return {"message": f"Refund status updated to {ref.status}", "id": ref.id, "status": ref.status}
 
 
-@router.get("/api/admin/payments", response_model=AdminPaymentsListResponse)
-def list_admin_payments(
-    payment_status: str | None = Query(None, description="ALL, PENDING, COMPLETED, FAILED, REFUNDED"),
-    search: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    limit: int = Query(10, ge=1, le=100),
-    current_admin: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Retrieve platform payment transactions and methods (Admin only)."""
-    offset = (page - 1) * limit
-    query = (
-        db.query(Order, User)
-        .join(User, Order.buyer_id == User.id)
-    )
-
-    if payment_status and payment_status.upper() != "ALL":
-        query = query.filter(Order.payment_status == payment_status.upper())
-
-    if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(Order.id, String).ilike(term),
-            cast(Order.buyer_id, String).ilike(term),
-            Order.order_number.ilike(raw_like),
-            Order.order_number.ilike(term),
-            User.name.ilike(raw_like),
-            User.name.ilike(term),
-            User.email.ilike(raw_like),
-            User.email.ilike(term),
-            Order.payment_method.ilike(raw_like),
-            Order.payment_method.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(Order.id == val)
-            conditions.append(Order.buyer_id == val)
-        query = query.filter(or_(*conditions))
-
-    total = query.count()
-    rows = query.order_by(Order.created_at.desc(), Order.id.desc()).offset(offset).limit(limit).all()
-
-    items = [
-        AdminPaymentItem(
-            id=order.id,
-            order_id=order.id,
-            order_number=order.order_number,
-            buyer_id=buyer.id,
-            buyer_name=buyer.name,
-            buyer_email=buyer.email,
-            amount=float(order.total_amount),
-            payment_method=order.payment_method or "COD",
-            payment_status=order.payment_status or "PENDING",
-            created_at=order.created_at.isoformat() if order.created_at else None,
-        )
-        for order, buyer in rows
-    ]
-
-    total_pages = max(1, (total + limit - 1) // limit)
-    return AdminPaymentsListResponse(
-        total=total,
-        page=page,
-        page_size=limit,
-        total_pages=total_pages,
-        payments=items,
-    )
-
-
 @router.get("/api/admin/reviews", response_model=AdminReviewsListResponse)
 def list_admin_reviews(
     product_id: int | None = Query(None),
@@ -3839,29 +3790,13 @@ def list_admin_reviews(
     if rating is not None:
         query = query.filter(ProductReview.rating == rating)
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(ProductReview.id, String).ilike(term),
-            cast(ProductReview.product_id, String).ilike(term),
-            cast(ProductReview.user_id, String).ilike(term),
-            Product.name.ilike(raw_like),
-            Product.name.ilike(term),
-            User.name.ilike(raw_like),
-            User.name.ilike(term),
-            User.email.ilike(raw_like),
-            User.email.ilike(term),
-            ProductReview.comment.ilike(raw_like),
-            ProductReview.comment.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(ProductReview.id == val)
-            conditions.append(ProductReview.product_id == val)
-            conditions.append(ProductReview.user_id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[ProductReview.id],
+            text_cols=[Product.name, User.name, User.email, ProductReview.comment],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     rows = query.order_by(ProductReview.created_at.desc(), ProductReview.id.desc()).offset(offset).limit(limit).all()
@@ -3876,7 +3811,8 @@ def list_admin_reviews(
             user_email=u_email,
             rating=rev.rating,
             comment=rev.comment,
-            is_verified_purchase=getattr(rev, "is_verified_purchase", True),
+            verified_purchase=bool(getattr(rev, "verified_purchase", True)),
+            is_verified_purchase=bool(getattr(rev, "verified_purchase", True)),
             created_at=rev.created_at.isoformat() if rev.created_at else None,
             helpful_count=getattr(rev, "helpful_count", 0) or 0,
         )
@@ -3917,23 +3853,80 @@ def moderate_admin_review(
         )
         db.delete(rev)
     elif action == "HIDE":
+        if rev.comment.startswith("[This review has been removed"):
+            return {
+                "message": "Review is already hidden",
+                "review_id": review_id,
+                "action": "HIDE",
+                "comment": rev.comment,
+            }
         prev_comment = rev.comment
         rev.comment = "[This review has been removed by platform moderation for violating guidelines.]"
         record_admin_audit(
             db, current_admin, "HIDE_REVIEW", "PRODUCT_REVIEW",
             review_id, {"comment": prev_comment}, {"comment": rev.comment},
-            "Moderated review content", request
+            payload.reason or "Moderated review content", request
         )
     elif action == "APPROVE":
+        if not rev.comment.startswith("[This review has been removed"):
+            return {
+                "message": "Review is already approved and visible",
+                "review_id": review_id,
+                "action": "APPROVE",
+                "comment": rev.comment,
+            }
+
+        # Find original non-hidden comment from audit trail
+        orig_comment = None
+        review_logs = (
+            db.query(AdminAuditLog)
+            .filter(
+                AdminAuditLog.entity_type == "PRODUCT_REVIEW",
+                AdminAuditLog.entity_id == str(review_id),
+            )
+            .order_by(AdminAuditLog.created_at.desc(), AdminAuditLog.id.desc())
+            .all()
+        )
+        for h_log in review_logs:
+            for val_candidate in (h_log.previous_value, h_log.new_value):
+                if val_candidate:
+                    if isinstance(val_candidate, str):
+                        try:
+                            val_candidate = json.loads(val_candidate)
+                        except Exception:
+                            pass
+                    if isinstance(val_candidate, dict):
+                        c = val_candidate.get("comment")
+                        if c and isinstance(c, str) and not c.startswith("[This review has been removed"):
+                            orig_comment = c
+                            break
+            if orig_comment:
+                break
+
+        prev_val = {"comment": rev.comment}
+        if orig_comment:
+            rev.comment = orig_comment
+        else:
+            rev.comment = "Review approved by platform administrator."
+
         record_admin_audit(
             db, current_admin, "APPROVE_REVIEW", "PRODUCT_REVIEW",
-            review_id, None, {"status": "APPROVED"},
-            "Moderator approved review", request
+            review_id, prev_val, {"comment": rev.comment, "status": "APPROVED"},
+            payload.reason or "Moderator approved review and restored content", request
         )
 
     db.commit()
+    if action != "DELETE":
+        db.refresh(rev)
 
-    ratings = db.query(ProductReview.rating).filter(ProductReview.product_id == prod_id).all()
+    ratings = (
+        db.query(ProductReview.rating)
+        .filter(
+            ProductReview.product_id == prod_id,
+            ~ProductReview.comment.startswith("[This review has been removed"),
+        )
+        .all()
+    )
     prod = db.query(Product).filter(Product.id == prod_id).first()
     if prod:
         if ratings:
@@ -3943,7 +3936,12 @@ def moderate_admin_review(
             prod.rating = None
         db.commit()
 
-    return {"message": f"Review {action.lower()}d successfully", "review_id": review_id, "action": action}
+    return {
+        "message": f"Review {action.lower()}d successfully",
+        "review_id": review_id,
+        "action": action,
+        "comment": rev.comment if action != "DELETE" else None,
+    }
 
 
 @router.get("/api/admin/settings", response_model=list[PlatformSettingResponse])
@@ -4013,29 +4011,20 @@ def get_admin_audit_logs(
     if entity_type and entity_type.strip():
         query = query.filter(AdminAuditLog.entity_type.ilike(f"%{entity_type.strip()}%"))
     if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        term = f"%{clean}%"
-        raw_like = f"%{raw_search}%"
-        conditions = [
-            cast(AdminAuditLog.id, String).ilike(term),
-            cast(AdminAuditLog.admin_user_id, String).ilike(term),
-            AdminAuditLog.admin_name.ilike(raw_like),
-            AdminAuditLog.admin_name.ilike(term),
-            AdminAuditLog.reason.ilike(raw_like),
-            AdminAuditLog.reason.ilike(term),
-            AdminAuditLog.action.ilike(raw_like),
-            AdminAuditLog.action.ilike(term),
-            AdminAuditLog.entity_type.ilike(raw_like),
-            AdminAuditLog.entity_type.ilike(term),
-            AdminAuditLog.entity_id.ilike(raw_like),
-            AdminAuditLog.entity_id.ilike(term),
-        ]
-        if clean.isdigit():
-            val = int(clean)
-            conditions.append(AdminAuditLog.id == val)
-            conditions.append(AdminAuditLog.admin_user_id == val)
-        query = query.filter(or_(*conditions))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[AdminAuditLog.id],
+            code_cols=[AdminAuditLog.entity_id],
+            text_cols=[
+                AdminAuditLog.admin_name,
+                AdminAuditLog.reason,
+                AdminAuditLog.action,
+                AdminAuditLog.entity_type,
+                AdminAuditLog.request_ip,
+            ],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     logs = query.order_by(AdminAuditLog.created_at.desc(), AdminAuditLog.id.desc()).offset(offset).limit(limit).all()
@@ -4216,563 +4205,3 @@ def retry_seller_application_notification(
             "notification_error": application.notification_error,
         }
 
-
-# =============================================================================
-# 6. Customer Support Query Endpoints (Contact Support & Admin Management)
-# =============================================================================
-
-
-
-
-# =============================================================================
-# ADMIN HOMEPAGE MANAGEMENT
-# =============================================================================
-@router.get("/api/admin/homepage", response_model=HomepageConfigResponse)
-def get_admin_homepage_draft(
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Admin endpoint to retrieve the working draft of homepage sections and items."""
-    init_homepage_sections(db)
-    draft_sections = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.is_published == False)
-        .order_by(HomepageSection.display_order.asc(), HomepageSection.id.asc())
-        .all()
-    )
-    batch = _homepage_serialization_batch(db, draft_sections, is_public=False)
-    serialized_sections = [serialize_homepage_section(db, s, is_public=False, **batch[s.id]) for s in draft_sections]
-    has_changes = check_has_unpublished_changes(db)
-    latest_pub = (
-        db.query(func.max(HomepageSection.updated_at))
-        .filter(HomepageSection.is_published == True)
-        .scalar()
-    )
-    return HomepageConfigResponse(
-        sections=serialized_sections,
-        is_published=False,
-        has_unpublished_changes=has_changes,
-        published_at=latest_pub,
-    )
-
-
-@router.get("/api/admin/homepage/catalog/products")
-def admin_homepage_catalog_products(
-    search: str | None = Query(None),
-    category_id: int | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
-    offset: int = Query(0, ge=0),
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Search genuine catalog products for homepage curation."""
-    query = (
-        db.query(Product)
-        .options(joinedload(Product.category))
-        .filter(Product.moderation_status == "APPROVED", Product.is_active == True)
-    )
-    if search and search.strip():
-        raw_search = search.strip()
-        clean = raw_search.lstrip('#').strip()
-        s = f"%{clean.lower()}%"
-        raw_like = f"%{raw_search.lower()}%"
-        conditions = [
-            cast(Product.id, String).ilike(s),
-            func.lower(Product.name).ilike(raw_like),
-            func.lower(Product.name).ilike(s),
-            func.lower(Product.description).ilike(raw_like),
-            func.lower(Product.description).ilike(s),
-        ]
-        if clean.isdigit():
-            conditions.append(Product.id == int(clean))
-        query = query.filter(or_(*conditions))
-    if category_id:
-        query = query.filter(Product.category_id == category_id)
-
-    store_names = dict(
-        db.query(SellerApplication.user_id, SellerApplication.shop_name)
-        .filter(SellerApplication.status == "APPROVED")
-        .all()
-    )
-    total = query.count()
-    prods = query.order_by(Product.id.desc()).offset(offset).limit(limit).all()
-    return {
-        "total": total,
-        "items": [serialize_public_product_model(p, store_names=store_names) for p in prods],
-    }
-
-
-@router.get("/api/admin/homepage/catalog/categories")
-def admin_homepage_catalog_categories(
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """List genuine catalog categories with real product counts for homepage curation."""
-    categories = db.query(Category).order_by(Category.name.asc()).all()
-    cat_counts = dict(
-        db.query(Product.category_id, func.count(Product.id))
-        .filter(Product.moderation_status == "APPROVED", Product.is_active == True)
-        .group_by(Product.category_id)
-        .all()
-    )
-    return [serialize_category_model(c, cat_counts) for c in categories]
-
-
-@router.put("/api/admin/homepage/sections/{section_key}", response_model=HomepageSectionResponse)
-def update_admin_homepage_section(
-    section_key: str,
-    payload: HomepageSectionUpdatePayload,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Update section settings (title, subtitle, is_enabled, display_order, mode, max_items)."""
-    init_homepage_sections(db)
-    sec = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.section_key == section_key, HomepageSection.is_published == False)
-        .first()
-    )
-    if not sec:
-        raise HTTPException(status_code=404, detail=f"Homepage section '{section_key}' not found.")
-
-    if payload.title is not None:
-        sec.title = payload.title.strip()
-    if payload.subtitle is not None:
-        sec.subtitle = payload.subtitle.strip()
-    if payload.is_enabled is not None:
-        sec.is_enabled = payload.is_enabled
-    if payload.display_order is not None:
-        sec.display_order = payload.display_order
-    if payload.mode is not None:
-        sec.mode = payload.mode
-    if payload.max_items is not None:
-        sec.max_items = payload.max_items
-
-    sec.updated_at = datetime.now(timezone.utc)
-    sec.updated_by_admin_id = current_user.id
-    db.commit()
-    db.refresh(sec)
-    return serialize_homepage_section(db, sec, is_public=False)
-
-
-@router.put("/api/admin/homepage/reorder")
-def reorder_admin_homepage_sections(
-    payload: HomepageReorderSectionsPayload,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Reorder multiple draft homepage sections at once."""
-    init_homepage_sections(db)
-    for item in payload.section_orders:
-        s_key = item.get("section_key")
-        order = item.get("display_order")
-        if s_key and order is not None:
-            sec = (
-                db.query(HomepageSection)
-                .filter(HomepageSection.section_key == s_key, HomepageSection.is_published == False)
-                .first()
-            )
-            if sec:
-                sec.display_order = int(order)
-                sec.updated_at = datetime.now(timezone.utc)
-                sec.updated_by_admin_id = current_user.id
-    db.commit()
-    return {"message": "Sections reordered successfully."}
-
-
-@router.post("/api/admin/homepage/sections/{section_key}/items", response_model=HomepageItemResponse)
-def add_admin_homepage_section_item(
-    section_key: str,
-    payload: HomepageItemCreatePayload,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Add a product or category item to a draft section."""
-    init_homepage_sections(db)
-    sec = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.section_key == section_key, HomepageSection.is_published == False)
-        .first()
-    )
-    if not sec:
-        raise HTTPException(status_code=404, detail=f"Homepage section '{section_key}' not found.")
-
-    if not payload.product_id and not payload.category_id:
-        raise HTTPException(status_code=400, detail="Either product_id or category_id must be provided.")
-
-    if payload.product_id:
-        prod = db.query(Product).filter(Product.id == payload.product_id).first()
-        if not prod:
-            raise HTTPException(status_code=404, detail=f"Product #{payload.product_id} not found.")
-
-    if payload.category_id:
-        cat = db.query(Category).filter(Category.id == payload.category_id).first()
-        if not cat:
-            raise HTTPException(status_code=404, detail=f"Category #{payload.category_id} not found.")
-
-    if payload.display_order is not None:
-        order = payload.display_order
-    else:
-        max_order = (
-            db.query(func.coalesce(func.max(HomepageSectionItem.display_order), 0))
-            .filter(HomepageSectionItem.section_id == sec.id)
-            .scalar()
-        )
-        order = max_order + 1
-
-    item = HomepageSectionItem(
-        section_id=sec.id,
-        product_id=payload.product_id,
-        category_id=payload.category_id,
-        display_order=order,
-        badge_text=payload.badge_text,
-        original_price=payload.original_price,
-        deal_price=payload.deal_price,
-        discount_percentage=payload.discount_percentage,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        is_active=payload.is_active,
-    )
-    db.add(item)
-    sec.updated_at = datetime.now(timezone.utc)
-    sec.updated_by_admin_id = current_user.id
-    db.commit()
-    db.refresh(item)
-
-    cat_counts = dict(
-        db.query(Product.category_id, func.count(Product.id))
-        .filter(Product.moderation_status == "APPROVED", Product.is_active == True)
-        .group_by(Product.category_id)
-        .all()
-    )
-    prod_resp = serialize_public_product_model(item.product, item) if item.product else None
-    cat_resp = serialize_category_model(item.category, cat_counts) if item.category else None
-    return HomepageItemResponse(
-        id=item.id,
-        section_id=item.section_id,
-        product_id=item.product_id,
-        category_id=item.category_id,
-        display_order=item.display_order,
-        badge_text=item.badge_text,
-        original_price=item.original_price,
-        deal_price=item.deal_price,
-        discount_percentage=item.discount_percentage,
-        start_date=item.start_date,
-        end_date=item.end_date,
-        is_active=item.is_active,
-        product=prod_resp,
-        category=cat_resp,
-    )
-
-
-@router.put("/api/admin/homepage/sections/{section_key}/items/{item_id}", response_model=HomepageItemResponse)
-def update_admin_homepage_section_item(
-    section_key: str,
-    item_id: int,
-    payload: HomepageItemUpdatePayload,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Update a specific item in a draft section."""
-    sec = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.section_key == section_key, HomepageSection.is_published == False)
-        .first()
-    )
-    if not sec:
-        raise HTTPException(status_code=404, detail=f"Homepage section '{section_key}' not found.")
-
-    item = (
-        db.query(HomepageSectionItem)
-        .filter(HomepageSectionItem.id == item_id, HomepageSectionItem.section_id == sec.id)
-        .first()
-    )
-    if not item:
-        raise HTTPException(status_code=404, detail=f"Item #{item_id} not found in section '{section_key}'.")
-
-    if payload.display_order is not None:
-        item.display_order = payload.display_order
-    if payload.badge_text is not None:
-        item.badge_text = payload.badge_text.strip() if payload.badge_text else None
-    if payload.original_price is not None:
-        item.original_price = payload.original_price
-    if payload.deal_price is not None:
-        item.deal_price = payload.deal_price
-    if payload.discount_percentage is not None:
-        item.discount_percentage = payload.discount_percentage
-    if payload.start_date is not None:
-        item.start_date = payload.start_date
-    if payload.end_date is not None:
-        item.end_date = payload.end_date
-    if payload.is_active is not None:
-        item.is_active = payload.is_active
-
-    sec.updated_at = datetime.now(timezone.utc)
-    sec.updated_by_admin_id = current_user.id
-    db.commit()
-    db.refresh(item)
-
-    cat_counts = dict(
-        db.query(Product.category_id, func.count(Product.id))
-        .filter(Product.moderation_status == "APPROVED", Product.is_active == True)
-        .group_by(Product.category_id)
-        .all()
-    )
-    prod_resp = serialize_public_product_model(item.product, item) if item.product else None
-    cat_resp = serialize_category_model(item.category, cat_counts) if item.category else None
-    return HomepageItemResponse(
-        id=item.id,
-        section_id=item.section_id,
-        product_id=item.product_id,
-        category_id=item.category_id,
-        display_order=item.display_order,
-        badge_text=item.badge_text,
-        original_price=item.original_price,
-        deal_price=item.deal_price,
-        discount_percentage=item.discount_percentage,
-        start_date=item.start_date,
-        end_date=item.end_date,
-        is_active=item.is_active,
-        product=prod_resp,
-        category=cat_resp,
-    )
-
-
-@router.delete("/api/admin/homepage/sections/{section_key}/items/{item_id}")
-def delete_admin_homepage_section_item(
-    section_key: str,
-    item_id: int,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Delete an item from a draft homepage section."""
-    sec = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.section_key == section_key, HomepageSection.is_published == False)
-        .first()
-    )
-    if not sec:
-        raise HTTPException(status_code=404, detail=f"Homepage section '{section_key}' not found.")
-
-    item = (
-        db.query(HomepageSectionItem)
-        .filter(HomepageSectionItem.id == item_id, HomepageSectionItem.section_id == sec.id)
-        .first()
-    )
-    if not item:
-        raise HTTPException(status_code=404, detail=f"Item #{item_id} not found in section '{section_key}'.")
-
-    db.delete(item)
-    sec.updated_at = datetime.now(timezone.utc)
-    sec.updated_by_admin_id = current_user.id
-    db.commit()
-    return {"message": "Item deleted successfully from section."}
-
-
-@router.put("/api/admin/homepage/sections/{section_key}/items/reorder")
-def reorder_admin_homepage_section_items(
-    section_key: str,
-    payload: HomepageReorderItemsPayload,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Reorder items within a draft homepage section."""
-    sec = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.section_key == section_key, HomepageSection.is_published == False)
-        .first()
-    )
-    if not sec:
-        raise HTTPException(status_code=404, detail=f"Homepage section '{section_key}' not found.")
-
-    for o in payload.item_orders:
-        i_id = o.get("id")
-        order = o.get("display_order")
-        if i_id is not None and order is not None:
-            it = (
-                db.query(HomepageSectionItem)
-                .filter(HomepageSectionItem.id == i_id, HomepageSectionItem.section_id == sec.id)
-                .first()
-            )
-            if it:
-                it.display_order = int(order)
-
-    sec.updated_at = datetime.now(timezone.utc)
-    sec.updated_by_admin_id = current_user.id
-    db.commit()
-    return {"message": "Items reordered successfully."}
-
-
-@router.post("/api/admin/homepage/publish", response_model=HomepageConfigResponse)
-def publish_admin_homepage(
-    request: Request,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Atomically publish draft homepage configuration to the live buyer storefront."""
-    init_homepage_sections(db)
-    draft_sections = db.query(HomepageSection).filter(HomepageSection.is_published == False).all()
-    now = datetime.now(timezone.utc)
-
-    for draft_sec in draft_sections:
-        pub_sec = (
-            db.query(HomepageSection)
-            .filter(HomepageSection.section_key == draft_sec.section_key, HomepageSection.is_published == True)
-            .first()
-        )
-        if not pub_sec:
-            pub_sec = HomepageSection(
-                section_key=draft_sec.section_key,
-                is_published=True,
-            )
-            db.add(pub_sec)
-            db.flush()
-
-        pub_sec.title = draft_sec.title
-        pub_sec.subtitle = draft_sec.subtitle
-        pub_sec.is_enabled = draft_sec.is_enabled
-        pub_sec.display_order = draft_sec.display_order
-        pub_sec.mode = draft_sec.mode
-        pub_sec.max_items = draft_sec.max_items
-        pub_sec.updated_at = now
-        pub_sec.updated_by_admin_id = current_user.id
-
-        # Delete existing published items and copy draft items
-        db.query(HomepageSectionItem).filter(HomepageSectionItem.section_id == pub_sec.id).delete()
-        db.flush()
-
-        draft_items = (
-            db.query(HomepageSectionItem)
-            .filter(HomepageSectionItem.section_id == draft_sec.id)
-            .order_by(HomepageSectionItem.display_order.asc(), HomepageSectionItem.id.asc())
-            .all()
-        )
-        for di in draft_items:
-            pi = HomepageSectionItem(
-                section_id=pub_sec.id,
-                product_id=di.product_id,
-                category_id=di.category_id,
-                display_order=di.display_order,
-                badge_text=di.badge_text,
-                original_price=di.original_price,
-                deal_price=di.deal_price,
-                discount_percentage=di.discount_percentage,
-                start_date=di.start_date,
-                end_date=di.end_date,
-                is_active=di.is_active,
-            )
-            db.add(pi)
-
-    record_admin_audit(
-        db=db,
-        admin_user=current_user,
-        action="PUBLISH_HOMEPAGE",
-        entity_type="HOMEPAGE",
-        entity_id="GLOBAL",
-        new_value={"sections": [s.section_key for s in draft_sections if s.is_enabled]},
-        reason="Published homepage configuration changes to live storefront",
-        request=request,
-    )
-    db.commit()
-
-    pub_sections = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.is_published == True)
-        .order_by(HomepageSection.display_order.asc(), HomepageSection.id.asc())
-        .all()
-    )
-    serialized_sections = [serialize_homepage_section(db, s, is_public=False) for s in pub_sections]
-    return HomepageConfigResponse(
-        sections=serialized_sections,
-        is_published=True,
-        has_unpublished_changes=False,
-        published_at=now,
-    )
-
-
-@router.post("/api/admin/homepage/discard-draft", response_model=HomepageConfigResponse)
-def discard_admin_homepage_draft(
-    request: Request,
-    current_user: User = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    """Atomically discard unpublished draft changes and revert to live published configuration."""
-    init_homepage_sections(db)
-    pub_sections = db.query(HomepageSection).filter(HomepageSection.is_published == True).all()
-    draft_sections = db.query(HomepageSection).filter(HomepageSection.is_published == False).all()
-    now = datetime.now(timezone.utc)
-
-    # Delete all draft items and draft sections
-    for ds in draft_sections:
-        db.query(HomepageSectionItem).filter(HomepageSectionItem.section_id == ds.id).delete()
-        db.delete(ds)
-    db.flush()
-
-    # Re-clone published sections to draft
-    for ps in pub_sections:
-        ds = HomepageSection(
-            section_key=ps.section_key,
-            title=ps.title,
-            subtitle=ps.subtitle,
-            is_enabled=ps.is_enabled,
-            display_order=ps.display_order,
-            mode=ps.mode,
-            max_items=ps.max_items,
-            is_published=False,
-            updated_at=now,
-            updated_by_admin_id=current_user.id,
-        )
-        db.add(ds)
-        db.flush()
-
-        pub_items = (
-            db.query(HomepageSectionItem)
-            .filter(HomepageSectionItem.section_id == ps.id)
-            .order_by(HomepageSectionItem.display_order.asc(), HomepageSectionItem.id.asc())
-            .all()
-        )
-        for pi in pub_items:
-            di = HomepageSectionItem(
-                section_id=ds.id,
-                product_id=pi.product_id,
-                category_id=pi.category_id,
-                display_order=pi.display_order,
-                badge_text=pi.badge_text,
-                original_price=pi.original_price,
-                deal_price=pi.deal_price,
-                discount_percentage=pi.discount_percentage,
-                start_date=pi.start_date,
-                end_date=pi.end_date,
-                is_active=pi.is_active,
-            )
-            db.add(di)
-
-    record_admin_audit(
-        db=db,
-        admin_user=current_user,
-        action="DISCARD_HOMEPAGE_DRAFT",
-        entity_type="HOMEPAGE",
-        entity_id="GLOBAL",
-        reason="Discarded unpublished draft homepage changes",
-        request=request,
-    )
-    db.commit()
-
-    draft_secs = (
-        db.query(HomepageSection)
-        .filter(HomepageSection.is_published == False)
-        .order_by(HomepageSection.display_order.asc(), HomepageSection.id.asc())
-        .all()
-    )
-    serialized_sections = [serialize_homepage_section(db, s, is_public=False) for s in draft_secs]
-    latest_pub = (
-        db.query(func.max(HomepageSection.updated_at))
-        .filter(HomepageSection.is_published == True)
-        .scalar()
-    )
-    return HomepageConfigResponse(
-        sections=serialized_sections,
-        is_published=False,
-        has_unpublished_changes=False,
-        published_at=latest_pub,
-    )

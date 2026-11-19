@@ -39,6 +39,7 @@ from app.api.routes.seller import (
     list_seller_products,
     list_seller_refunds,
     get_seller_inquiries,
+    list_seller_orders,
 )
 
 
@@ -391,3 +392,59 @@ def test_seller_inquiries_filtering_search_and_isolation(db, setup_data):
     res_b = get_seller_inquiries(limit=50, offset=0, seller=seller_b, db=db)
     assert res_b.total == 5
     assert all("Seller B" in inq.subject for inq in res_b.inquiries)
+
+
+def test_seller_orders_payment_status_filtering(db, setup_data):
+    seller_a = setup_data["seller_a"]
+    seller_b = setup_data["seller_b"]
+
+    buyer = db.query(User).filter(User.role == "CUSTOMER").first()
+    prod_a = db.query(Product).filter(Product.seller_id == seller_a.seller_id).first()
+
+    paid_order = Order(
+        buyer_id=buyer.id,
+        customer_name=buyer.name,
+        customer_email=buyer.email,
+        shipping_address="456 Paid Ave",
+        total_amount=Decimal(1500),
+        status="CONFIRMED",
+        payment_status="PAID",
+    )
+    db.add(paid_order)
+    db.flush()
+
+    item_paid = OrderItem(
+        order_id=paid_order.id,
+        product_id=prod_a.id,
+        quantity=2,
+        price_at_purchase=prod_a.price,
+        seller_id=seller_a.seller_id,
+        fulfillment_status="PROCESSING",
+    )
+    db.add(item_paid)
+    db.flush()
+
+    # All orders for seller A
+    all_res = list_seller_orders(seller=seller_a, db=db)
+    assert all_res["total"] >= 2
+
+    # Filter by PAID
+    paid_res = list_seller_orders(payment_status="PAID", seller=seller_a, db=db)
+    assert paid_res["total"] >= 1
+    assert all(o["payment_status"] == "PAID" for o in paid_res["orders"])
+
+    # Filter by PENDING
+    pending_res = list_seller_orders(payment_status="PENDING", seller=seller_a, db=db)
+    assert pending_res["total"] >= 1
+    assert all(o["payment_status"] == "PENDING" for o in pending_res["orders"])
+
+    # Filter by combined fulfillment status and payment status
+    delivered_paid = list_seller_orders(status="DELIVERED", payment_status="PENDING", seller=seller_a, db=db)
+    assert all(o["fulfillment_status"] == "DELIVERED" and o["payment_status"] == "PENDING" for o in delivered_paid["orders"])
+
+    # Seller isolation check
+    b_res = list_seller_orders(seller=seller_b, db=db)
+    assert b_res["total"] >= 0
+    a_order_item_ids = {o["id"] for o in all_res["orders"]}
+    b_order_item_ids = {o["id"] for o in b_res["orders"]}
+    assert a_order_item_ids.isdisjoint(b_order_item_ids)

@@ -3701,10 +3701,10 @@
 /* Responsive Table (Zero Horizontal Scroll on Desktop) */
 .admin-audit-table-wrapper {
   width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  overflow-x: hidden;
   background-color: var(--bg-surface, #1E201D);
   box-sizing: border-box;
+  border-radius: 8px;
 }
 
 .admin-audit-desktop-table {
@@ -3721,10 +3721,11 @@
   text-align: left;
   font-size: 0.83rem;
   table-layout: fixed;
+  box-sizing: border-box;
 }
 
 .admin-audit-table th {
-  padding: 0.75rem 1rem;
+  padding: 0.75rem 0.85rem;
   color: var(--text-muted, #8D9088);
   font-weight: 700;
   font-size: 0.72rem;
@@ -3733,6 +3734,7 @@
   background-color: rgba(255, 255, 255, 0.02);
   border-bottom: 1px solid var(--border-subtle, rgba(247, 245, 239, 0.08));
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 [data-theme="light"] .admin-audit-table th {
@@ -3740,11 +3742,17 @@
 }
 
 .admin-audit-table td {
-  padding: 0.8rem 1rem;
+  padding: 0.75rem 0.85rem;
   border-bottom: 1px solid var(--border-subtle, rgba(247, 245, 239, 0.06));
   color: var(--text-primary, #F7F5EF);
   vertical-align: middle;
   overflow: hidden;
+  box-sizing: border-box;
+}
+
+.admin-audit-table td:last-child,
+.admin-audit-table th:last-child {
+  padding-right: 1.25rem;
 }
 
 .admin-audit-row {
@@ -3887,7 +3895,10 @@
 
 /* Table Actions Column */
 .admin-audit-inspect-btn {
-  padding: 0.3rem 0.65rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.28rem 0.65rem;
   background: transparent;
   border: 1px solid var(--border-subtle, rgba(247, 245, 239, 0.15));
   border-radius: 6px;
@@ -3897,6 +3908,7 @@
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .admin-audit-inspect-btn:hover {

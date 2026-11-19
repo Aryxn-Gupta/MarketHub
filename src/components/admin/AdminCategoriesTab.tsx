@@ -237,11 +237,28 @@ export function AdminCategoriesTab() {
 
   const filteredCategories = useMemo(() => {
     if (!searchTerm.trim()) return categories
-    const term = searchTerm.toLowerCase().trim()
-    const cleanId = term.replace(/^#/, '')
+    const raw = searchTerm.trim()
+    const isExplicitId = raw.startsWith('#')
+    const clean = raw.replace(/^#/, '').trim()
+    if (!clean) return categories
+
+    if (isExplicitId) {
+      return categories.filter((cat) => String(cat.id).includes(clean))
+    }
+
+    if (/^\d+$/.test(clean)) {
+      return categories.filter((cat) => {
+        if (String(cat.id).includes(clean)) return true
+        const textWords = `${cat.name} ${cat.slug} ${cat.description || ''}`
+          .toLowerCase()
+          .split(/[\s,.-]+/)
+        return textWords.includes(clean)
+      })
+    }
+
+    const term = clean.toLowerCase()
     return categories.filter(
       (cat) =>
-        String(cat.id).includes(cleanId) ||
         cat.name.toLowerCase().includes(term) ||
         cat.slug.toLowerCase().includes(term) ||
         (cat.description && cat.description.toLowerCase().includes(term))

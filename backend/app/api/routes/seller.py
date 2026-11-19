@@ -63,6 +63,7 @@ from app.services.homepage_service import (
     check_has_unpublished_changes,
 )
 from app.db.session import get_db
+from app.core.search import build_search_clause
 from app.models import *
 from app.schemas import *
 from notifications import (
@@ -1315,8 +1316,14 @@ def list_seller_products(
     if isinstance(is_active, bool):
         query = query.filter(Product.is_active == is_active)
     if isinstance(search, str) and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(or_(Product.name.ilike(term), Product.sku.ilike(term)))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Product.id],
+            code_cols=[Product.sku],
+            text_cols=[Product.name],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     rows = query.order_by(desc(Product.id)).offset(offset).limit(limit).all()
@@ -1899,8 +1906,14 @@ def list_seller_inventory(
         .filter(Product.seller_id == seller.seller_id)
     )
     if search and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(or_(Product.name.ilike(term), Product.sku.ilike(term)))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Product.id],
+            code_cols=[Product.sku],
+            text_cols=[Product.name],
+        )
+        if search_clause is not None:
+            query = query.filter(search_clause)
     if stock_status and stock_status.upper() != "ALL":
         normalized_stock_status = stock_status.upper()
         if normalized_stock_status == "LOW_STOCK":
@@ -2086,6 +2099,7 @@ def get_inventory_adjustments(
 @router.get("/api/seller/orders", response_model=SellerOrdersListResponse)
 def list_seller_orders(
     status: str | None = Query(None, description="Filter by fulfillment status"),
+    payment_status: str | None = Query(None, description="Filter by payment status"),
     search: str | None = Query(None, description="Search by customer name, email, or product"),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -2100,7 +2114,7 @@ def list_seller_orders(
         .filter(OrderItem.seller_id == seller.seller_id)
     )
 
-    if status and status.upper() != "ALL":
+    if isinstance(status, str) and status.upper() != "ALL":
         normalized = status.upper().strip()
         if normalized in ("AWAITING_FULFILLMENT", "UNFULFILLED", "ACTION_REQUIRED"):
             query = query.filter(OrderItem.fulfillment_status.in_(["PENDING", "PROCESSING", "READY_TO_SHIP"]))
@@ -2110,24 +2124,29 @@ def list_seller_orders(
         else:
             query = query.filter(OrderItem.fulfillment_status == normalized)
 
-    if search and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(
-            or_(
-                Order.customer_name.ilike(term),
-                Order.customer_email.ilike(term),
-                Product.name.ilike(term),
-                Order.order_number.ilike(term),
-                cast(Order.id, String).ilike(term),
-                cast(OrderItem.id, String).ilike(term),
-                OrderItem.tracking_number.ilike(term),
-                OrderItem.carrier_name.ilike(term),
-                Product.sku.ilike(term),
-            )
+    if isinstance(payment_status, str) and payment_status.upper() != "ALL":
+        query = query.filter(Order.payment_status == payment_status.upper().strip())
+
+    if isinstance(search, str) and search.strip():
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Order.id, OrderItem.id],
+            code_cols=[Order.order_number, Product.sku, OrderItem.tracking_number],
+            text_cols=[
+                Order.customer_name,
+                Order.customer_email,
+                Product.name,
+                OrderItem.carrier_name,
+            ],
         )
+        if search_clause is not None:
+            query = query.filter(search_clause)
+
+    limit_val = limit if isinstance(limit, int) else 50
+    offset_val = offset if isinstance(offset, int) else 0
 
     total = query.count()
-    rows = query.order_by(desc(OrderItem.id)).offset(offset).limit(limit).all()
+    rows = query.order_by(desc(OrderItem.id)).offset(offset_val).limit(limit_val).all()
 
     orders_list = [
         {
@@ -3044,15 +3063,18 @@ def get_seller_reviews(
     if rating is not None:
         query = query.filter(ProductReview.rating == rating)
     if search and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(
-            or_(
-                ProductReview.user_name.ilike(term),
-                ProductReview.title.ilike(term),
-                ProductReview.comment.ilike(term),
-                Product.name.ilike(term),
-            )
+        search_clause = build_search_clause(
+            search,
+            id_cols=[ProductReview.id],
+            text_cols=[
+                ProductReview.user_name,
+                ProductReview.title,
+                ProductReview.comment,
+                Product.name,
+            ],
         )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     reviews_query = (
@@ -3148,17 +3170,25 @@ def get_seller_inquiries(
             query = query.filter(SupportQuery.status == status.upper())
 
     if isinstance(search, str) and search.strip():
-        search_term = f"%{search.strip()}%"
-        query = query.outerjoin(SupportQuery.product).filter(
-            or_(
-                SupportQuery.subject.ilike(search_term),
-                SupportQuery.message.ilike(search_term),
-                SupportQuery.name.ilike(search_term),
-                SupportQuery.email.ilike(search_term),
-                Product.name.ilike(search_term),
-                cast(SupportQuery.id, String).ilike(search_term),
-            )
+        cleaned_search = search.strip()
+        s_upper = cleaned_search.upper()
+        if s_upper.startswith("#SQ-"):
+            cleaned_search = "#" + cleaned_search[4:]
+        elif s_upper.startswith("SQ-"):
+            cleaned_search = "#" + cleaned_search[3:]
+        search_clause = build_search_clause(
+            cleaned_search,
+            id_cols=[SupportQuery.id],
+            text_cols=[
+                SupportQuery.subject,
+                SupportQuery.message,
+                SupportQuery.name,
+                SupportQuery.email,
+                Product.name,
+            ],
         )
+        if search_clause is not None:
+            query = query.outerjoin(SupportQuery.product).filter(search_clause)
 
     total = query.count()
     queries = (
@@ -4002,8 +4032,14 @@ def get_inventory_forecast(
     # All products owned by this seller
     prod_q = db.query(Product).filter(Product.seller_id == seller.seller_id)
     if isinstance(search, str) and search.strip():
-        term = f"%{search.strip()}%"
-        prod_q = prod_q.filter(or_(Product.name.ilike(term), Product.sku.ilike(term)))
+        search_clause = build_search_clause(
+            search,
+            id_cols=[Product.id],
+            code_cols=[Product.sku],
+            text_cols=[Product.name],
+        )
+        if search_clause is not None:
+            prod_q = prod_q.filter(search_clause)
     products = prod_q.order_by(Product.stock_quantity.asc()).all()
 
     sales_q = (
@@ -5086,14 +5122,14 @@ def get_seller_audit_logs(
     if isinstance(action, str) and action.upper() != "ALL":
         query = query.filter(func.upper(SellerAuditLog.action) == action.strip().upper())
     if isinstance(search, str) and search.strip():
-        term = f"%{search.strip()}%"
-        query = query.filter(
-            or_(
-                SellerAuditLog.entity_name.ilike(term),
-                SellerAuditLog.action.ilike(term),
-                SellerAuditLog.entity_id.ilike(term),
-            )
+        search_clause = build_search_clause(
+            search,
+            id_cols=[SellerAuditLog.id],
+            code_cols=[SellerAuditLog.entity_id],
+            text_cols=[SellerAuditLog.entity_name, SellerAuditLog.action],
         )
+        if search_clause is not None:
+            query = query.filter(search_clause)
 
     total = query.count()
     rows = (

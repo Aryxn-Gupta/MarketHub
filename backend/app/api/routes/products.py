@@ -455,6 +455,10 @@ def get_product_reviews(
 
     review_items = []
     for r in reviews:
+        # Exclude reviews hidden by platform moderation from public storefront
+        if r.comment and r.comment.startswith("[This review has been removed"):
+            continue
+
         star = max(1, min(5, r.rating))
         distribution[star] += 1
         sum_ratings += star
@@ -480,7 +484,8 @@ def get_product_reviews(
         if user and r.user_id == user.id:
             user_review_item = item
 
-    avg_rating = round(sum_ratings / total_reviews, 1) if total_reviews > 0 else 0.0
+    visible_count = len(review_items)
+    avg_rating = round(sum_ratings / visible_count, 1) if visible_count > 0 else 0.0
 
     # Verified purchase check for the authenticated user
     is_verified_purchaser = False

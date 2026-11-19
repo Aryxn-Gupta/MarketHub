@@ -131,6 +131,7 @@ export function AdminOrdersTab({
               >
                 {[
                   { value: 'ALL', label: 'All Statuses' },
+                  { value: 'NON_CANCELLED', label: 'All Active (Non-Cancelled)' },
                   { value: 'IN_PROGRESS', label: 'In Progress' },
                   { value: 'PENDING', label: 'Pending' },
                   { value: 'CONFIRMED', label: 'Confirmed' },

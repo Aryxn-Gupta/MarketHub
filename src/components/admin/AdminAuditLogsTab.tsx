@@ -419,6 +419,15 @@ export function AdminAuditLogsTab() {
   const [entityTypeFilter, setEntityTypeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
 
+  // Debounce search input (300ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setActiveSearch(searchInput.trim())
+      setCurrentPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchInput])
+
   // Detail Drawer State
   const [selectedLog, setSelectedLog] = useState<AdminAuditLogItem | null>(null)
 
@@ -733,12 +742,12 @@ export function AdminAuditLogsTab() {
                 <table className="admin-audit-table">
                   <thead>
                     <tr>
-                      <th style={{ width: '22%' }}>Event</th>
-                      <th style={{ width: '16%' }}>Target Entity</th>
-                      <th style={{ width: '16%' }}>Administrator</th>
-                      <th style={{ width: '26%' }}>Summary / Reason</th>
+                      <th style={{ width: '20%' }}>Event</th>
+                      <th style={{ width: '15%' }}>Target Entity</th>
+                      <th style={{ width: '15%' }}>Administrator</th>
+                      <th style={{ width: '27%' }}>Summary / Reason</th>
                       <th style={{ width: '14%' }}>Date &amp; Time</th>
-                      <th style={{ width: '6%', textAlign: 'right' }}><span className="sr-only">Actions</span></th>
+                      <th style={{ width: '9%', minWidth: '76px', textAlign: 'right' }}><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>

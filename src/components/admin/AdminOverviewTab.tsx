@@ -984,10 +984,10 @@ export function AdminOverviewTab({
                 <div className="admin-chart-summary-pills">
                   <div
                     className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
-                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
                     tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     title="Total gross sales in period (Click to view sales)"
                   >
                     <span className="pill-label">Total</span>
@@ -995,10 +995,10 @@ export function AdminOverviewTab({
                   </div>
                   <div
                     className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
-                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
                     tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     title="Average gross sales per day (Click to view sales)"
                   >
                     <span className="pill-label">Avg/Day</span>
@@ -1006,10 +1006,10 @@ export function AdminOverviewTab({
                   </div>
                   <div
                     className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
-                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
                     tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'NON_CANCELLED', paymentStatus: 'PAID' }))}
                     title="Peak single-day gross sales (Click to view sales)"
                   >
                     <span className="pill-label">Peak</span>
@@ -1049,10 +1049,10 @@ export function AdminOverviewTab({
                       <div
                         key={item.date}
                         className={`admin-chart-bar-group ${onNavigateToOrders ? 'is-clickable' : ''}`}
-                        onClick={() => onNavigateToOrders?.({ startDate: item.date, endDate: item.date })}
+                        onClick={() => onNavigateToOrders?.({ startDate: item.date, endDate: item.date, status: 'NON_CANCELLED', paymentStatus: 'PAID' })}
                         role={onNavigateToOrders ? 'button' : undefined}
                         tabIndex={onNavigateToOrders ? 0 : undefined}
-                        onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: item.date, endDate: item.date })}
+                        onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: item.date, endDate: item.date, status: 'NON_CANCELLED', paymentStatus: 'PAID' })}
                         title={`Click to view orders for ${tooltipDate}`}
                       >
                         <div

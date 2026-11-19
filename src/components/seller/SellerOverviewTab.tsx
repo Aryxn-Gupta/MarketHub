@@ -1,8 +1,61 @@
 import { useState, useEffect, useMemo } from 'react'
 import type { SellerOverviewStats, SellerActiveTab, SellerNavigateOptions, SalesTrendPoint } from '../../types/seller'
 import type { AuthUser } from '../../types/auth'
-import { formatPrice } from '../../utils/currency'
+import { formatPrice, formatCompactCurrency } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 import { getSellerAnalytics } from '../../services/sellerService'
+
+/**
+ * Format ISO date string (YYYY-MM-DD) to chart axis label (e.g. "19/11").
+ */
+function formatChartDate(isoDate: string): string {
+  if (!isoDate) return ''
+  try {
+    const parts = isoDate.split('-')
+    if (parts.length === 3) {
+      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}`
+    }
+    const d = new Date(isoDate)
+    const day = String(d.getDate()).padStart(2, '0')
+    const month = String(d.getMonth() + 1).padStart(2, '0')
+    return `${day}/${month}`
+  } catch {
+    return isoDate.slice(5)
+  }
+}
+
+/**
+ * Format ISO date string (YYYY-MM-DD) to full DD/MM/YYYY for chart tooltip.
+ */
+function formatTooltipDate(isoDate: string): string {
+  return formatDate(isoDate)
+}
+
+/**
+ * Determine which X-axis date label indices should show text to avoid overlap and clipping.
+ */
+function getVisibleLabelIndices(total: number): Set<number> {
+  const visible = new Set<number>()
+  if (total <= 7) {
+    for (let i = 0; i < total; i++) visible.add(i)
+    return visible
+  }
+  if (total <= 14) {
+    for (let i = 0; i < total; i += 2) visible.add(i)
+    visible.add(total - 1)
+    return visible
+  }
+  if (total <= 31) {
+    const step = Math.ceil(total / 7)
+    for (let i = 0; i < total; i += step) visible.add(i)
+    visible.add(total - 1)
+    return visible
+  }
+  const step = Math.ceil(total / 10)
+  for (let i = 0; i < total; i += step) visible.add(i)
+  visible.add(total - 1)
+  return visible
+}
 
 export interface SellerOverviewTabProps {
   stats: SellerOverviewStats | null
@@ -26,7 +79,6 @@ export function SellerOverviewTab({
   // Sales Trend State
   const [trendPeriod, setTrendPeriod] = useState<TrendPeriod>('30d')
   const [trendPoints, setTrendPoints] = useState<SalesTrendPoint[]>([])
-  const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null)
   const [periodGrossRevenue, setPeriodGrossRevenue] = useState<number>(0)
   const [periodTotalOrders, setPeriodTotalOrders] = useState<number>(0)
   const [periodAov, setPeriodAov] = useState<number>(0)
@@ -86,48 +138,26 @@ export function SellerOverviewTab({
     return baseline
   }, [trendPoints, trendPeriod])
 
-  // SVG Chart Geometry Calculation
-  const chartGeometry = useMemo(() => {
-    if (displayTrendData.length === 0) return null
-
-    const width = 640
-    const height = 180
-    const padTop = 24
-    const padBottom = 28
-    const usableHeight = height - padTop - padBottom
-
-    const maxSales = Math.max(...displayTrendData.map((p) => p.sales), 1000)
-    const minSales = 0
-
-    const points = displayTrendData.map((p, idx) => {
-      const x = (idx / (displayTrendData.length - 1)) * width
-      const ratio = (p.sales - minSales) / (maxSales - minSales)
-      const y = height - padBottom - ratio * usableHeight
-      return { x, y, ...p }
-    })
-
-    const linePointsString = points.map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(' ')
-    const areaPointsString = `0,${height - padBottom} ${linePointsString} ${width},${height - padBottom}`
-
-    let peakIndex = 0
-    let peakValue = -1
-    points.forEach((pt, idx) => {
-      if (pt.sales > peakValue) {
-        peakValue = pt.sales
-        peakIndex = idx
-      }
-    })
-
-    return {
-      width,
-      height,
-      points,
-      linePointsString,
-      areaPointsString,
-      peakIndex,
-      maxSales,
-    }
+  // Maximum sales for bar chart height scaling (exact parity with Admin Dashboard)
+  const maxTrendSales = useMemo(() => {
+    if (!displayTrendData.length) return 1
+    return Math.max(...displayTrendData.map((t) => Number(t.sales) || 0), 1)
   }, [displayTrendData])
+
+  // Summary metrics for Sales Trend matching Admin layout
+  const salesMetrics = useMemo(() => {
+    const pts = displayTrendData || []
+    if (!pts.length) return { total: 0, avg: 0, peak: 0 }
+    const total = pts.reduce((sum, p) => sum + (Number(p.sales) || 0), 0)
+    const peak = Math.max(...pts.map((p) => Number(p.sales) || 0), 0)
+    const avg = pts.length > 0 ? Math.round(total / pts.length) : 0
+    return { total, avg, peak }
+  }, [displayTrendData])
+
+  const visibleDateIndices = useMemo(
+    () => getVisibleLabelIndices(displayTrendData.length),
+    [displayTrendData.length]
+  )
 
   if (isLoading) {
     return (
@@ -156,8 +186,7 @@ export function SellerOverviewTab({
   const awaitingShipment = stats.awaiting_shipment ?? (stats.processing_orders + stats.new_orders)
   const totalReturnsRefunds = stats.pending_returns + stats.pending_refunds
   const grossSalesVal = stats.gross_sales ?? stats.total_sales ?? 0
-  const activeTooltipIndex = hoveredPointIndex !== null ? hoveredPointIndex : chartGeometry?.peakIndex ?? 0
-  const activeTooltipPoint = chartGeometry?.points[activeTooltipIndex]
+  const totalOrdersCount = stats.total_orders ?? (stats.completed_orders + (stats.cancelled_orders ?? 0) + awaitingShipment + (stats.shipped_orders ?? 0))
 
   return (
     <div className="seller-overview">
@@ -293,76 +322,72 @@ export function SellerOverviewTab({
           </div>
         </div>
 
-        {/* 2. Low Stock Alerts Card */}
+        {/* 2. Total Orders KPI Card */}
         <div
           className="seller-kpi-card"
-          onClick={() => onNavigateTab('inventory', { stockFilter: 'LOW_STOCK' })}
+          onClick={() => onNavigateTab('orders', { orderStatus: 'ALL' })}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
-              onNavigateTab('inventory', { stockFilter: 'LOW_STOCK' })
+              onNavigateTab('orders', { orderStatus: 'ALL' })
             }
           }}
-          title="Click to view low stock inventory"
+          title="Click to view all orders"
           style={{ cursor: 'pointer' }}
         >
           <div className="seller-kpi-header">
-            <span className="seller-kpi-label">Low Stock Alerts</span>
-            <div
-              className="seller-kpi-icon"
-              style={{
-                backgroundColor: stats.low_stock_products > 0 ? 'var(--status-warning-bg, rgba(245, 158, 11, 0.15))' : undefined,
-                color: stats.low_stock_products > 0 ? 'var(--status-warning-text, #FBBF24)' : undefined,
-              }}
-            >
+            <span className="seller-kpi-label">Total Orders</span>
+            <div className="seller-kpi-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                <line x1="12" y1="9" x2="12" y2="13" />
-                <line x1="12" y1="17" x2="12.01" y2="17" />
+                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+                <path d="M3 6h18" />
+                <path d="M16 10a4 4 0 0 1-8 0" />
               </svg>
             </div>
           </div>
-          <div className="seller-kpi-value" style={{ color: stats.low_stock_products > 0 ? 'var(--status-warning-text, #FBBF24)' : 'var(--text-primary)' }}>
-            {stats.low_stock_products}
+          <div className="seller-kpi-value">
+            {totalOrdersCount}
           </div>
           <div className="seller-kpi-subtext">
             <span
               className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('inventory', { stockFilter: 'LOW_STOCK' })
-              }}
               role="button"
               tabIndex={0}
+              title="Click to view delivered orders"
+              onClick={(e) => {
+                e.stopPropagation()
+                onNavigateTab('orders', { orderStatus: 'DELIVERED', paymentStatus: 'ALL' })
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.stopPropagation()
-                  onNavigateTab('inventory', { stockFilter: 'LOW_STOCK' })
+                  e.preventDefault()
+                  onNavigateTab('orders', { orderStatus: 'DELIVERED', paymentStatus: 'ALL' })
                 }
               }}
-              title="Click to view items needing restock"
             >
-              {stats.low_stock_products} restock needed
+              {stats.completed_orders} delivered
             </span>
             <span>&bull;</span>
             <span
               className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('inventory', { stockFilter: 'OUT_OF_STOCK' })
-              }}
               role="button"
               tabIndex={0}
+              title="Click to view cancelled orders"
+              onClick={(e) => {
+                e.stopPropagation()
+                onNavigateTab('orders', { orderStatus: 'CANCELLED', paymentStatus: 'ALL' })
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.stopPropagation()
-                  onNavigateTab('inventory', { stockFilter: 'OUT_OF_STOCK' })
+                  e.preventDefault()
+                  onNavigateTab('orders', { orderStatus: 'CANCELLED', paymentStatus: 'ALL' })
                 }
               }}
-              title="Click to view completely out of stock items"
             >
-              {stats.out_of_stock_products} out of stock
+              {stats.cancelled_orders ?? 0} cancelled
             </span>
           </div>
         </div>
@@ -455,15 +480,15 @@ export function SellerOverviewTab({
         {/* 4. Gross Sales Card */}
         <div
           className="seller-kpi-card"
-          onClick={() => onNavigateTab('orders', { orderStatus: 'ALL' })}
+          onClick={() => onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
-              onNavigateTab('orders', { orderStatus: 'ALL' })
+              onNavigateTab('analytics', { analyticsSubTab: 'overview' })
             }
           }}
-          title="Click to view orders matching sales"
+          title="Click to view sales and revenue analytics in Overview Trends"
           style={{ cursor: 'pointer' }}
         >
           <div className="seller-kpi-header">
@@ -481,64 +506,23 @@ export function SellerOverviewTab({
           <div className="seller-kpi-subtext">
             <span
               className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('orders', { orderStatus: 'DELIVERED' })
-              }}
               role="button"
               tabIndex={0}
+              title="Click to view orders filtered by Paid payment status"
+              onClick={(e) => {
+                e.stopPropagation()
+                onNavigateTab('orders', { paymentStatus: 'PAID', orderStatus: 'ALL' })
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.stopPropagation()
-                  onNavigateTab('orders', { orderStatus: 'DELIVERED' })
+                  e.preventDefault()
+                  onNavigateTab('orders', { paymentStatus: 'PAID', orderStatus: 'ALL' })
                 }
               }}
-              title="Click to view paid & delivered orders"
             >
               Paid: {formatPrice(stats.paid_revenue ?? 0)}
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('orders', { orderStatus: 'DELIVERED' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.stopPropagation()
-                  onNavigateTab('orders', { orderStatus: 'DELIVERED' })
-                }
-              }}
-              title="Click to view completed delivered orders"
-            >
-              {stats.completed_orders} delivered
-            </span>
-            {Boolean(stats.cancelled_orders && stats.cancelled_orders > 0) && (
-              <>
-                <span>&bull;</span>
-                <span
-                  className="seller-kpi-sublink"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onNavigateTab('orders', { orderStatus: 'CANCELLED' })
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.stopPropagation()
-                      onNavigateTab('orders', { orderStatus: 'CANCELLED' })
-                    }
-                  }}
-                  title="Click to view cancelled orders"
-                >
-                  {stats.cancelled_orders} cancelled
-                </span>
-              </>
-            )}
           </div>
         </div>
 
@@ -629,12 +613,54 @@ export function SellerOverviewTab({
 
       {/* Sales Trend Interactive Section (Pre-Stitch clean layout) */}
       <div className="seller-card">
-        <div className="seller-card-header">
+        <div className="seller-card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div>
-            <h3 className="seller-card-title">Sales Trend</h3>
-            <p className="seller-card-subtitle">Real-time revenue run rate &amp; performance</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <h3 className="seller-card-title" style={{ margin: 0 }}>Sales Trend</h3>
+              <span className="seller-chart-legend-badge">
+                <span className="seller-chart-legend-dot" style={{ backgroundColor: '#10B981' }} />
+                Gross Sales
+              </span>
+            </div>
+            <p className="seller-card-subtitle" style={{ margin: '0.25rem 0 0' }}>Daily gross revenue run rate &amp; performance</p>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <div className="seller-chart-summary-pills">
+              <div
+                className="seller-chart-summary-pill is-clickable"
+                onClick={() => onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                title="Total gross sales in period (Click to view analytics)"
+              >
+                <span className="pill-label">Total</span>
+                <span className="pill-val">{formatCompactCurrency(salesMetrics.total)}</span>
+              </div>
+              <div
+                className="seller-chart-summary-pill is-clickable"
+                onClick={() => onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                title="Average gross sales per day (Click to view analytics)"
+              >
+                <span className="pill-label">Avg/Day</span>
+                <span className="pill-val">{formatCompactCurrency(salesMetrics.avg)}</span>
+              </div>
+              <div
+                className="seller-chart-summary-pill is-clickable"
+                onClick={() => onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+                title="Peak single-day gross sales (Click to view analytics)"
+              >
+                <span className="pill-label">Peak</span>
+                <span className="pill-val">{formatCompactCurrency(salesMetrics.peak)}</span>
+              </div>
+            </div>
+
             <div className="seller-filter-tabs">
               <button
                 type="button"
@@ -658,12 +684,19 @@ export function SellerOverviewTab({
                 This Quarter
               </button>
             </div>
+
             <button
               type="button"
               className="seller-btn-secondary seller-btn-sm"
-              onClick={() => onNavigateTab('analytics')}
+              onClick={() => onNavigateTab('analytics', { analyticsSubTab: 'overview' })}
+              title="View detailed sales analytics and trends"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
             >
-              View Analytics &rarr;
+              <span>View Analytics</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="7" y1="17" x2="17" y2="7" />
+                <polyline points="7 7 17 7 17 17" />
+              </svg>
             </button>
           </div>
         </div>
@@ -692,87 +725,62 @@ export function SellerOverviewTab({
           </div>
         </div>
 
-        {/* SVG Area & Line Chart */}
-        {chartGeometry && (
-          <div style={{ position: 'relative', width: '100%', height: '200px' }}>
-            <svg
-              viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-              preserveAspectRatio="none"
-              style={{ width: '100%', height: '100%', overflow: 'visible' }}
-            >
-              <defs>
-                <linearGradient id="sellerOverviewAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
-                </linearGradient>
-              </defs>
+        {/* Responsive Bar Chart (Exact Visual & Interaction Parity with Admin Dashboard) */}
+        <div className="seller-chart-container">
+          {!displayTrendData.length ? (
+            <div className="seller-empty-state" style={{ margin: 'auto', padding: '2rem 1rem' }}>
+              No activity for the selected period.
+            </div>
+          ) : (
+            <div className="seller-bar-chart">
+              {displayTrendData.map((item, idx, arr) => {
+                const barHeight = item.sales > 0 ? Math.max(Math.round((item.sales / maxTrendSales) * 140), 6) : 0
+                const isVisibleLabel = visibleDateIndices.has(idx)
+                const formattedDate = formatChartDate(item.date)
+                const tooltipDate = formatTooltipDate(item.date)
+                const isFirst = idx <= 1
+                const isLast = idx >= arr.length - 2
 
-              {/* Area */}
-              <polygon
-                points={chartGeometry.areaPointsString}
-                fill="url(#sellerOverviewAreaGrad)"
-              />
-
-              {/* Line */}
-              <polyline
-                points={chartGeometry.linePointsString}
-                fill="none"
-                stroke="#10B981"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-
-              {/* Interactive Point Markers */}
-              {chartGeometry.points.map((pt, idx) => {
-                const isHovered = hoveredPointIndex === idx
                 return (
-                  <g key={pt.date}>
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r={isHovered ? 6 : 3}
-                      fill={isHovered ? '#10B981' : '#FFFFFF'}
-                      stroke="#10B981"
-                      strokeWidth={isHovered ? 3 : 2}
-                      style={{ cursor: 'pointer', transition: 'r 0.15s ease' }}
-                      onMouseEnter={() => setHoveredPointIndex(idx)}
-                      onMouseLeave={() => setHoveredPointIndex(null)}
-                    />
-                  </g>
+                  <div
+                    key={item.date}
+                    className="seller-chart-bar-group is-clickable"
+                    onClick={() => onNavigateTab('orders', { orderStatus: 'ALL', search: item.date })}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        onNavigateTab('orders', { orderStatus: 'ALL', search: item.date })
+                      }
+                    }}
+                    title={`Click to view orders for ${tooltipDate}`}
+                  >
+                    <div
+                      className="seller-chart-tooltip"
+                      style={{
+                        left: isFirst ? '0' : isLast ? 'auto' : '50%',
+                        right: isLast ? '0' : 'auto',
+                        transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                      }}
+                    >
+                      {tooltipDate}: {formatPrice(item.sales)} · {item.orders} {item.orders === 1 ? 'order' : 'orders'}
+                    </div>
+                    <div className="seller-chart-bar-wrapper">
+                      <div
+                        className="seller-chart-bar is-sales"
+                        style={{ height: `${barHeight}px` }}
+                        aria-label={`${tooltipDate}: ${item.sales} gross sales`}
+                      />
+                    </div>
+                    <div className="seller-chart-date-label">
+                      {isVisibleLabel ? formattedDate : '\u00A0'}
+                    </div>
+                  </div>
                 )
               })}
-            </svg>
-
-            {/* Active Hover Tooltip */}
-            {activeTooltipPoint && (
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '8px',
-                  right: '12px',
-                  backgroundColor: 'var(--bg-surface, #FFFFFF)',
-                  border: '1px solid var(--border-subtle, rgba(0,0,0,0.1))',
-                  borderRadius: '6px',
-                  padding: '0.4rem 0.75rem',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.75rem',
-                  fontSize: '0.78rem',
-                }}
-              >
-                <span style={{ color: 'var(--text-muted)' }}>{activeTooltipPoint.date}:</span>
-                <span style={{ fontWeight: 700, color: 'var(--status-success-text, #10B981)' }}>
-                  {formatPrice(activeTooltipPoint.sales)}
-                </span>
-                <span style={{ color: 'var(--text-muted)' }}>
-                  ({activeTooltipPoint.orders} {activeTooltipPoint.orders === 1 ? 'order' : 'orders'})
-                </span>
-              </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Grid: Recent Orders & Low Stock Alerts */}

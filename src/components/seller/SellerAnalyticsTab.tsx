@@ -13,6 +13,7 @@ import { SellerReportsExportModal } from './analytics/SellerReportsExportModal'
 
 interface SellerAnalyticsTabProps {
   onNavigateTab?: (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
+  initialSubTab?: 'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'
 }
 
 type AnalyticsPeriod = 'today' | '7d' | '30d' | '90d' | 'year' | 'all' | 'custom'
@@ -109,11 +110,19 @@ function computeDateRange(period: AnalyticsPeriod, customStart?: string, customE
   return {}
 }
 
-export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNavigateTab }) => {
+export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNavigateTab, initialSubTab }) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d')
   const [data, setData] = useState<SellerAnalyticsData | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
-  const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'>('overview')
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'>(initialSubTab || 'overview')
+
+  const [prevInitialSubTab, setPrevInitialSubTab] = useState(initialSubTab)
+  if (initialSubTab !== prevInitialSubTab) {
+    setPrevInitialSubTab(initialSubTab)
+    if (initialSubTab) {
+      setAnalyticsSubTab(initialSubTab)
+    }
+  }
   const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false)
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
@@ -346,668 +355,668 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
       </div>
 
       <div style={{ display: analyticsSubTab === 'overview' ? 'block' : 'none' }}>
-      {isLoading && (!data || fetchedOverviewKey !== overviewFetchKey) ? (
-        <div className="seller-loading-state" style={{ minHeight: '40vh' }}>
-          <div className="seller-spinner" />
-          <p>Calculating store performance &amp; sales data from database...</p>
-        </div>
-      ) : !data ? (
-        <div className="seller-card" style={{ textAlign: 'center', padding: '3rem' }}>
-          <p style={{ color: 'var(--seller-text-muted)' }}>Unable to load analytics data at this time.</p>
-          <button
-            type="button"
-            className="seller-btn-primary"
-            onClick={handleRefresh}
-            style={{ marginTop: '1rem' }}
-          >
-            Try Again
-          </button>
-        </div>
-      ) : (
-        <>
-          {/* Overview Timeframe Selector Bar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--seller-text-secondary, #64748B)' }}>
-                Timeframe:
+        {isLoading && (!data || fetchedOverviewKey !== overviewFetchKey) ? (
+          <div className="seller-loading-state" style={{ minHeight: '40vh' }}>
+            <div className="seller-spinner" />
+            <p>Calculating store performance &amp; sales data from database...</p>
+          </div>
+        ) : !data ? (
+          <div className="seller-card" style={{ textAlign: 'center', padding: '3rem' }}>
+            <p style={{ color: 'var(--seller-text-muted)' }}>Unable to load analytics data at this time.</p>
+            <button
+              type="button"
+              className="seller-btn-primary"
+              onClick={handleRefresh}
+              style={{ marginTop: '1rem' }}
+            >
+              Try Again
+            </button>
+          </div>
+        ) : (
+          <>
+            {/* Overview Timeframe Selector Bar */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--seller-text-secondary, #64748B)' }}>
+                  Timeframe:
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  {(
+                    [
+                      { id: 'today', label: 'Today' },
+                      { id: '7d', label: '7 Days' },
+                      { id: '30d', label: '30 Days' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handlePeriodChange(opt.id)}
+                      className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
+                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.8rem' }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <span style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted, #94A3B8)' }}>
+                {period === 'today' ? 'Showing live metrics for today' : period === '7d' ? 'Showing metrics for past 7 days' : 'Showing metrics for past 30 days'}
               </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                {(
-                  [
-                    { id: 'today', label: 'Today' },
-                    { id: '7d', label: '7 Days' },
-                    { id: '30d', label: '30 Days' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handlePeriodChange(opt.id)}
-                    className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
-                    style={{ fontSize: '0.8rem', padding: '0.35rem 0.8rem' }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <span style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted, #94A3B8)' }}>
-              {period === 'today' ? 'Showing live metrics for today' : period === '7d' ? 'Showing metrics for past 7 days' : 'Showing metrics for past 30 days'}
-            </span>
-          </div>
-
-          {/* Top KPI Cards */}
-          <div className="seller-kpi-grid" style={{ marginBottom: '1.25rem' }}>
-            {/* Gross Revenue */}
-            <div className="seller-kpi-card">
-              <div className="seller-kpi-header">
-                <span className="seller-kpi-label">Gross Sales</span>
-                <div className="seller-kpi-icon" style={{ backgroundColor: 'var(--status-success-bg, rgba(16, 185, 129, 0.12))', color: 'var(--status-success-text, #10B981)' }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <line x1="12" x2="12" y1="2" y2="22" />
-                    <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-                  </svg>
-                </div>
-              </div>
-              <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #10B981)', fontFamily: 'ui-monospace, monospace' }}>
-                {formatCurrency(grossSales)}
-              </div>
-              <div className="seller-kpi-subtext" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>Across {data.total_orders} total orders</span>
-                <span style={{ fontWeight: 600, color: 'var(--seller-text-secondary)' }}>
-                  Paid: {formatCurrencyShort(paidRevenue)}
-                </span>
-              </div>
             </div>
 
-            {/* Seller Earnings */}
-            <div className="seller-kpi-card">
-              <div className="seller-kpi-header">
-                <span className="seller-kpi-label">Net Seller Earnings</span>
-                <div className="seller-kpi-icon" style={{ backgroundColor: 'var(--status-info-bg, rgba(59, 130, 246, 0.12))', color: 'var(--status-info-text, #3B82F6)' }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <line x1="2" y1="10" x2="22" y2="10" />
-                  </svg>
+            {/* Top KPI Cards */}
+            <div className="seller-kpi-grid" style={{ marginBottom: '1.25rem' }}>
+              {/* Gross Revenue */}
+              <div className="seller-kpi-card">
+                <div className="seller-kpi-header">
+                  <span className="seller-kpi-label">Gross Sales</span>
+                  <div className="seller-kpi-icon" style={{ backgroundColor: 'var(--status-success-bg, rgba(16, 185, 129, 0.12))', color: 'var(--status-success-text, #10B981)' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="12" x2="12" y1="2" y2="22" />
+                      <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+                    </svg>
+                  </div>
                 </div>
-              </div>
-              <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #059669)', fontFamily: 'ui-monospace, monospace' }}>
-                {formatCurrency(netEarnings)}
-              </div>
-              <div className="seller-kpi-subtext">
-                {data.refunds_amount > 0 ? (
-                  <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>
-                    Refunds deducted: -{formatCurrency(data.refunds_amount)}
+                <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #10B981)', fontFamily: 'ui-monospace, monospace' }}>
+                  {formatCurrency(grossSales)}
+                </div>
+                <div className="seller-kpi-subtext" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Across {data.total_orders} total orders</span>
+                  <span style={{ fontWeight: 600, color: 'var(--seller-text-secondary)' }}>
+                    Paid: {formatCurrencyShort(paidRevenue)}
                   </span>
+                </div>
+              </div>
+
+              {/* Seller Earnings */}
+              <div className="seller-kpi-card">
+                <div className="seller-kpi-header">
+                  <span className="seller-kpi-label">Net Seller Earnings</span>
+                  <div className="seller-kpi-icon" style={{ backgroundColor: 'var(--status-info-bg, rgba(59, 130, 246, 0.12))', color: 'var(--status-info-text, #3B82F6)' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <rect x="2" y="4" width="20" height="16" rx="2" />
+                      <line x1="2" y1="10" x2="22" y2="10" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #059669)', fontFamily: 'ui-monospace, monospace' }}>
+                  {formatCurrency(netEarnings)}
+                </div>
+                <div className="seller-kpi-subtext">
+                  {data.refunds_amount > 0 ? (
+                    <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>
+                      Refunds deducted: -{formatCurrency(data.refunds_amount)}
+                    </span>
+                  ) : (
+                    <span>Zero refund deductions in period</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Total Orders & AOV */}
+              <div
+                className="seller-kpi-card"
+                onClick={() => onNavigateTab?.('orders')}
+                style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
+              >
+                <div className="seller-kpi-header">
+                  <span className="seller-kpi-label">Orders &amp; AOV</span>
+                  <div className="seller-kpi-icon" style={{ backgroundColor: 'rgba(99, 102, 241, 0.12)', color: '#6366F1' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="8" cy="21" r="1" />
+                      <circle cx="19" cy="21" r="1" />
+                      <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="seller-kpi-value">
+                  {data.total_orders}{' '}
+                  <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--seller-text-muted)' }}>
+                    (AOV: {formatCurrency(data.average_order_value)})
+                  </span>
+                </div>
+                <div className="seller-kpi-subtext">
+                  {data.delivered_orders} delivered &bull; {data.processing_orders + data.ready_to_ship_orders} in progress
+                </div>
+              </div>
+
+              {/* Catalog & Inventory Units */}
+              <div
+                className="seller-kpi-card"
+                onClick={() => onNavigateTab?.('inventory')}
+                style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
+              >
+                <div className="seller-kpi-header">
+                  <span className="seller-kpi-label">Stock &amp; Catalog</span>
+                  <div className="seller-kpi-icon" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', color: '#F59E0B' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                      <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+                      <line x1="12" y1="22.08" x2="12" y2="12" />
+                    </svg>
+                  </div>
+                </div>
+                <div className="seller-kpi-value">
+                  {data.total_inventory ?? 0}{' '}
+                  <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--seller-text-muted)' }}>
+                    units
+                  </span>
+                </div>
+                <div className="seller-kpi-subtext">
+                  {data.active_products} active listings
+                  {data.low_stock_products > 0 && (
+                    <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>
+                      {' '}&bull; {data.low_stock_products} low stock
+                    </span>
+                  )}
+                  {data.out_of_stock_products > 0 && (
+                    <span style={{ color: 'var(--status-danger-text, #EF4444)', fontWeight: 600 }}>
+                      {' '}&bull; {data.out_of_stock_products} out
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Dual Charts Grid: Sales Velocity & Orders Velocity */}
+            <div className="seller-charts-grid">
+              {/* Sales Velocity Chart */}
+              <div className="seller-card" style={{ margin: 0 }}>
+                <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div>
+                    <h3 className="seller-card-title">Sales Trend</h3>
+                    <p className="seller-card-subtitle">Daily gross sales volume across selected period</p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div className="seller-chart-legend-badge">
+                      <span className="seller-chart-legend-dot" style={{ backgroundColor: '#10B981' }} />
+                      Gross Sales
+                    </div>
+                    <div className="seller-chart-summary-pills">
+                      <div className="seller-chart-summary-pill">
+                        <span className="pill-label">Total:</span>
+                        <span className="pill-val">{formatCurrencyShort(totalPeriodSales)}</span>
+                      </div>
+                      <div className="seller-chart-summary-pill">
+                        <span className="pill-label">Avg/Day:</span>
+                        <span className="pill-val">{formatCurrencyShort(avgDailySales)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {salesTrend.length === 0 || maxTrendSales === 0 ? (
+                  <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
+                    <p>No sales activity recorded during this period.</p>
+                  </div>
                 ) : (
-                  <span>Zero refund deductions in period</span>
-                )}
-              </div>
-            </div>
+                  <div className="seller-chart-responsive-wrap">
+                    <div className="seller-chart-container">
+                      <div className="seller-bar-chart">
+                        {salesTrend.map((pt, idx, arr) => {
+                          const barHeight = pt.sales > 0
+                            ? Math.max(Math.round((pt.sales / maxTrendSales) * 140), 6)
+                            : 0
+                          const isVisibleLabel = visibleSalesIndices.has(idx)
+                          const formattedDate = formatChartDate(pt.date)
+                          const tooltipDate = formatTooltipDate(pt.date)
+                          const isSingle = arr.length <= 1
+                          const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
+                          const isNearLeft = !isSingle && idx < edgeThreshold
+                          const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
+                          const isFirstLabel = !isSingle && idx === 0
+                          const isLastLabel = !isSingle && idx === arr.length - 1
 
-            {/* Total Orders & AOV */}
-            <div
-              className="seller-kpi-card"
-              onClick={() => onNavigateTab?.('orders')}
-              style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
-            >
-              <div className="seller-kpi-header">
-                <span className="seller-kpi-label">Orders &amp; AOV</span>
-                <div className="seller-kpi-icon" style={{ backgroundColor: 'rgba(99, 102, 241, 0.12)', color: '#6366F1' }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="8" cy="21" r="1" />
-                    <circle cx="19" cy="21" r="1" />
-                    <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
-                  </svg>
-                </div>
-              </div>
-              <div className="seller-kpi-value">
-                {data.total_orders}{' '}
-                <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--seller-text-muted)' }}>
-                  (AOV: {formatCurrency(data.average_order_value)})
-                </span>
-              </div>
-              <div className="seller-kpi-subtext">
-                {data.delivered_orders} delivered &bull; {data.processing_orders + data.ready_to_ship_orders} in progress
-              </div>
-            </div>
-
-            {/* Catalog & Inventory Units */}
-            <div
-              className="seller-kpi-card"
-              onClick={() => onNavigateTab?.('inventory')}
-              style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
-            >
-              <div className="seller-kpi-header">
-                <span className="seller-kpi-label">Stock &amp; Catalog</span>
-                <div className="seller-kpi-icon" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', color: '#F59E0B' }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                    <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-                    <line x1="12" y1="22.08" x2="12" y2="12" />
-                  </svg>
-                </div>
-              </div>
-              <div className="seller-kpi-value">
-                {data.total_inventory ?? 0}{' '}
-                <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--seller-text-muted)' }}>
-                  units
-                </span>
-              </div>
-              <div className="seller-kpi-subtext">
-                {data.active_products} active listings
-                {data.low_stock_products > 0 && (
-                  <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>
-                    {' '}&bull; {data.low_stock_products} low stock
-                  </span>
-                )}
-                {data.out_of_stock_products > 0 && (
-                  <span style={{ color: 'var(--status-danger-text, #EF4444)', fontWeight: 600 }}>
-                    {' '}&bull; {data.out_of_stock_products} out
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Dual Charts Grid: Sales Velocity & Orders Velocity */}
-          <div className="seller-charts-grid">
-            {/* Sales Velocity Chart */}
-            <div className="seller-card" style={{ margin: 0 }}>
-              <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-                <div>
-                  <h3 className="seller-card-title">Sales Trend</h3>
-                  <p className="seller-card-subtitle">Daily gross sales volume across selected period</p>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                  <div className="seller-chart-legend-badge">
-                    <span className="seller-chart-legend-dot" style={{ backgroundColor: '#10B981' }} />
-                    Gross Sales
-                  </div>
-                  <div className="seller-chart-summary-pills">
-                    <div className="seller-chart-summary-pill">
-                      <span className="pill-label">Total:</span>
-                      <span className="pill-val">{formatCurrencyShort(totalPeriodSales)}</span>
+                          return (
+                            <div
+                              key={pt.date}
+                              className="seller-chart-bar-group"
+                              onClick={() => onNavigateTab?.('orders')}
+                              title={`${tooltipDate}: ${formatCurrency(pt.sales)} (${pt.orders} orders)`}
+                            >
+                              <div
+                                className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
+                                style={{
+                                  left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
+                                  right: isNearRight ? '0' : 'auto',
+                                  transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
+                                }}
+                              >
+                                <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
+                                <div>Gross: {formatCurrency(pt.sales)}</div>
+                                <div style={{ color: 'var(--seller-text-muted)' }}>Orders: {pt.orders}</div>
+                              </div>
+                              <div className="seller-chart-bar-wrapper">
+                                <div
+                                  className="seller-chart-bar is-sales"
+                                  style={{ height: `${barHeight}px` }}
+                                  aria-label={`${tooltipDate}: ${formatCurrency(pt.sales)}`}
+                                />
+                              </div>
+                              <div
+                                className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
+                                style={{
+                                  transform: isFirstLabel
+                                    ? 'translateX(max(0px, calc(50% - 6px)))'
+                                    : isLastLabel
+                                      ? 'translateX(min(0px, calc(-50% + 6px)))'
+                                      : undefined,
+                                }}
+                              >
+                                {isVisibleLabel ? formattedDate : '\u00A0'}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
                     </div>
-                    <div className="seller-chart-summary-pill">
-                      <span className="pill-label">Avg/Day:</span>
-                      <span className="pill-val">{formatCurrencyShort(avgDailySales)}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Orders Volume Chart */}
+              <div className="seller-card" style={{ margin: 0 }}>
+                <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div>
+                    <h3 className="seller-card-title">Orders Trend</h3>
+                    <p className="seller-card-subtitle">Daily order volume &amp; fulfillment progress</p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                    <div className="seller-chart-legend-badge">
+                      <span className="seller-chart-legend-dot" style={{ backgroundColor: '#6366F1' }} />
+                      Orders Placed
+                    </div>
+                    <div className="seller-chart-summary-pills">
+                      <div className="seller-chart-summary-pill">
+                        <span className="pill-label">Total:</span>
+                        <span className="pill-val">{totalPeriodOrders}</span>
+                      </div>
+                      <div className="seller-chart-summary-pill">
+                        <span className="pill-label">Delivered:</span>
+                        <span className="pill-val">{data.delivered_orders}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              {salesTrend.length === 0 || maxTrendSales === 0 ? (
-                <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
-                  <p>No sales activity recorded during this period.</p>
-                </div>
-              ) : (
-                <div className="seller-chart-responsive-wrap">
-                  <div className="seller-chart-container">
-                    <div className="seller-bar-chart">
-                    {salesTrend.map((pt, idx, arr) => {
-                      const barHeight = pt.sales > 0
-                        ? Math.max(Math.round((pt.sales / maxTrendSales) * 140), 6)
-                        : 0
-                      const isVisibleLabel = visibleSalesIndices.has(idx)
-                      const formattedDate = formatChartDate(pt.date)
-                      const tooltipDate = formatTooltipDate(pt.date)
-                      const isSingle = arr.length <= 1
-                      const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
-                      const isNearLeft = !isSingle && idx < edgeThreshold
-                      const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
-                      const isFirstLabel = !isSingle && idx === 0
-                      const isLastLabel = !isSingle && idx === arr.length - 1
+                {ordersTrend.length === 0 || maxTrendOrders === 0 ? (
+                  <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
+                    <p>No order transactions placed during this period.</p>
+                  </div>
+                ) : (
+                  <div className="seller-chart-responsive-wrap">
+                    <div className="seller-chart-container">
+                      <div className="seller-bar-chart">
+                        {ordersTrend.map((pt, idx, arr) => {
+                          const barHeight = pt.orders > 0
+                            ? Math.max(Math.round((pt.orders / maxTrendOrders) * 140), 6)
+                            : 0
+                          const isVisibleLabel = visibleOrdersIndices.has(idx)
+                          const formattedDate = formatChartDate(pt.date)
+                          const tooltipDate = formatTooltipDate(pt.date)
+                          const isSingle = arr.length <= 1
+                          const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
+                          const isNearLeft = !isSingle && idx < edgeThreshold
+                          const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
+                          const isFirstLabel = !isSingle && idx === 0
+                          const isLastLabel = !isSingle && idx === arr.length - 1
 
-                      return (
-                        <div
-                          key={pt.date}
-                          className="seller-chart-bar-group"
-                          onClick={() => onNavigateTab?.('orders')}
-                          title={`${tooltipDate}: ${formatCurrency(pt.sales)} (${pt.orders} orders)`}
-                        >
-                          <div
-                            className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
-                            style={{
-                              left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
-                              right: isNearRight ? '0' : 'auto',
-                              transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
-                            }}
-                          >
-                            <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
-                            <div>Gross: {formatCurrency(pt.sales)}</div>
-                            <div style={{ color: 'var(--seller-text-muted)' }}>Orders: {pt.orders}</div>
-                          </div>
-                          <div className="seller-chart-bar-wrapper">
+                          const deliveredCount = pt.delivered ?? pt.delivered_orders ?? 0
+                          const inProgressCount = pt.in_progress ?? pt.in_progress_orders ?? 0
+
+                          return (
                             <div
-                              className="seller-chart-bar is-sales"
-                              style={{ height: `${barHeight}px` }}
-                              aria-label={`${tooltipDate}: ${formatCurrency(pt.sales)}`}
-                            />
-                          </div>
-                          <div
-                            className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
-                            style={{
-                              transform: isFirstLabel
-                                ? 'translateX(max(0px, calc(50% - 6px)))'
-                                : isLastLabel
-                                ? 'translateX(min(0px, calc(-50% + 6px)))'
-                                : undefined,
-                            }}
-                          >
-                            {isVisibleLabel ? formattedDate : '\u00A0'}
-                          </div>
-                        </div>
-                      )
-                    })}
+                              key={pt.date}
+                              className="seller-chart-bar-group"
+                              onClick={() => onNavigateTab?.('orders')}
+                              title={`${tooltipDate}: ${pt.orders} orders (${deliveredCount} delivered)`}
+                            >
+                              <div
+                                className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
+                                style={{
+                                  left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
+                                  right: isNearRight ? '0' : 'auto',
+                                  transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
+                                }}
+                              >
+                                <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
+                                <div>Total Orders: {pt.orders}</div>
+                                <div style={{ color: '#10B981' }}>Delivered: {deliveredCount}</div>
+                                {inProgressCount > 0 && (
+                                  <div style={{ color: '#F59E0B' }}>In Progress: {inProgressCount}</div>
+                                )}
+                              </div>
+                              <div className="seller-chart-bar-wrapper">
+                                <div
+                                  className="seller-chart-bar is-orders"
+                                  style={{ height: `${barHeight}px` }}
+                                  aria-label={`${tooltipDate}: ${pt.orders} orders`}
+                                />
+                              </div>
+                              <div
+                                className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
+                                style={{
+                                  transform: isFirstLabel
+                                    ? 'translateX(max(0px, calc(50% - 6px)))'
+                                    : isLastLabel
+                                      ? 'translateX(min(0px, calc(-50% + 6px)))'
+                                      : undefined,
+                                }}
+                              >
+                                {isVisibleLabel ? formattedDate : '\u00A0'}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Orders Volume Chart */}
-          <div className="seller-card" style={{ margin: 0 }}>
-            <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-              <div>
-                <h3 className="seller-card-title">Orders Trend</h3>
-                <p className="seller-card-subtitle">Daily order volume &amp; fulfillment progress</p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                <div className="seller-chart-legend-badge">
-                  <span className="seller-chart-legend-dot" style={{ backgroundColor: '#6366F1' }} />
-                  Orders Placed
-                </div>
-                <div className="seller-chart-summary-pills">
-                  <div className="seller-chart-summary-pill">
-                    <span className="pill-label">Total:</span>
-                    <span className="pill-val">{totalPeriodOrders}</span>
-                  </div>
-                  <div className="seller-chart-summary-pill">
-                    <span className="pill-label">Delivered:</span>
-                    <span className="pill-val">{data.delivered_orders}</span>
-                  </div>
-                </div>
+                )}
               </div>
             </div>
 
-            {ordersTrend.length === 0 || maxTrendOrders === 0 ? (
-              <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
-                <p>No order transactions placed during this period.</p>
-              </div>
-            ) : (
-              <div className="seller-chart-responsive-wrap">
-                <div className="seller-chart-container">
-                  <div className="seller-bar-chart">
-                    {ordersTrend.map((pt, idx, arr) => {
-                      const barHeight = pt.orders > 0
-                        ? Math.max(Math.round((pt.orders / maxTrendOrders) * 140), 6)
-                        : 0
-                      const isVisibleLabel = visibleOrdersIndices.has(idx)
-                      const formattedDate = formatChartDate(pt.date)
-                      const tooltipDate = formatTooltipDate(pt.date)
-                      const isSingle = arr.length <= 1
-                      const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
-                      const isNearLeft = !isSingle && idx < edgeThreshold
-                      const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
-                      const isFirstLabel = !isSingle && idx === 0
-                      const isLastLabel = !isSingle && idx === arr.length - 1
-
-                      const deliveredCount = pt.delivered ?? pt.delivered_orders ?? 0
-                      const inProgressCount = pt.in_progress ?? pt.in_progress_orders ?? 0
-
-                      return (
-                        <div
-                          key={pt.date}
-                          className="seller-chart-bar-group"
-                          onClick={() => onNavigateTab?.('orders')}
-                          title={`${tooltipDate}: ${pt.orders} orders (${deliveredCount} delivered)`}
-                        >
-                          <div
-                            className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
-                            style={{
-                              left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
-                              right: isNearRight ? '0' : 'auto',
-                              transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
-                            }}
-                          >
-                            <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
-                            <div>Total Orders: {pt.orders}</div>
-                            <div style={{ color: '#10B981' }}>Delivered: {deliveredCount}</div>
-                            {inProgressCount > 0 && (
-                              <div style={{ color: '#F59E0B' }}>In Progress: {inProgressCount}</div>
-                            )}
-                          </div>
-                          <div className="seller-chart-bar-wrapper">
-                            <div
-                              className="seller-chart-bar is-orders"
-                              style={{ height: `${barHeight}px` }}
-                              aria-label={`${tooltipDate}: ${pt.orders} orders`}
-                            />
-                          </div>
-                          <div
-                            className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
-                            style={{
-                              transform: isFirstLabel
-                                ? 'translateX(max(0px, calc(50% - 6px)))'
-                                : isLastLabel
-                                ? 'translateX(min(0px, calc(-50% + 6px)))'
-                                : undefined,
-                            }}
-                          >
-                            {isVisibleLabel ? formattedDate : '\u00A0'}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
 
 
+            {/* Two-Column Grid: Fulfillment Breakdown & Top Products */}
+            <div className="seller-two-col-grid">
+              {/* Fulfillment Pipeline Breakdown */}
+              <div className="seller-card" style={{ margin: 0 }}>
+                <div className="seller-card-header">
+                  <div>
+                    <h3 className="seller-card-title">Fulfillment Pipeline</h3>
+                    <p className="seller-card-subtitle">Active distribution of merchant order items</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="seller-btn-secondary seller-btn-sm"
+                    onClick={() => onNavigateTab?.('orders')}
+                  >
+                    Manage Orders
+                  </button>
+                </div>
 
-          {/* Two-Column Grid: Fulfillment Breakdown & Top Products */}
-          <div className="seller-two-col-grid">
-            {/* Fulfillment Pipeline Breakdown */}
-            <div className="seller-card" style={{ margin: 0 }}>
-              <div className="seller-card-header">
-                <div>
-                  <h3 className="seller-card-title">Fulfillment Pipeline</h3>
-                  <p className="seller-card-subtitle">Active distribution of merchant order items</p>
-                </div>
-                <button
-                  type="button"
-                  className="seller-btn-secondary seller-btn-sm"
-                  onClick={() => onNavigateTab?.('orders')}
-                >
-                  Manage Orders
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem' }}>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })
-                    }
-                  }}
-                  title="Filter: Pending Dispatch Orders"
-                >
-                  <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Pending Dispatch</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <span className="status-pill warning">{data.pending_orders} orders</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })
-                    }
-                  }}
-                  title="Filter: Processing Orders"
-                >
-                  <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Processing / Packing</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <span className="status-pill info">{data.processing_orders} orders</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })
-                    }
-                  }}
-                  title="Filter: Ready to Ship Orders"
-                >
-                  <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Ready To Ship</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <span className="status-pill info">{data.ready_to_ship_orders} orders</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })
-                    }
-                  }}
-                  title="Filter: In Transit (Shipped) Orders"
-                >
-                  <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>In Transit (Shipped)</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <span className="status-pill info">{data.shipped_orders} orders</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
-                </div>
-                <div
-                  role="button"
-                  tabIndex={0}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })
-                    }
-                  }}
-                  title="Filter: Delivered Orders"
-                >
-                  <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Delivered Successfully</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                    <span className="status-pill success">{data.delivered_orders} orders</span>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
-                      <polyline points="9 18 15 12 9 6" />
-                    </svg>
-                  </div>
-                </div>
-                {data.cancelled_orders > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem' }}>
                   <div
                     role="button"
                     tabIndex={0}
                     style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })
+                        onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })
                       }
                     }}
-                    title="Filter: Cancelled Orders"
+                    title="Filter: Pending Dispatch Orders"
                   >
-                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Cancelled Orders</span>
+                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Pending Dispatch</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                      <span className="status-pill danger">{data.cancelled_orders} orders</span>
+                      <span className="status-pill warning">{data.pending_orders} orders</span>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
                         <polyline points="9 18 15 12 9 6" />
                       </svg>
                     </div>
                   </div>
-                )}
-              </div>
-
-              {/* Return Claims Mini Box */}
-              <div
-                role="button"
-                tabIndex={0}
-                style={{
-                  marginTop: '1rem',
-                  padding: '0.85rem',
-                  borderRadius: '8px',
-                  backgroundColor: data.pending_returns > 0 ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-surface-hover, #F8FAFC)',
-                  border: `1px solid ${data.pending_returns > 0 ? 'rgba(239, 68, 68, 0.25)' : 'var(--seller-border-subtle, #E2E8F0)'}`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                }}
-                onClick={() => onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })
-                  }
-                }}
-                title="View: Pending Returns & Refunds"
-              >
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem', color: data.pending_returns > 0 ? '#EF4444' : 'var(--seller-text-primary)' }}>
-                    Return Claims ({data.total_returns})
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })
+                      }
+                    }}
+                    title="Filter: Processing Orders"
+                  >
+                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Processing / Packing</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="status-pill info">{data.processing_orders} orders</span>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </div>
                   </div>
-                  <div style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted)', marginTop: '2px' }}>
-                    {data.pending_returns} pending merchant inspection
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })
+                      }
+                    }}
+                    title="Filter: Ready to Ship Orders"
+                  >
+                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Ready To Ship</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="status-pill info">{data.ready_to_ship_orders} orders</span>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </div>
                   </div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })
+                      }
+                    }}
+                    title="Filter: In Transit (Shipped) Orders"
+                  >
+                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>In Transit (Shipped)</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="status-pill info">{data.shipped_orders} orders</span>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </div>
+                  </div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })
+                      }
+                    }}
+                    title="Filter: Delivered Orders"
+                  >
+                    <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Delivered Successfully</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="status-pill success">{data.delivered_orders} orders</span>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </div>
+                  </div>
+                  {data.cancelled_orders > 0 && (
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                      onClick={() => onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })
+                        }
+                      }}
+                      title="Filter: Cancelled Orders"
+                    >
+                      <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Cancelled Orders</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <span className="status-pill danger">{data.cancelled_orders} orders</span>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <span className={`status-pill ${data.pending_returns > 0 ? 'danger' : 'neutral'}`}>
-                  {data.pending_returns > 0 ? `${data.pending_returns} Action Required` : 'Up To Date'}
-                </span>
-              </div>
-            </div>
 
-            {/* Top Products Performance with Visual Progress Bars */}
-            <div className="seller-card" style={{ margin: 0 }}>
-              <div className="seller-card-header">
-                <div>
-                  <h3 className="seller-card-title">Top Performing Listings</h3>
-                  <p className="seller-card-subtitle">Highest grossing items in your store</p>
-                </div>
-                <button
-                  type="button"
-                  className="seller-btn-secondary seller-btn-sm"
-                  onClick={() => onNavigateTab?.('products')}
+                {/* Return Claims Mini Box */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{
+                    marginTop: '1rem',
+                    padding: '0.85rem',
+                    borderRadius: '8px',
+                    backgroundColor: data.pending_returns > 0 ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-surface-hover, #F8FAFC)',
+                    border: `1px solid ${data.pending_returns > 0 ? 'rgba(239, 68, 68, 0.25)' : 'var(--seller-border-subtle, #E2E8F0)'}`,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })
+                    }
+                  }}
+                  title="View: Pending Returns & Refunds"
                 >
-                  View Catalog
-                </button>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: data.pending_returns > 0 ? '#EF4444' : 'var(--seller-text-primary)' }}>
+                      Return Claims ({data.total_returns})
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted)', marginTop: '2px' }}>
+                      {data.pending_returns} pending merchant inspection
+                    </div>
+                  </div>
+                  <span className={`status-pill ${data.pending_returns > 0 ? 'danger' : 'neutral'}`}>
+                    {data.pending_returns > 0 ? `${data.pending_returns} Action Required` : 'Up To Date'}
+                  </span>
+                </div>
               </div>
 
-              {data.top_products.length === 0 ? (
-                <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
-                  <p>No product sales recorded in this window.</p>
+              {/* Top Products Performance with Visual Progress Bars */}
+              <div className="seller-card" style={{ margin: 0 }}>
+                <div className="seller-card-header">
+                  <div>
+                    <h3 className="seller-card-title">Top Performing Listings</h3>
+                    <p className="seller-card-subtitle">Highest grossing items in your store</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="seller-btn-secondary seller-btn-sm"
+                    onClick={() => onNavigateTab?.('products')}
+                  >
+                    View Catalog
+                  </button>
                 </div>
-              ) : (
-                <div className="seller-table-container">
-                  <table className="seller-perf-table">
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
-                        <th style={{ textAlign: 'left', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)' }}>
-                          Listing
-                        </th>
-                        <th style={{ textAlign: 'center', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)', width: '60px' }}>
-                          Units
-                        </th>
-                        <th style={{ textAlign: 'right', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)', width: '130px' }}>
-                          Revenue &amp; Share
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.top_products.map((tp, idx) => {
-                        const rankClass = idx === 0 ? 'top-1' : idx === 1 ? 'top-2' : idx === 2 ? 'top-3' : ''
-                        const sharePct = maxProductRevenue > 0
-                          ? Math.round((tp.revenue / maxProductRevenue) * 100)
-                          : 0
 
-                        return (
-                          <tr key={tp.product_id} className="seller-perf-row" style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
-                            <td style={{ padding: '0.65rem 0.5rem' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                                <span className={`seller-perf-rank ${rankClass}`}>
-                                  #{idx + 1}
-                                </span>
-                                {tp.image_url ? (
-                                  <img
-                                    src={tp.image_url}
-                                    alt={tp.name}
-                                    className="seller-perf-thumb"
-                                    onError={(e) => {
-                                      e.currentTarget.style.display = 'none'
-                                    }}
-                                  />
-                                ) : (
-                                  <div className="seller-perf-thumb-placeholder">
-                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                      <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-                                    </svg>
-                                  </div>
-                                )}
-                                <div style={{ minWidth: 0, flex: 1 }}>
-                                  <div
-                                    style={{
-                                      fontWeight: 600,
-                                      fontSize: '0.84rem',
-                                      color: 'var(--seller-text-primary)',
-                                      whiteSpace: 'nowrap',
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      maxWidth: '220px',
-                                    }}
-                                    title={tp.name}
-                                  >
-                                    {tp.name}
-                                  </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '2px', fontSize: '0.72rem', color: 'var(--seller-text-muted)' }}>
-                                    {tp.sku && <span>SKU: {tp.sku}</span>}
-                                    {tp.current_stock !== undefined && (
-                                      <span>&bull; Stock: {tp.current_stock}</span>
-                                    )}
+                {data.top_products.length === 0 ? (
+                  <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
+                    <p>No product sales recorded in this window.</p>
+                  </div>
+                ) : (
+                  <div className="seller-table-container">
+                    <table className="seller-perf-table">
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                          <th style={{ textAlign: 'left', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)' }}>
+                            Listing
+                          </th>
+                          <th style={{ textAlign: 'center', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)', width: '60px' }}>
+                            Units
+                          </th>
+                          <th style={{ textAlign: 'right', padding: '0.65rem 0.5rem', fontSize: '0.74rem', textTransform: 'uppercase', color: 'var(--seller-text-muted)', width: '130px' }}>
+                            Revenue &amp; Share
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.top_products.map((tp, idx) => {
+                          const rankClass = idx === 0 ? 'top-1' : idx === 1 ? 'top-2' : idx === 2 ? 'top-3' : ''
+                          const sharePct = maxProductRevenue > 0
+                            ? Math.round((tp.revenue / maxProductRevenue) * 100)
+                            : 0
+
+                          return (
+                            <tr key={tp.product_id} className="seller-perf-row" style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                              <td style={{ padding: '0.65rem 0.5rem' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                                  <span className={`seller-perf-rank ${rankClass}`}>
+                                    #{idx + 1}
+                                  </span>
+                                  {tp.image_url ? (
+                                    <img
+                                      src={tp.image_url}
+                                      alt={tp.name}
+                                      className="seller-perf-thumb"
+                                      onError={(e) => {
+                                        e.currentTarget.style.display = 'none'
+                                      }}
+                                    />
+                                  ) : (
+                                    <div className="seller-perf-thumb-placeholder">
+                                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                        <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+                                      </svg>
+                                    </div>
+                                  )}
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div
+                                      style={{
+                                        fontWeight: 600,
+                                        fontSize: '0.84rem',
+                                        color: 'var(--seller-text-primary)',
+                                        whiteSpace: 'nowrap',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        maxWidth: '220px',
+                                      }}
+                                      title={tp.name}
+                                    >
+                                      {tp.name}
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '2px', fontSize: '0.72rem', color: 'var(--seller-text-muted)' }}>
+                                      {tp.sku && <span>SKU: {tp.sku}</span>}
+                                      {tp.current_stock !== undefined && (
+                                        <span>&bull; Stock: {tp.current_stock}</span>
+                                      )}
+                                    </div>
                                   </div>
                                 </div>
-                              </div>
-                            </td>
-                            <td style={{ textAlign: 'center', fontWeight: 600, fontSize: '0.85rem' }}>
-                              {tp.units_sold}
-                            </td>
-                            <td style={{ textAlign: 'right', padding: '0.65rem 0.5rem' }}>
-                              <div style={{ fontWeight: 700, color: '#10B981', fontSize: '0.85rem', fontFamily: 'ui-monospace, monospace' }}>
-                                {formatCurrency(tp.revenue)}
-                              </div>
-                              <div className="seller-perf-bar-track" title={`${sharePct}% of top listing volume`}>
-                                <div className="seller-perf-bar-fill" style={{ width: `${sharePct}%` }} />
-                              </div>
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                              </td>
+                              <td style={{ textAlign: 'center', fontWeight: 600, fontSize: '0.85rem' }}>
+                                {tp.units_sold}
+                              </td>
+                              <td style={{ textAlign: 'right', padding: '0.65rem 0.5rem' }}>
+                                <div style={{ fontWeight: 700, color: '#10B981', fontSize: '0.85rem', fontFamily: 'ui-monospace, monospace' }}>
+                                  {formatCurrency(tp.revenue)}
+                                </div>
+                                <div className="seller-perf-bar-track" title={`${sharePct}% of top listing volume`}>
+                                  <div className="seller-perf-bar-fill" style={{ width: `${sharePct}%` }} />
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
       </div>
 
       <SellerReportsExportModal

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { SellerCategory } from '../../types/seller'
 import type { AdminProductItem } from '../../types/admin'
-import { getAdminCategories, getAdminProducts, moderateProduct, adjustAdminInventory } from '../../services/adminService'
+import { getAdminCategories, getAdminProducts, moderateProduct } from '../../services/adminService'
 import { API_BASE_URL } from '../../constants/auth'
 import { AdminNotification } from './AdminNotification'
 import { formatPrice } from '../../utils/currency'
@@ -52,60 +52,21 @@ export function AdminSellerProductsTab({
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState<string>('')
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState<string>('')
+
+  // Debounce search input (300ms) to prevent excessive requests
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm.trim())
+      setCurrentPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
   const [categoryFilter, setCategoryFilter] = useState<number | undefined>(undefined)
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(initialStatusFilter)
   const [moderationFilter, setModerationFilter] = useState<'ALL' | 'APPROVED' | 'SUSPENDED'>('ALL')
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null)
   const [notice, setNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
-
-  // Stock Adjustment Modal State
-  const [stockModalProduct, setStockModalProduct] = useState<AdminProductItem | null>(null)
-  const [stockMode, setStockMode] = useState<'ADJUST' | 'SET'>('ADJUST')
-  const [stockQuantity, setStockQuantity] = useState<number>(0)
-  const [stockReason, setStockReason] = useState<string>('MANUAL_CORRECTION')
-  const [stockNotes, setStockNotes] = useState<string>('')
-  const [isSubmittingStock, setIsSubmittingStock] = useState<boolean>(false)
-
-  // Escape key support to dismiss stock modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && stockModalProduct && !isSubmittingStock) {
-        setStockModalProduct(null)
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [stockModalProduct, isSubmittingStock])
-
-  const handleAdjustStock = async () => {
-    if (!stockModalProduct) return
-    setIsSubmittingStock(true)
-    try {
-      const res = await adjustAdminInventory(stockModalProduct.id, {
-        mode: stockMode,
-        quantity: stockQuantity,
-        reason: stockReason.trim() || 'MANUAL_CORRECTION',
-        notes: stockNotes.trim() || undefined,
-      })
-      setProducts((prev) =>
-        prev.map((p) => (p.id === stockModalProduct.id ? { ...p, stock_quantity: res.new_stock } : p))
-      )
-      setNotice({
-        type: 'success',
-        message: `Inventory for "${stockModalProduct.name}" updated: ${res.previous_stock} → ${res.new_stock} units.`,
-      })
-      setStockModalProduct(null)
-      setStockQuantity(0)
-      setStockNotes('')
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to adjust product inventory.',
-      })
-    } finally {
-      setIsSubmittingStock(false)
-    }
-  }
 
   // Server-Side Pagination State (10 items per page)
   const [currentPage, setCurrentPage] = useState<number>(1)
@@ -137,7 +98,7 @@ export function AdminSellerProductsTab({
         categoryFilter,
         statusFilter === 'ALL' ? undefined : statusFilter,
         moderationFilter === 'ALL' ? undefined : moderationFilter,
-        searchTerm,
+        debouncedSearchTerm,
         pageSize,
         offset,
         page,
@@ -155,7 +116,7 @@ export function AdminSellerProductsTab({
           setIsLoading(false)
         })
     },
-    [categoryFilter, statusFilter, moderationFilter, searchTerm, currentPage, pageSize, sellerId]
+    [categoryFilter, statusFilter, moderationFilter, debouncedSearchTerm, currentPage, pageSize, sellerId]
   )
 
   const fetchCategories = useCallback(async () => {
@@ -194,7 +155,7 @@ export function AdminSellerProductsTab({
       categoryFilter,
       statusFilter === 'ALL' ? undefined : statusFilter,
       moderationFilter === 'ALL' ? undefined : moderationFilter,
-      searchTerm,
+      debouncedSearchTerm,
       pageSize,
       offset,
       currentPage,
@@ -219,7 +180,7 @@ export function AdminSellerProductsTab({
     return () => {
       isCancelled = true
     }
-  }, [categoryFilter, statusFilter, moderationFilter, searchTerm, currentPage, pageSize, sellerId])
+  }, [categoryFilter, statusFilter, moderationFilter, debouncedSearchTerm, currentPage, pageSize, sellerId])
 
   const handleModerate = async (product: AdminProductItem, newStatus: 'APPROVED' | 'SUSPENDED') => {
     let reason: string | undefined = undefined
@@ -550,25 +511,6 @@ export function AdminSellerProductsTab({
                       </span>
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button
-                        type="button"
-                        className="admin-tab-btn"
-                        onClick={() => {
-                          setStockModalProduct(p)
-                          setStockMode('ADJUST')
-                          setStockQuantity(0)
-                          setStockReason('MANUAL_CORRECTION')
-                          setStockNotes('')
-                        }}
-                        style={{
-                          fontSize: '0.75rem',
-                          padding: '0.25rem 0.6rem',
-                          marginRight: '0.4rem',
-                        }}
-                        title="Adjust product stock quantity"
-                      >
-                        Stock
-                      </button>
                       {p.moderation_status === 'APPROVED' ? (
                         <button
                           type="button"
@@ -665,165 +607,6 @@ export function AdminSellerProductsTab({
           </div>
         )}
       </div>
-
-      {/* Stock Adjustment Modal */}
-      {stockModalProduct && (
-        <div
-          className="admin-seller-modal-backdrop"
-          role="presentation"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !isSubmittingStock) setStockModalProduct(null)
-          }}
-        >
-          <section
-            className="admin-seller-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="admin-stock-modal-title"
-            style={{ maxWidth: '480px' }}
-          >
-            <header className="admin-seller-modal-header">
-              <div>
-                <p className="admin-seller-modal-eyebrow">Inventory Control</p>
-                <h2 id="admin-stock-modal-title">Adjust Product Stock</h2>
-                <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                  {stockModalProduct.name} (SKU: {stockModalProduct.sku || 'N/A'})
-                </p>
-              </div>
-              <button
-                type="button"
-                className="admin-seller-modal-close"
-                onClick={() => setStockModalProduct(null)}
-                disabled={isSubmittingStock}
-                aria-label="Close inventory modal"
-              >
-                ×
-              </button>
-            </header>
-
-            <div style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{
-                padding: '0.75rem 1rem',
-                borderRadius: '6px',
-                backgroundColor: 'var(--bg-surface-hover)',
-                border: '1px solid var(--border-subtle)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}>
-                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Current Stock Level</span>
-                <strong style={{ fontSize: '1.1rem', color: 'var(--text-primary)' }}>
-                  {stockModalProduct.stock_quantity} units
-                </strong>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  Adjustment Mode
-                </label>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button
-                    type="button"
-                    className={`admin-tab-btn ${stockMode === 'ADJUST' ? 'is-active' : ''}`}
-                    onClick={() => setStockMode('ADJUST')}
-                    style={{ flex: 1, padding: '0.5rem' }}
-                  >
-                    Relative Delta (± Count)
-                  </button>
-                  <button
-                    type="button"
-                    className={`admin-tab-btn ${stockMode === 'SET' ? 'is-active' : ''}`}
-                    onClick={() => setStockMode('SET')}
-                    style={{ flex: 1, padding: '0.5rem' }}
-                  >
-                    Exact New Stock
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="admin-stock-quantity-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  {stockMode === 'ADJUST' ? 'Quantity Change (use negative to decrease)' : 'New Total Stock'}
-                </label>
-                <input
-                  id="admin-stock-quantity-input"
-                  type="number"
-                  className="admin-search-input"
-                  value={stockQuantity}
-                  onChange={(e) => setStockQuantity(parseInt(e.target.value, 10) || 0)}
-                  disabled={isSubmittingStock}
-                  style={{ width: '100%', height: '38px' }}
-                />
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.25rem', display: 'block' }}>
-                  {stockMode === 'ADJUST'
-                    ? `Resulting Stock: ${stockModalProduct.stock_quantity + stockQuantity} units`
-                    : `Resulting Stock: ${stockQuantity} units`}
-                </span>
-              </div>
-
-              <div>
-                <label htmlFor="admin-stock-reason-select" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  Adjustment Reason
-                </label>
-                <select
-                  id="admin-stock-reason-select"
-                  className="admin-search-input"
-                  value={stockReason}
-                  onChange={(e) => setStockReason(e.target.value)}
-                  disabled={isSubmittingStock}
-                  style={{ width: '100%', height: '38px' }}
-                >
-                  <option value="MANUAL_CORRECTION">Manual Inventory Correction</option>
-                  <option value="RESTOCK">Direct Warehouse Restock</option>
-                  <option value="DAMAGED">Damaged / Defective Stock Removal</option>
-                  <option value="AUDIT_DISCREPANCY">Cycle Count / Audit Discrepancy</option>
-                  <option value="RETURN_INSPECTION">Returned Item Restock</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="admin-stock-notes-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  Audit Notes (Optional)
-                </label>
-                <input
-                  id="admin-stock-notes-input"
-                  type="text"
-                  className="admin-search-input"
-                  placeholder="e.g. Physical count reconciliation verified by Admin"
-                  value={stockNotes}
-                  onChange={(e) => setStockNotes(e.target.value)}
-                  disabled={isSubmittingStock}
-                  style={{ width: '100%', height: '38px' }}
-                />
-              </div>
-            </div>
-
-            <footer className="admin-seller-modal-footer">
-              <button
-                type="button"
-                className="admin-pagination-btn"
-                onClick={() => setStockModalProduct(null)}
-                disabled={isSubmittingStock}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="admin-action-btn-approve"
-                onClick={handleAdjustStock}
-                disabled={
-                  isSubmittingStock ||
-                  (stockMode === 'ADJUST' && stockQuantity === 0) ||
-                  (stockMode === 'ADJUST' && stockModalProduct.stock_quantity + stockQuantity < 0) ||
-                  (stockMode === 'SET' && stockQuantity < 0)
-                }
-              >
-                {isSubmittingStock ? 'Saving…' : 'Save Adjustment'}
-              </button>
-            </footer>
-          </section>
-        </div>
-      )}
     </div>
   )
 }

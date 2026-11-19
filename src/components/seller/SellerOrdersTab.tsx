@@ -14,8 +14,10 @@ interface SellerOrdersTabProps {
   isLoading: boolean
   error: string | null
   targetStatus?: string | null
+  targetPaymentStatus?: string | null
+  targetSearch?: string | null
   onUpdateFulfillment: (orderItemId: number, payload: FulfillmentUpdatePayload) => Promise<void>
-  onOrdersQuery?: (page: number, status: string, search: string) => Promise<void>
+  onOrdersQuery?: (page: number, status: string, search: string, paymentStatus?: string) => Promise<void>
 }
 
 export function SellerOrdersTab({
@@ -24,11 +26,14 @@ export function SellerOrdersTab({
   isLoading,
   error,
   targetStatus: initialTargetStatus,
+  targetPaymentStatus: initialTargetPaymentStatus,
+  targetSearch: initialTargetSearch,
   onUpdateFulfillment,
   onOrdersQuery,
 }: SellerOrdersTabProps) {
   const [statusFilter, setStatusFilter] = useState<string>(initialTargetStatus || 'ALL')
-  const [searchTerm, setSearchTerm] = useState('')
+  const [paymentFilter, setPaymentFilter] = useState<string>(initialTargetPaymentStatus || 'ALL')
+  const [searchTerm, setSearchTerm] = useState(initialTargetSearch || '')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
   const [updatingItem, setUpdatingItem] = useState<SellerOrderItem | null>(null)
@@ -36,23 +41,46 @@ export function SellerOrdersTab({
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
   // Sync with external target status navigation during render
-  const [prevTargetStatus, setPrevTargetStatus] = useState<string | null>(initialTargetStatus || null)
-  if (initialTargetStatus !== prevTargetStatus) {
-    setPrevTargetStatus(initialTargetStatus || null)
-    if (initialTargetStatus) {
-      setStatusFilter(initialTargetStatus)
+  const normalizedTargetStatus = initialTargetStatus || null
+  const [prevTargetStatus, setPrevTargetStatus] = useState<string | null>(normalizedTargetStatus)
+  if (normalizedTargetStatus !== prevTargetStatus) {
+    setPrevTargetStatus(normalizedTargetStatus)
+    if (normalizedTargetStatus) {
+      setStatusFilter(normalizedTargetStatus)
       setCurrentPage(1)
     }
   }
 
-  // Trigger server-side query on page, status filter, or debounced search term changes
+  // Sync with external target payment status navigation during render
+  const normalizedTargetPaymentStatus = initialTargetPaymentStatus || null
+  const [prevTargetPaymentStatus, setPrevTargetPaymentStatus] = useState<string | null>(normalizedTargetPaymentStatus)
+  if (normalizedTargetPaymentStatus !== prevTargetPaymentStatus) {
+    setPrevTargetPaymentStatus(normalizedTargetPaymentStatus)
+    if (normalizedTargetPaymentStatus) {
+      setPaymentFilter(normalizedTargetPaymentStatus)
+      setCurrentPage(1)
+    }
+  }
+
+  // Sync with external target search navigation during render
+  const normalizedTargetSearch = initialTargetSearch || null
+  const [prevTargetSearch, setPrevTargetSearch] = useState<string | null>(normalizedTargetSearch)
+  if (normalizedTargetSearch !== prevTargetSearch) {
+    setPrevTargetSearch(normalizedTargetSearch)
+    if (normalizedTargetSearch) {
+      setSearchTerm(normalizedTargetSearch)
+      setCurrentPage(1)
+    }
+  }
+
+  // Trigger server-side query on page, status filter, payment filter, or debounced search term changes
   useEffect(() => {
     if (!onOrdersQuery) return
     const timer = window.setTimeout(() => {
-      void onOrdersQuery(currentPage, statusFilter, searchTerm)
+      void onOrdersQuery(currentPage, statusFilter, searchTerm, paymentFilter)
     }, searchTerm ? 250 : 0)
     return () => window.clearTimeout(timer)
-  }, [currentPage, statusFilter, searchTerm, onOrdersQuery])
+  }, [currentPage, statusFilter, paymentFilter, searchTerm, onOrdersQuery])
 
   // Modal form states
   const [targetStatus, setTargetStatus] = useState<FulfillmentStatus>('PROCESSING')
@@ -124,6 +152,9 @@ export function SellerOrdersTab({
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
+      if (paymentFilter !== 'ALL' && (o.payment_status || '').toUpperCase() !== paymentFilter.toUpperCase()) {
+        return false
+      }
       if (statusFilter === 'AWAITING_FULFILLMENT') {
         if (o.fulfillment_status !== 'PENDING' && o.fulfillment_status !== 'PROCESSING' && o.fulfillment_status !== 'READY_TO_SHIP') {
           return false
@@ -141,7 +172,7 @@ export function SellerOrdersTab({
       }
       return true
     })
-  }, [orders, statusFilter, searchTerm])
+  }, [orders, statusFilter, paymentFilter, searchTerm])
 
   const totalRecords = totalOrders !== undefined ? totalOrders : filteredOrders.length
   const totalPages = Math.ceil(totalRecords / pageSize) || 1
@@ -190,20 +221,44 @@ export function SellerOrdersTab({
       <div className="seller-card">
         {/* Filter Bar */}
         <div className="seller-filter-bar">
-          <div className="seller-search-box">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search by order ID, customer name, email, product..."
-              value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value)
-                setCurrentPage(1)
-              }}
-            />
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="seller-search-box">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="text"
+                placeholder="Search by order ID, customer name, email, product..."
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value)
+                  setCurrentPage(1)
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <label htmlFor="seller-order-payment-filter" style={{ fontSize: '0.78rem', color: 'var(--seller-text-secondary, #64748B)', fontWeight: 600 }}>
+                Payment:
+              </label>
+              <select
+                id="seller-order-payment-filter"
+                className="seller-select"
+                style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid var(--border-subtle, rgba(0,0,0,0.12))' }}
+                value={paymentFilter}
+                onChange={(e) => {
+                  setPaymentFilter(e.target.value)
+                  setCurrentPage(1)
+                }}
+              >
+                <option value="ALL">All Payments</option>
+                <option value="PAID">Paid Only</option>
+                <option value="PENDING">Pending</option>
+                <option value="FAILED">Failed</option>
+                <option value="REFUNDED">Refunded</option>
+              </select>
+            </div>
           </div>
 
           <div className="seller-filter-tabs">

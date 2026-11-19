@@ -251,15 +251,15 @@ export function AdminApplicationsTab({
                 <tr key={app.id}>
                   <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>{app.id}</td>
                   <td>
-                    <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{app.shop_name}</div>
+                    <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{app.shop_name || 'Untitled Store Draft'}</div>
                     <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                      Type: {app.business_type || 'Individual'}
+                      Type: {app.business_type || 'Not specified'}
                       {app.gstin && ` • GST: ${app.gstin}`}
                     </div>
                   </td>
                   <td>
-                    <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{app.applicant_name}</div>
-                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{app.applicant_email}</div>
+                    <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{app.applicant_name || '—'}</div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{app.applicant_email || '—'}</div>
                     {app.phone && (
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{app.phone}</div>
                     )}
@@ -271,7 +271,7 @@ export function AdminApplicationsTab({
                       </span>
 
                       {/* Notification Delivery Badge */}
-                      {app.status !== 'PENDING' && (
+                      {app.status !== 'PENDING' && app.status !== 'DRAFT' && (
                         <div style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                           {app.notification_status === 'SENT' ? (
                             <span style={{ color: 'var(--status-success-text, #10B981)', fontWeight: 600 }}>Notified</span>
@@ -602,10 +602,10 @@ export function AdminApplicationsTab({
                   {detailApp.status}
                 </span>
                 <h3 id="admin-detail-app-title" style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                  {detailApp.shop_name}
+                  {detailApp.shop_name || 'Untitled Store Draft'}
                 </h3>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  Application {detailApp.id} • Submitted {formatDateTime(detailApp.created_at)}
+                  Application #{detailApp.id} • {detailApp.status === 'DRAFT' ? 'Draft Saved' : 'Submitted'} {formatDateTime(detailApp.created_at)}
                 </span>
               </div>
               <button
@@ -680,26 +680,39 @@ export function AdminApplicationsTab({
               <div style={{ fontSize: '0.86rem', marginBottom: '0.6rem' }}>
                 <strong>Product Categories:</strong>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.35rem' }}>
-                  {Array.isArray(detailApp.categories) && detailApp.categories.length > 0 ? (
-                    detailApp.categories.map((c) => (
-                      <span
-                        key={c}
-                        style={{
-                          fontSize: '0.74rem',
-                          padding: '0.15rem 0.5rem',
-                          borderRadius: '4px',
-                          backgroundColor: 'var(--bg-surface-hover)',
-                          color: 'var(--text-secondary)',
-                          border: '1px solid var(--border-subtle)',
-                          fontWeight: 500,
-                        }}
-                      >
-                        {c}
-                      </span>
-                    ))
-                  ) : (
-                    <span style={{ color: 'var(--text-muted)' }}>No categories specified</span>
-                  )}
+                  {(() => {
+                    let catList: string[] = []
+                    if (Array.isArray(detailApp.categories)) {
+                      catList = detailApp.categories
+                    } else if (typeof detailApp.categories === 'string' && detailApp.categories.trim()) {
+                      try {
+                        const parsed = JSON.parse(detailApp.categories)
+                        catList = Array.isArray(parsed) ? parsed : [detailApp.categories]
+                      } catch {
+                        catList = detailApp.categories.split(',').map((c) => c.trim()).filter(Boolean)
+                      }
+                    }
+                    return catList.length > 0 ? (
+                      catList.map((c) => (
+                        <span
+                          key={c}
+                          style={{
+                            fontSize: '0.74rem',
+                            padding: '0.15rem 0.5rem',
+                            borderRadius: '4px',
+                            backgroundColor: 'var(--bg-surface-hover)',
+                            color: 'var(--text-secondary)',
+                            border: '1px solid var(--border-subtle)',
+                            fontWeight: 500,
+                          }}
+                        >
+                          {c}
+                        </span>
+                      ))
+                    ) : (
+                      <span style={{ color: 'var(--text-muted)' }}>No categories specified</span>
+                    )
+                  })()}
                 </div>
               </div>
               {detailApp.business_description && (
@@ -734,7 +747,7 @@ export function AdminApplicationsTab({
                 )}
                 <div style={{ marginTop: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <strong>Notification Status:</strong>
-                  <span>{detailApp.notification_status || 'NOT_TRIGGERED'}</span>
+                  <span>{detailApp.status === 'DRAFT' ? 'Not Applicable (Draft)' : (detailApp.notification_status || 'NOT_TRIGGERED')}</span>
                   {detailApp.notification_sent_at && (
                     <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>
                       ({formatDateTime(detailApp.notification_sent_at)})

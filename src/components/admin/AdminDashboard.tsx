@@ -18,7 +18,6 @@ import { AdminSellerProductsTab } from './AdminSellerProductsTab'
 import { AdminCategoriesTab } from './AdminCategoriesTab'
 import { AdminAuditLogsTab } from './AdminAuditLogsTab'
 import { AdminSettingsTab } from './AdminSettingsTab'
-import { AdminPlaceholderTab } from './AdminPlaceholderTab'
 import { AdminNotificationMonitoring } from './AdminNotificationMonitoring'
 import { AdminNotification } from './AdminNotification'
 import { AdminReviewsTab } from './AdminReviewsTab'
@@ -53,24 +52,10 @@ function getTabTitle(tab: AdminActiveTab): string {
       return 'Seller Products'
     case 'categories':
       return 'Category Management'
-    case 'brands':
-      return 'Brand Management'
     case 'reviews':
       return 'Reviews & Ratings'
-    case 'payments':
-      return 'Payment Transactions'
     case 'refunds':
       return 'Refund Management'
-    case 'commissions':
-      return 'Commission Management'
-    case 'settlements':
-      return 'Seller Settlements'
-    case 'payouts':
-      return 'Payout Management'
-    case 'coupons':
-      return 'Coupons & Discounts'
-    case 'campaigns':
-      return 'Promotional Campaigns'
     case 'analytics':
     case 'analytics-sales':
     case 'analytics-sellers':
@@ -80,10 +65,6 @@ function getTabTitle(tab: AdminActiveTab): string {
       return 'Notification Management'
     case 'audit-logs':
       return 'Administrative Audit Logs'
-    case 'roles':
-      return 'Admin Roles & Permissions'
-    case 'system-health':
-      return 'System Health & Telemetry'
     case 'settings':
       return 'Platform Settings'
     default:
@@ -877,113 +858,8 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
           {/* TAB 6: CATEGORIES */}
           {activeTab === 'categories' && <AdminCategoriesTab />}
 
-          {/* TAB: BRAND MANAGEMENT (Coming Soon) */}
-          {activeTab === 'brands' && (
-            <AdminPlaceholderTab
-              title="Brand Registry &amp; Management"
-              description="Centralized multi-vendor brand registry, trademark authorization verification, and brand storefront filtering."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Official brand identity, logos, and trademark authorization documentation',
-                'Multi-vendor product-to-brand mapping and catalog association',
-                'Dedicated brand storefront landing pages and curated collections',
-                'Storefront faceted filtering and search by verified brand',
-              ]}
-            />
-          )}
-
           {/* TAB: REVIEWS & RATINGS */}
           {activeTab === 'reviews' && <AdminReviewsTab />}
-
-          {/* TAB: PAYMENTS (Coming Soon) */}
-          {activeTab === 'payments' && (
-            <AdminPlaceholderTab
-              title="Payment Gateway Transactions"
-              description="Multi-gateway transaction reconciliation, payment intent audit trails, and escrow settlement logs."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Unified Razorpay, Stripe & Cash-on-Delivery payment ledger',
-                'Real-time gateway webhook event logs and failure diagnostics',
-                'Automated daily transaction reconciliation and dispute tracking',
-                'Escrow holding, release management, and fee breakdown',
-              ]}
-            />
-          )}
-
-          {/* TAB: COMMISSIONS (Coming Soon) */}
-          {activeTab === 'commissions' && (
-            <AdminPlaceholderTab
-              title="Commission Management"
-              description="Marketplace take-rate configuration by category, seller tier overrides, and commission revenue ledgers."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Tiered commission percentage rules per product category',
-                'Merchant-specific negotiated commission agreement overrides',
-                'Automated marketplace commission deductions on completed orders',
-                'Historical net platform commission revenue analytics',
-              ]}
-            />
-          )}
-
-          {/* TAB: SETTLEMENTS (Coming Soon) */}
-          {activeTab === 'settlements' && (
-            <AdminPlaceholderTab
-              title="Merchant Settlements"
-              description="Vendor payout reconciliation cycles, invoicing, tax deduction (TCS/TDS) compliance, and escrow release schedules."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Automated bi-weekly and monthly settlement reconciliation cycles',
-                'Statutory GST, TCS & TDS tax deduction statements',
-                'Disputed return and chargeback escrow holds',
-                'Merchant payment advice and tax invoice PDF generation',
-              ]}
-            />
-          )}
-
-          {/* TAB: PAYOUTS (Coming Soon) */}
-          {activeTab === 'payouts' && (
-            <AdminPlaceholderTab
-              title="Payout Disbursements"
-              description="Automated bank disbursements, approval workflows, and settlement proofs."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Automated bank disbursements via NEFT / RTGS / IMPS API integrations',
-                'Dual-authorization approval workflow for high-value payouts',
-                'Beneficiary bank account penny-drop verification',
-                'Real-time disbursement failure alerts and retry queues',
-              ]}
-            />
-          )}
-
-          {/* TAB: COUPONS & DISCOUNTS (Coming Soon) */}
-          {activeTab === 'coupons' && (
-            <AdminPlaceholderTab
-              title="Coupons &amp; Discounts Engine"
-              description="Sitewide promotional discount vouchers, category-specific coupon codes, and seller-funded promotional campaigns."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Fixed amount and percentage discount promotional voucher codes',
-                'Minimum cart value and usage limit rules (per-user / total)',
-                'First-order buyer exclusive welcome vouchers',
-                'Seller-co-funded promotional campaign discounts',
-              ]}
-            />
-          )}
-
-          {/* TAB: PROMOTIONAL CAMPAIGNS (Coming Soon) */}
-          {activeTab === 'campaigns' && (
-            <AdminPlaceholderTab
-              title="Promotional Campaigns &amp; Flash Sales"
-              description="Seasonal sales events, flash deal scheduling, and merchant campaign participation management."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Sitewide festive sale campaign builder with custom banner assets',
-                'Merchant opt-in product nomination and discount approval queues',
-                'Countdown flash sale scheduling with limited-time deal badges',
-                'Campaign ROI and incremental sales lift performance tracking',
-              ]}
-            />
-          )}
 
           {/* UNIFIED MARKETPLACE ANALYTICS (Sales, Sellers, Products) */}
           {(activeTab === 'analytics' ||
@@ -1025,7 +901,7 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
                       setIsLoadingStats(true)
                       setStatsDateRange({ start, end })
                     }}
-                    onNavigateToOrders={() => setActiveTab('orders')}
+                    onNavigateToOrders={handleNavigateToOrders}
                   />
                 )}
                 {effectiveAnalyticsSubTab === 'sellers' && (
@@ -1069,42 +945,10 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
           {/* TAB 8: AUDIT LOGS */}
           {activeTab === 'audit-logs' && <AdminAuditLogsTab />}
 
-          {/* TAB: ADMIN ROLES & PERMISSIONS (Coming Soon) */}
-          {activeTab === 'roles' && (
-            <AdminPlaceholderTab
-              title="Admin Roles &amp; Permissions (RBAC)"
-              description="Granular role-based access control, customized administrative permission matrices, and departmental delegation."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'Custom administrative roles (Finance Admin, Catalog Moderator, Support Agent, SuperAdmin)',
-                'Granular resource-level read, write, and delete permission matrix',
-                'Two-Factor Authentication (2FA) enforcement for privileged operations',
-                'Admin session auditing and IP CIDR whitelisting',
-              ]}
-            />
-          )}
-
-          {/* TAB: SYSTEM HEALTH (Coming Soon) */}
-          {activeTab === 'system-health' && (
-            <AdminPlaceholderTab
-              title="System Health &amp; Infrastructure Telemetry"
-              description="Real-time monitoring of database connection pools, search sync queues, email delivery latency, and uptime."
-              moduleBadge="Coming Soon"
-              capabilities={[
-                'PostgreSQL connection pool utilization and slow query telemetry',
-                'Meilisearch transactional outbox sync queue depth and lag tracker',
-                'Email delivery latency and SMTP provider health diagnostics',
-                'FastAPI process memory, CPU load, and background worker status',
-              ]}
-            />
-          )}
-
           {/* TAB: NOTIFICATION MONITORING & MANAGEMENT */}
           {activeTab === 'notifications' && (
             <AdminNotificationMonitoring onRefreshParent={fetchStats} />
           )}
-
-          {/* TAB 9: PLATFORM SETTINGS */}
 
           {/* TAB 9: PLATFORM SETTINGS */}
           {activeTab === 'settings' && <AdminSettingsTab />}

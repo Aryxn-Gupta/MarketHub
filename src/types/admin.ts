@@ -94,10 +94,10 @@ export interface AdminRecentUser {
 export interface AdminRecentApplication {
   id: number
   user_id: number
-  applicant_name: string
-  applicant_email: string
-  shop_name: string
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | string
+  applicant_name?: string | null
+  applicant_email?: string | null
+  shop_name?: string | null
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT' | string
   created_at: string | null
 }
 
@@ -160,10 +160,10 @@ export interface AdminUsersListResponse {
 export interface AdminApplicationItem {
   id: number
   user_id: number
-  applicant_name: string
-  applicant_email: string
-  shop_name: string
-  status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  applicant_name?: string | null
+  applicant_email?: string | null
+  shop_name?: string | null
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT'
   phone?: string | null
   business_type?: string | null
   gstin?: string | null
@@ -292,17 +292,9 @@ export type AdminActiveTab =
   // Catalog Management
   | 'products'
   | 'categories'
-  | 'brands'
   | 'reviews'
   // Payments & Finance
-  | 'payments'
   | 'refunds'
-  | 'commissions'
-  | 'settlements'
-  | 'payouts'
-  // Marketing
-  | 'coupons'
-  | 'campaigns'
   // Analytics & Reports
   | 'analytics'
   | 'analytics-sales'
@@ -311,8 +303,6 @@ export type AdminActiveTab =
   // System & Security
   | 'notifications'
   | 'audit-logs'
-  | 'roles'
-  | 'system-health'
   | 'settings'
 
 // Inventory Adjustment Types

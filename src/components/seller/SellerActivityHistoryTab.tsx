@@ -10,9 +10,19 @@ export const SellerActivityHistoryTab: React.FC = () => {
   const [limit] = useState(20)
   const [selectedCategory, setSelectedCategory] = useState('ALL')
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null)
+
+  // Debounce search input (300ms) to prevent excessive requests
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim())
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const loadLogs = useCallback(async () => {
     try {
@@ -21,7 +31,7 @@ export const SellerActivityHistoryTab: React.FC = () => {
       const res = await getSellerAuditLogs(
         selectedCategory === 'ALL' ? undefined : selectedCategory,
         undefined,
-        search.trim() || undefined,
+        debouncedSearch || undefined,
         page,
         limit
       )
@@ -32,14 +42,14 @@ export const SellerActivityHistoryTab: React.FC = () => {
     } finally {
       setIsLoading(false)
     }
-  }, [selectedCategory, search, page, limit])
+  }, [selectedCategory, debouncedSearch, page, limit])
 
   useEffect(() => {
     let active = true
     getSellerAuditLogs(
       selectedCategory === 'ALL' ? undefined : selectedCategory,
       undefined,
-      search.trim() || undefined,
+      debouncedSearch || undefined,
       page,
       limit
     )
@@ -60,7 +70,7 @@ export const SellerActivityHistoryTab: React.FC = () => {
     return () => {
       active = false
     }
-  }, [selectedCategory, search, page, limit])
+  }, [selectedCategory, debouncedSearch, page, limit])
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()

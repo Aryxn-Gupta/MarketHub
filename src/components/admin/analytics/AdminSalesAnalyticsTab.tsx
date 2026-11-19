@@ -9,7 +9,12 @@ interface AdminSalesAnalyticsTabProps {
   dateRangeStart?: string
   dateRangeEnd?: string
   onDateRangeChange?: (start: string, end: string) => void
-  onNavigateToOrders?: (filters?: { startDate?: string; endDate?: string }) => void
+  onNavigateToOrders?: (filters?: {
+    startDate?: string
+    endDate?: string
+    status?: string
+    paymentStatus?: string
+  }) => void
 }
 
 function getVisibleLabelIndices(total: number): Set<number> {
@@ -169,7 +174,12 @@ export function AdminSalesAnalyticsTab({
             <button
               type="button"
               className="admin-tab-btn"
-              onClick={() => onNavigateToOrders()}
+              onClick={() => onNavigateToOrders({
+                startDate: dateRangeStart,
+                endDate: dateRangeEnd,
+                status: 'NON_CANCELLED',
+                paymentStatus: 'PAID'
+              })}
             >
               View All Orders →
             </button>
@@ -194,10 +204,10 @@ export function AdminSalesAnalyticsTab({
                   <div
                     key={item.date}
                     className="admin-chart-bar-group is-clickable"
-                    onClick={() => onNavigateToOrders?.({ startDate: item.date, endDate: item.date })}
+                    onClick={() => onNavigateToOrders?.({ startDate: item.date, endDate: item.date, status: 'NON_CANCELLED', paymentStatus: 'PAID' })}
                     role="button"
                     tabIndex={0}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders?.({ startDate: item.date, endDate: item.date })}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders?.({ startDate: item.date, endDate: item.date, status: 'NON_CANCELLED', paymentStatus: 'PAID' })}
                     title={`Click to view orders for ${item.date}: ${formatPrice(salesValue)} (${item.orders} orders)`}
                   >
                     <div

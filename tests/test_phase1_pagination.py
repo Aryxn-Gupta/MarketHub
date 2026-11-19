@@ -11,12 +11,16 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 from auth import create_access_token, hash_password
-from database import SessionLocal
-from main import app
+from database import SessionLocal, engine
+from main import app as fastapi_app
+from app.db.session import Base
+import app.models as app_models
 import models
 
+Base.metadata.create_all(bind=engine)
 
-client = TestClient(app)
+
+client = TestClient(fastapi_app)
 
 
 @pytest.fixture
@@ -138,7 +142,7 @@ def test_admin_applications_pagination_filters_and_authorization(pagination_data
     first = client.get("/api/admin/seller-applications", params={"status": "ALL", "limit": 2, "offset": 0}, headers=headers)
     second = client.get("/api/admin/seller-applications", params={"status": "ALL", "limit": 2, "offset": 2}, headers=headers)
     assert first.status_code == second.status_code == 200
-    assert first.json()["total"] >= 3  # DRAFT applications remain excluded from ALL.
+    assert first.json()["total"] >= 3  # ALL includes all applications (DRAFT, PENDING, APPROVED, REJECTED).
     assert first.json()["count"] == 2 and second.json()["count"] == 2
     assert first.json()["offset"] == 0 and second.json()["offset"] == 2
     assert not ({a["id"] for a in first.json()["applications"]} & {a["id"] for a in second.json()["applications"]})

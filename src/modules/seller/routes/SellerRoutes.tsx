@@ -128,8 +128,37 @@ export function SellerRoutes({
       )
     }
 
+    if (!currentUser) {
+      return (
+        <div
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'var(--bg-primary, #F8F9FA)',
+            color: 'var(--text-primary, #1A1D1F)',
+            gap: '1rem',
+          }}
+        >
+          <p style={{ fontSize: '0.95rem', color: 'var(--text-muted, #6C727A)' }}>
+            Please sign in to access the Seller Dashboard.
+          </p>
+          <button
+            type="button"
+            className="seller-btn-primary"
+            onClick={onOpenSellerLogin}
+            style={{ padding: '0.6rem 1.25rem', borderRadius: '6px' }}
+          >
+            Sign In to Seller Portal
+          </button>
+        </div>
+      )
+    }
+
     const role = currentUser?.role?.toUpperCase()
-    if (role === 'SELLER' && currentUser?.seller_application_status?.toUpperCase() === 'APPROVED') {
+    if (role === 'SELLER' || role === 'ADMIN') {
       return (
         <Suspense fallback={<RouteLoadingFallback message="Loading Seller Dashboard…" />}>
           <>

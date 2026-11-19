@@ -170,9 +170,10 @@ export const SELLER_ENDPOINTS = {
   INVENTORY_LOGS: (limit = 50, offset = 0) => `${API_BASE_URL}/api/seller/inventory/adjustments?limit=${limit}&offset=${offset}`,
 
   // Orders & Fulfillment
-  ORDERS: (status?: string, search?: string, limit = 50, offset = 0) => {
+  ORDERS: (status?: string, search?: string, limit = 50, offset = 0, paymentStatus?: string) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
+    if (paymentStatus && paymentStatus !== 'ALL') params.append('payment_status', paymentStatus)
     if (search && search.trim()) params.append('search', search.trim())
     params.append('limit', String(limit))
     params.append('offset', String(offset))
@@ -394,8 +395,23 @@ export const ADMIN_ENDPOINTS = {
   SUPPORT_QUERY_REPLIES: (id: number) => `${API_BASE_URL}/api/admin/support/queries/${id}/replies`,
   RETRY_SUPPORT_QUERY_REPLY: (queryId: number, replyId: number) =>
     `${API_BASE_URL}/api/admin/support/queries/${queryId}/replies/${replyId}/retry`,
-  FAILED_NOTIFICATIONS: (status = 'ALL', limit = 10, offset = 0) =>
-    `${API_BASE_URL}/api/admin/notifications/failed?status_filter=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`,
+  FAILED_NOTIFICATIONS: (
+    status = 'ALL',
+    limit = 10,
+    offset = 0,
+    sellerPage = 1,
+    supportPage = 1,
+    pageSize = 10
+  ) => {
+    const params = new URLSearchParams()
+    params.append('status_filter', status)
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    params.append('seller_page', String(sellerPage))
+    params.append('support_page', String(supportPage))
+    params.append('page_size', String(pageSize))
+    return `${API_BASE_URL}/api/admin/notifications/failed?${params.toString()}`
+  },
 
   // Platform-wide merchant products and administrative moderation
   PRODUCTS: (categoryId?: number, status?: string, moderationStatus?: string, search?: string, limit = 10, offset = 0, page?: number, sellerId?: number) => {
@@ -529,23 +545,4 @@ export const STORE_ENDPOINTS = {
 
 export const HOMEPAGE_ENDPOINTS = {
   PUBLIC: `${API_BASE_URL}/api/homepage`,
-  ADMIN_DRAFT: `${API_BASE_URL}/api/admin/homepage`,
-  ADMIN_SECTION: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}`,
-  ADMIN_SECTION_ITEMS: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items`,
-  ADMIN_SECTION_ITEM: (sectionKey: string, itemId: number) =>
-    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/${itemId}`,
-  ADMIN_SECTION_ITEMS_REORDER: (sectionKey: string) =>
-    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/reorder`,
-  ADMIN_REORDER: `${API_BASE_URL}/api/admin/homepage/reorder`,
-  ADMIN_PUBLISH: `${API_BASE_URL}/api/admin/homepage/publish`,
-  ADMIN_DISCARD: `${API_BASE_URL}/api/admin/homepage/discard-draft`,
-  ADMIN_CATALOG_PRODUCTS: (search?: string, categoryId?: number, limit = 10, offset = 0) => {
-    const params = new URLSearchParams()
-    if (search && search.trim()) params.append('search', search.trim())
-    if (categoryId) params.append('category_id', String(categoryId))
-    params.append('limit', String(limit))
-    params.append('offset', String(offset))
-    return `${API_BASE_URL}/api/admin/homepage/catalog/products?${params.toString()}`
-  },
-  ADMIN_CATALOG_CATEGORIES: `${API_BASE_URL}/api/admin/homepage/catalog/categories`,
 } as const

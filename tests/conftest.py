@@ -5,6 +5,9 @@ from pathlib import Path
 # Disable background workers and remote service init during test runs
 os.environ["ENABLE_EMBEDDED_SEARCH_WORKER"] = "false"
 os.environ["ENABLE_MEILISEARCH_AUTO_INIT"] = "false"
+os.environ["DATABASE_URL"] = "sqlite:///./test_temp.db"
+os.environ["JWT_SECRET_KEY"] = "test-secret-key-32-characters-minimum"
+os.environ["SECRET_KEY"] = "test-secret-key-32-characters-minimum"
 
 # Add backend directory to sys.path so tests can import backend modules directly
 backend_dir = Path(__file__).resolve().parent.parent / "backend"

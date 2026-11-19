@@ -477,10 +477,11 @@ export async function getSellerOrders(
   status?: string,
   search?: string,
   limit = 50,
-  offset = 0
+  offset = 0,
+  paymentStatus?: string
 ): Promise<SellerOrdersListResponse> {
   return authFetch<SellerOrdersListResponse>(
-    SELLER_ENDPOINTS.ORDERS(status, search, limit, offset)
+    SELLER_ENDPOINTS.ORDERS(status, search, limit, offset, paymentStatus)
   )
 }
 

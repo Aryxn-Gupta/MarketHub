@@ -495,9 +495,9 @@ class AdminRecentApplication(BaseModel):
     """Summary record of a recently submitted merchant application."""
     id: int
     user_id: int
-    applicant_name: str
-    applicant_email: str
-    shop_name: str
+    applicant_name: str | None = None
+    applicant_email: str | None = None
+    shop_name: str | None = None
     status: str
     created_at: str | None = None
 
@@ -565,9 +565,9 @@ class AdminApplicationDetail(BaseModel):
     """Seller application record with applicant user information."""
     id: int
     user_id: int
-    applicant_name: str
-    applicant_email: str
-    shop_name: str
+    applicant_name: str | None = None
+    applicant_email: str | None = None
+    shop_name: str | None = None
     status: str
     phone: str | None = None
     business_type: str | None = None
@@ -974,6 +974,7 @@ class AdminReviewItem(BaseModel):
     rating: int
     comment: str | None = None
     is_verified_purchase: bool = False
+    verified_purchase: bool = False
     created_at: str | None = None
     helpful_count: int = 0
 
