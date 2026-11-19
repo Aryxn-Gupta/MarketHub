@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import type { AuthUser, AuthMode } from '../types/auth'
 import * as authService from '../services/authService'
+import { GoogleSignInButton } from './GoogleSignInButton'
 import '../styles/components/AuthModal.css'
 
 interface AuthModalProps {
@@ -127,6 +128,41 @@ export function AuthModal({
       setError(message)
       setIsLoading(false)
     }
+  }
+
+  const handleGoogleSuccess = async (credential: string) => {
+    setError(null)
+    setSuccess(null)
+    setIsLoading(true)
+
+    try {
+      const user = await authService.loginWithGoogleAndGetCurrentUser(credential, 'home')
+      const welcomeMsg = `Welcome to MarketHub, ${user.name}!`
+      setSuccess(welcomeMsg)
+
+      const isAdmin = user?.role?.toUpperCase() === 'ADMIN'
+      const isSeller = user?.role?.toUpperCase() === 'SELLER'
+
+      if (isAdmin || isSeller) {
+        setIsLoading(false)
+        handleClose()
+        onSuccess(user, welcomeMsg)
+      } else {
+        setTimeout(() => {
+          setIsLoading(false)
+          handleClose()
+        }, 600)
+        onSuccess(user, welcomeMsg)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Google authentication failed. Please try again.'
+      setError(message)
+      setIsLoading(false)
+    }
+  }
+
+  const handleGoogleError = (errorMessage: string) => {
+    setError(errorMessage)
   }
 
   return (
@@ -315,6 +351,18 @@ export function AuthModal({
             )}
           </button>
         </form>
+
+        {/* OAuth / Google Sign-In */}
+        <div className="auth-divider">
+          <span>or continue with</span>
+        </div>
+
+        <GoogleSignInButton
+          onSuccess={handleGoogleSuccess}
+          onError={handleGoogleError}
+          text={mode === 'signup' ? 'signup_with' : 'signin_with'}
+          disabled={isLoading}
+        />
 
         {/* Footer Toggle Prompt */}
         <div className="auth-footer-toggle">

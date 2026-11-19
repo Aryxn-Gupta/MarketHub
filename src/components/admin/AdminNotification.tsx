@@ -61,7 +61,7 @@ export function AdminNotification({
         message.toLowerCase().includes('error:')))
 
   const bg = isError ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.15)'
-  const color = isError ? '#F87171' : '#34D399'
+  const color = isError ? 'var(--status-danger-text)' : 'var(--status-success-text)'
   const border = isError
     ? '1px solid rgba(239, 68, 68, 0.3)'
     : '1px solid rgba(16, 185, 129, 0.3)'

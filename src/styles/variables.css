@@ -3,7 +3,10 @@
    Default Clean Light Mode + Global Charcoal Dark Mode
    ========================================================================== */
 
-:root {
+:root,
+[data-theme="light"],
+.light {
+  color-scheme: light;
   /* Brand Accent Tokens - Gen-Z Electric Palette */
   --color-lime: #C8F169;
   --color-lime-hover: #b2dd53;
@@ -27,6 +30,9 @@
   --bg-card: #FFFFFF;            /* Card backgrounds */
   --bg-hover: #F4F2EC;           /* Hover backgrounds */
   --bg-elevated: #FFFFFF;        /* Elevated modals / drawers */
+  --bg-subtle: #F8FAFC;          /* Subtle surface for nested panels / callouts */
+  --admin-bg-subtle: #F1F5F9;    /* Clean subtle panel fill for admin controls */
+  --admin-border: #E2E8F0;       /* Admin border token */
   
   --text-primary: #1A1D1F;       /* Crisp readable dark text */
   --text-secondary: #4A5056;     /* Secondary subheaders */
@@ -73,15 +79,15 @@
   --badge-neutral-text: #4A5056;
   --badge-neutral-border: rgba(0, 0, 0, 0.08);
 
-  /* Admin Workspace Tokens (Light Mode Defaults) */
+  /* Admin Workspace Tokens (Light Mode Defaults - Harmonized with Seller Dashboard) */
   --admin-page-bg: #F8FAFC;
-  --admin-sidebar-bg: #0F172A;
-  --admin-sidebar-border: #1E293B;
-  --admin-sidebar-text: #94A3B8;
-  --admin-sidebar-text-hover: #F8FAFC;
-  --admin-sidebar-active-bg: #1E293B;
+  --admin-sidebar-bg: #FFFFFF;
+  --admin-sidebar-border: #E2E8F0;
+  --admin-sidebar-text: #475569;
+  --admin-sidebar-text-hover: #0F172A;
+  --admin-sidebar-active-bg: #0F172A;
   --admin-sidebar-active-text: #FFFFFF;
-  --admin-sidebar-active-border: #3B82F6;
+  --admin-sidebar-active-border: #0F172A;
   --admin-sidebar-group-title: #64748B;
   --admin-topbar-bg: #FFFFFF;
   --admin-topbar-border: #E2E8F0;
@@ -92,7 +98,10 @@
   --admin-text-primary: #0F172A;
   --admin-text-secondary: #475569;
   --admin-text-muted: #64748B;
-  --admin-primary: #2563EB;
+  --admin-primary: #0F172A;
+  --admin-primary-btn-bg: #0F172A;
+  --admin-primary-btn-hover: #1E293B;
+  --admin-primary-btn-text: #FFFFFF;
 
   /* Seller Workspace Tokens (Light Mode Defaults) */
   --seller-page-bg: #F8FAFC;
@@ -153,7 +162,9 @@
 /* ==========================================================================
    Global Dark Mode Override
    ========================================================================== */
-[data-theme="dark"] {
+[data-theme="dark"],
+.dark {
+  color-scheme: dark;
   /* Coordinated Charcoal Dark Mode Palette */
   --bg-primary: #121312;         /* Deep rich charcoal page background */
   --bg-secondary: #181917;       /* Dark sidebar / topbar */
@@ -163,6 +174,9 @@
   --bg-card: #1E201D;            /* Dark card backgrounds */
   --bg-hover: #262925;           /* Dark hover backgrounds */
   --bg-elevated: #242723;        /* Elevated modals / drawers */
+  --bg-subtle: #21262D;          /* Dark subtle surface for nested panels / callouts */
+  --admin-bg-subtle: #21262D;    /* Dark subtle panel fill for admin controls */
+  --admin-border: #30363D;       /* Admin border token in dark mode */
 
   --text-primary: #F7F5EF;       /* High-contrast light text */
   --text-secondary: #C2C5BC;     /* Medium-contrast secondary text */
@@ -217,26 +231,29 @@
   --badge-neutral-text: #C2C5BC;
   --badge-neutral-border: rgba(247, 245, 239, 0.12);
 
-  /* Admin Workspace Tokens (Dark Mode) */
-  --admin-page-bg: #090D16;
-  --admin-sidebar-bg: #050811;
-  --admin-sidebar-border: #1E293B;
-  --admin-sidebar-text: #94A3B8;
-  --admin-sidebar-text-hover: #F8FAFC;
-  --admin-sidebar-active-bg: #1E293B;
-  --admin-sidebar-active-text: #FFFFFF;
-  --admin-sidebar-active-border: #3B82F6;
-  --admin-sidebar-group-title: #475569;
-  --admin-topbar-bg: #0F172A;
-  --admin-topbar-border: #1E293B;
-  --admin-surface-bg: #0F172A;
-  --admin-surface-hover: #1E293B;
-  --admin-border-subtle: #1E293B;
-  --admin-border-medium: #334155;
-  --admin-text-primary: #F8FAFC;
-  --admin-text-secondary: #94A3B8;
-  --admin-text-muted: #64748B;
-  --admin-primary: #3B82F6;
+  /* Admin Workspace Tokens (Dark Mode - Harmonized with Seller Dashboard) */
+  --admin-page-bg: #0D1117;
+  --admin-sidebar-bg: #161B22;
+  --admin-sidebar-border: #30363D;
+  --admin-sidebar-text: #8B949E;
+  --admin-sidebar-text-hover: #F0F6FC;
+  --admin-sidebar-active-bg: #21262D;
+  --admin-sidebar-active-text: #F0F6FC;
+  --admin-sidebar-active-border: #388BFD;
+  --admin-sidebar-group-title: #6E7681;
+  --admin-topbar-bg: #161B22;
+  --admin-topbar-border: #30363D;
+  --admin-surface-bg: #161B22;
+  --admin-surface-hover: #21262D;
+  --admin-border-subtle: #30363D;
+  --admin-border-medium: #30363D;
+  --admin-text-primary: #F0F6FC;
+  --admin-text-secondary: #8B949E;
+  --admin-text-muted: #6E7681;
+  --admin-primary: #388BFD;
+  --admin-primary-btn-bg: #238636;
+  --admin-primary-btn-hover: #2EA043;
+  --admin-primary-btn-text: #FFFFFF;
 
   /* Seller Workspace Tokens (Dark Mode) */
   --seller-page-bg: #0D1117;

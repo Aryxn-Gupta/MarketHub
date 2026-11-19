@@ -1,4 +1,4 @@
-import { useState, useId } from 'react'
+import { useState, useEffect, useId, useMemo } from 'react'
 import type {
   SellerProduct,
   SellerCategory,
@@ -12,9 +12,13 @@ import {
   createSellerProductVariant,
   updateSellerProductVariant,
   deleteSellerProductVariant,
+  bulkUpdateProductPrices,
 } from '../../services/sellerService'
 import { API_BASE_URL } from '../../constants/auth'
 import { formatPrice } from '../../utils/currency'
+import { SellerNotification } from './SellerNotification'
+import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { SellerPagination } from './SellerPagination'
 
 function resolveImageUrl(url?: string | null): string {
   if (!url) return ''
@@ -42,32 +46,78 @@ function isValidProductImageUrl(url?: string | null): boolean {
 
 interface SellerProductsTabProps {
   products: SellerProduct[]
+  totalProducts?: number
   categories: SellerCategory[]
   isLoading: boolean
   error: string | null
+  targetStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE' | null
   onCreateProduct: (payload: ProductCreatePayload) => Promise<void>
   onUpdateProduct: (id: number, payload: ProductUpdatePayload) => Promise<void>
   onDeleteProduct: (id: number) => Promise<void>
   onRefreshProducts?: () => Promise<void>
+  onProductsQuery?: (
+    page: number,
+    pageSize: number,
+    categoryId?: number,
+    status?: 'ALL' | 'ACTIVE' | 'INACTIVE',
+    search?: string
+  ) => Promise<void>
   isAddModalOpen: boolean
   setIsAddModalOpen: (open: boolean) => void
 }
 
 export function SellerProductsTab({
   products,
+  totalProducts,
   categories,
   isLoading,
   error,
+  targetStatus: initialTargetStatus,
   onCreateProduct,
   onUpdateProduct,
   onDeleteProduct,
   onRefreshProducts,
+  onProductsQuery,
   isAddModalOpen,
   setIsAddModalOpen,
 }: SellerProductsTabProps) {
   const [searchTerm, setSearchTerm] = useState('')
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<number | 'ALL'>('ALL')
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(initialTargetStatus || 'ALL')
+  const [currentPage, setCurrentPage] = useState<number>(1)
+  const [pageSize, setPageSize] = useState<number>(10)
+
+  // Debounce search input by 300ms
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [searchTerm])
+
+  // Sync with incoming target status navigation during render
+  const [prevTargetStatus, setPrevTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(initialTargetStatus || null)
+  if (initialTargetStatus !== prevTargetStatus) {
+    setPrevTargetStatus(initialTargetStatus || null)
+    if (initialTargetStatus) {
+      setStatusFilter(initialTargetStatus)
+      setCurrentPage(1)
+    }
+  }
+
+  // Trigger server-side query when pagination or filters change
+  useEffect(() => {
+    if (onProductsQuery) {
+      void onProductsQuery(
+        currentPage,
+        pageSize,
+        selectedCategory === 'ALL' ? undefined : selectedCategory,
+        statusFilter,
+        debouncedSearchTerm
+      )
+    }
+  }, [onProductsQuery, currentPage, pageSize, selectedCategory, statusFilter, debouncedSearchTerm])
 
   // Edit product modal state
   const [editingProduct, setEditingProduct] = useState<SellerProduct | null>(null)
@@ -76,6 +126,7 @@ export function SellerProductsTab({
   const [formName, setFormName] = useState('')
   const [formDesc, setFormDesc] = useState('')
   const [formPrice, setFormPrice] = useState('')
+  const [formCostPrice, setFormCostPrice] = useState('')
   const [formCategory, setFormCategory] = useState<number>(categories[0]?.id || 1)
   const [formSku, setFormSku] = useState('')
   const [formImage, setFormImage] = useState('')
@@ -101,6 +152,286 @@ export function SellerProductsTab({
   const [newVariantSize, setNewVariantSize] = useState('')
   const [newVariantColor, setNewVariantColor] = useState('')
   const [isAddingVariant, setIsAddingVariant] = useState(false)
+
+  // Lightbox zoom preview state
+  const [zoomedImage, setZoomedImage] = useState<{ url: string; name: string } | null>(null)
+
+  // Bulk Price Update modal state
+  const [isBulkPriceModalOpen, setIsBulkPriceModalOpen] = useState(false)
+  const [bulkCategory, setBulkCategory] = useState<number | 'ALL'>('ALL')
+  const [bulkMode, setBulkMode] = useState<'PERCENTAGE' | 'FIXED'>('PERCENTAGE')
+  const [bulkValue, setBulkValue] = useState('')
+  const [isBulkUpdating, setIsBulkUpdating] = useState(false)
+  const [isConfirmingBulk, setIsConfirmingBulk] = useState(false)
+  const [bulkError, setBulkError] = useState<string | null>(null)
+
+  // CSV Bulk Import state
+  const [isCsvImporting, setIsCsvImporting] = useState(false)
+  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false)
+  const [csvFeedback, setCsvFeedback] = useState<string | null>(null)
+
+  // Escape key handler for all product modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (zoomedImage) {
+          setZoomedImage(null)
+        } else if (managingVariantProduct) {
+          setManagingVariantProduct(null)
+        } else if (isBulkPriceModalOpen && !isBulkUpdating) {
+          if (isConfirmingBulk) {
+            setIsConfirmingBulk(false)
+          } else {
+            setIsBulkPriceModalOpen(false)
+          }
+        } else if (isCsvModalOpen && !isCsvImporting) {
+          setIsCsvModalOpen(false)
+        } else if (editingProduct && !isSubmitting) {
+          setEditingProduct(null)
+        } else if (isAddModalOpen && !isSubmitting) {
+          setIsAddModalOpen(false)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [zoomedImage, managingVariantProduct, isBulkPriceModalOpen, isConfirmingBulk, isBulkUpdating, isCsvModalOpen, isCsvImporting, editingProduct, isAddModalOpen, setIsAddModalOpen, isSubmitting])
+
+  const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3500)
+
+  // Download CSV template
+  const handleDownloadCsvTemplate = () => {
+    const headers = ['name', 'description', 'price', 'category_id', 'sku', 'stock_quantity', 'image_url']
+    const sampleRows = [
+      ['Handmade Ceramic Mug', 'Artisanal stoneware coffee mug 350ml', '499', categories[0]?.id ? String(categories[0].id) : '1', 'MUG-CRM-01', '25', 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd'],
+      ['Linen Casual Shirt', 'Breathable 100% organic cotton linen shirt', '1499', categories[0]?.id ? String(categories[0].id) : '1', 'SHT-LIN-02', '15', 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c']
+    ]
+    const csvContent = [headers.join(','), ...sampleRows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(','))].join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'markethub_products_template.csv'
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  // Parse and import CSV
+  const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setIsCsvImporting(true)
+    setCsvFeedback(null)
+
+    try {
+      const text = await file.text()
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
+      if (lines.length <= 1) {
+        throw new Error('CSV file is empty or contains only headers.')
+      }
+
+      // Simple CSV row parser respecting quoted values
+      const parseRow = (line: string): string[] => {
+        const result: string[] = []
+        let current = ''
+        let inQuotes = false
+        for (let i = 0; i < line.length; i++) {
+          const char = line[i]
+          if (char === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+              current += '"'
+              i++
+            } else {
+              inQuotes = !inQuotes
+            }
+          } else if (char === ',' && !inQuotes) {
+            result.push(current.trim())
+            current = ''
+          } else {
+            current += char
+          }
+        }
+        result.push(current.trim())
+        return result
+      }
+
+      const rows = lines.slice(1).map(parseRow)
+      let importedCount = 0
+      const errors: string[] = []
+
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        const [name, description, price, category_id, sku, stock_quantity, image_url] = row
+        if (!name || !price) {
+          errors.push(`Row ${i + 2}: Missing product name or price.`)
+          continue
+        }
+
+        const priceNum = parseFloat(price)
+        if (isNaN(priceNum) || priceNum <= 0) {
+          errors.push(`Row ${i + 2}: Invalid price "${price}".`)
+          continue
+        }
+
+        const catId = parseInt(category_id, 10) || categories[0]?.id || 1
+        const stockNum = parseInt(stock_quantity, 10) || 0
+
+        try {
+          await onCreateProduct({
+            name,
+            description: description || undefined,
+            price: priceNum,
+            category_id: catId,
+            sku: sku || undefined,
+            stock_quantity: Math.max(0, stockNum),
+            image_url: image_url || undefined,
+            is_active: true,
+          })
+          importedCount++
+        } catch (itemErr) {
+          errors.push(`Row ${i + 2} (${name}): ${itemErr instanceof Error ? itemErr.message : 'Upload failed'}`)
+        }
+      }
+
+      if (importedCount > 0) {
+        showSuccess(`Successfully imported ${importedCount} products from CSV.`)
+        if (onRefreshProducts) void onRefreshProducts()
+      }
+
+      if (errors.length > 0) {
+        setCsvFeedback(`Encountered ${errors.length} issue(s):\n${errors.slice(0, 5).join('\n')}${errors.length > 5 ? `\n...and ${errors.length - 5} more` : ''}`)
+      } else {
+        setIsCsvModalOpen(false)
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to parse CSV file.'
+      setCsvFeedback(msg)
+      showError(msg)
+    } finally {
+      setIsCsvImporting(false)
+      e.target.value = ''
+    }
+  }
+
+  // Categories derived strictly from the authenticated seller's listed products
+  const sellerCategories = useMemo(() => {
+    const map = new Map<number, { id: number; name: string; count: number }>()
+    for (const p of products) {
+      const existing = map.get(p.category_id)
+      const catName = categories.find((c) => c.id === p.category_id)?.name || p.category_name || `Category #${p.category_id}`
+      if (existing) {
+        existing.count += 1
+      } else {
+        map.set(p.category_id, { id: p.category_id, name: catName, count: 1 })
+      }
+    }
+    return Array.from(map.values())
+  }, [products, categories])
+
+  // Products eligible under currently chosen category
+  const affectedProducts = useMemo(() => {
+    if (bulkCategory === 'ALL') {
+      return products
+    }
+    return products.filter((p) => p.category_id === bulkCategory)
+  }, [products, bulkCategory])
+
+  const parsedBulkValue = parseFloat(bulkValue)
+  const isValidBulkValue = !isNaN(parsedBulkValue) && parsedBulkValue !== 0
+
+  // Calculate live preview of old and new prices and validate non-positive prices
+  const previewData = useMemo(() => {
+    const items = affectedProducts.map((p) => {
+      const currentPrice = Number(p.price)
+      let newPrice: number
+      let diff: number
+      let isInvalid = false
+
+      if (isValidBulkValue) {
+        if (bulkMode === 'PERCENTAGE') {
+          newPrice = Math.round(currentPrice * (1 + parsedBulkValue / 100) * 100) / 100
+        } else {
+          newPrice = Math.round((currentPrice + parsedBulkValue) * 100) / 100
+        }
+        diff = Math.round((newPrice - currentPrice) * 100) / 100
+        isInvalid = newPrice <= 0
+      } else {
+        newPrice = currentPrice
+        diff = 0
+      }
+
+      return {
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        imageUrl: p.image_url,
+        currentPrice,
+        newPrice,
+        diff,
+        isInvalid,
+      }
+    })
+    const invalidItems = items.filter((it) => it.isInvalid)
+    return {
+      items,
+      hasInvalidPrice: invalidItems.length > 0,
+      invalidItems,
+    }
+  }, [affectedProducts, bulkMode, parsedBulkValue, isValidBulkValue])
+
+  // Handle Bulk Price Update Submission
+  const handleBulkPriceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBulkError(null)
+
+    if (affectedProducts.length === 0) {
+      setBulkError('No eligible products found for the selected category.')
+      return
+    }
+
+    const val = parseFloat(bulkValue)
+    if (isNaN(val) || val === 0) {
+      setBulkError('Please enter a non-zero adjustment amount.')
+      return
+    }
+
+    if (previewData.hasInvalidPrice) {
+      const sample = previewData.invalidItems[0]
+      setBulkError(
+        `Price adjustment results in invalid price (<= ₹0) for "${sample.name}". Prices must remain at least ₹0.01.`
+      )
+      return
+    }
+
+    if (!isConfirmingBulk) {
+      setIsConfirmingBulk(true)
+      return
+    }
+
+    setIsBulkUpdating(true)
+    try {
+      const res = await bulkUpdateProductPrices({
+        category_id: bulkCategory === 'ALL' ? undefined : bulkCategory,
+        percentage_change: bulkMode === 'PERCENTAGE' ? val : undefined,
+        fixed_change: bulkMode === 'FIXED' ? val : undefined,
+      })
+      showSuccess(res.message || `Updated prices for ${res.updated_count} products.`)
+      setIsBulkPriceModalOpen(false)
+      setIsConfirmingBulk(false)
+      setBulkValue('')
+      if (onRefreshProducts) {
+        await onRefreshProducts()
+      }
+    } catch (err) {
+      setBulkError(err instanceof Error ? err.message : 'Failed to update prices.')
+      setIsConfirmingBulk(false)
+    } finally {
+      setIsBulkUpdating(false)
+    }
+  }
 
   const handleOpenVariantsModal = async (product: SellerProduct) => {
     setManagingVariantProduct(product)
@@ -200,6 +531,7 @@ export function SellerProductsTab({
   const addNameId = useId()
   const addCategoryId = useId()
   const addPriceId = useId()
+  const addCostPriceId = useId()
   const addStockId = useId()
   const addSkuId = useId()
   const addImageId = useId()
@@ -209,6 +541,7 @@ export function SellerProductsTab({
   const editNameId = useId()
   const editCategoryId = useId()
   const editPriceId = useId()
+  const editCostPriceId = useId()
   const editStockId = useId()
   const editSkuId = useId()
   const editImageId = useId()
@@ -246,6 +579,7 @@ export function SellerProductsTab({
     setFormName('')
     setFormDesc('')
     setFormPrice('')
+    setFormCostPrice('')
     setFormCategory(categories[0]?.id || 1)
     setFormSku('')
     setFormImage('')
@@ -261,6 +595,7 @@ export function SellerProductsTab({
     setFormName(product.name)
     setFormDesc(product.description || '')
     setFormPrice(String(product.price))
+    setFormCostPrice(product.cost_price !== undefined && product.cost_price !== null ? String(product.cost_price) : '')
     setFormCategory(product.category_id)
     setFormSku(product.sku || '')
     setFormImage(product.image_url || '')
@@ -283,6 +618,11 @@ export function SellerProductsTab({
       setFormError('Price must be a positive number greater than 0.')
       return
     }
+    const costNum = formCostPrice ? parseFloat(formCostPrice) : undefined
+    if (costNum !== undefined && (isNaN(costNum) || costNum < 0)) {
+      setFormError('Cost price cannot be negative.')
+      return
+    }
     const stockNum = parseInt(formStock, 10)
     if (isNaN(stockNum) || stockNum < 0) {
       setFormError('Stock quantity cannot be negative.')
@@ -299,6 +639,7 @@ export function SellerProductsTab({
         name: formName.trim(),
         description: formDesc.trim() || undefined,
         price: priceNum,
+        cost_price: costNum,
         category_id: formCategory,
         sku: formSku.trim() || undefined,
         image_url: formImage.trim() || undefined,
@@ -327,6 +668,11 @@ export function SellerProductsTab({
       setFormError('Price must be greater than 0.')
       return
     }
+    const costNum = formCostPrice ? parseFloat(formCostPrice) : null
+    if (costNum !== null && (isNaN(costNum) || costNum < 0)) {
+      setFormError('Cost price cannot be negative.')
+      return
+    }
     const stockNum = parseInt(formStock, 10)
     if (isNaN(stockNum) || stockNum < 0) {
       setFormError('Stock quantity cannot be negative.')
@@ -343,6 +689,7 @@ export function SellerProductsTab({
         name: formName.trim(),
         description: formDesc.trim() || undefined,
         price: priceNum,
+        cost_price: costNum,
         category_id: formCategory,
         sku: formSku.trim() || undefined,
         image_url: formImage.trim() || undefined,
@@ -359,30 +706,42 @@ export function SellerProductsTab({
 
   const handleToggleActive = async (product: SellerProduct) => {
     if (!product.is_active && product.moderation_status === 'SUSPENDED') {
-      alert(`Cannot activate listing: This product was suspended by administrators.${product.moderation_reason ? ` Reason: ${product.moderation_reason}` : ''}`)
+      showError(`Cannot activate listing: This product was suspended by administrators.${product.moderation_reason ? ` Reason: ${product.moderation_reason}` : ''}`)
       return
     }
     await onUpdateProduct(product.id, { is_active: !product.is_active })
   }
 
-  // Filter products locally for instantaneous responsiveness
-  const filteredProducts = products.filter((p) => {
-    if (selectedCategory !== 'ALL' && p.category_id !== selectedCategory) {
-      return false
-    }
-    if (statusFilter === 'ACTIVE' && !p.is_active) return false
-    if (statusFilter === 'INACTIVE' && p.is_active) return false
-    if (searchTerm.trim()) {
-      const q = searchTerm.toLowerCase()
-      const matchesName = p.name.toLowerCase().includes(q)
-      const matchesSku = p.sku ? p.sku.toLowerCase().includes(q) : false
-      if (!matchesName && !matchesSku) return false
-    }
-    return true
-  })
+  // Filter products locally for instantaneous responsiveness when onProductsQuery is not provided
+  const filteredProducts = useMemo(() => {
+    if (onProductsQuery) return products
+    return products.filter((p) => {
+      if (selectedCategory !== 'ALL' && p.category_id !== selectedCategory) {
+        return false
+      }
+      if (statusFilter === 'ACTIVE' && !p.is_active) return false
+      if (statusFilter === 'INACTIVE' && p.is_active) return false
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase()
+        const matchesName = p.name.toLowerCase().includes(q)
+        const matchesSku = p.sku ? p.sku.toLowerCase().includes(q) : false
+        const matchesDesc = p.description ? p.description.toLowerCase().includes(q) : false
+        const matchesCat = p.category_name ? p.category_name.toLowerCase().includes(q) : false
+        if (!matchesName && !matchesSku && !matchesDesc && !matchesCat) return false
+      }
+      return true
+    })
+  }, [onProductsQuery, products, selectedCategory, statusFilter, searchTerm])
+
+  const totalCount = onProductsQuery ? (totalProducts ?? products.length) : filteredProducts.length
 
   return (
     <div className="seller-products">
+      <SellerNotification
+        message={notification?.message}
+        type={notification?.type}
+        onClose={clearNotification}
+      />
       {/* Action / Filter Bar */}
       <div className="seller-card">
         <div className="seller-filter-bar">
@@ -397,7 +756,10 @@ export function SellerProductsTab({
                 type="text"
                 placeholder="Search products by title or SKU..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value)
+                  setCurrentPage(1)
+                }}
               />
             </div>
 
@@ -405,7 +767,10 @@ export function SellerProductsTab({
             <select
               className="seller-form-select"
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))}
+              onChange={(e) => {
+                setSelectedCategory(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+                setCurrentPage(1)
+              }}
               style={{ padding: '0.42rem 0.8rem', fontSize: '0.8rem' }}
             >
               <option value="ALL">All Categories</option>
@@ -415,27 +780,36 @@ export function SellerProductsTab({
             </select>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
             {/* Status Pills */}
             <div className="seller-filter-tabs">
               <button
                 type="button"
                 className={`seller-filter-tab ${statusFilter === 'ALL' ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter('ALL')}
+                onClick={() => {
+                  setStatusFilter('ALL')
+                  setCurrentPage(1)
+                }}
               >
                 All
               </button>
               <button
                 type="button"
                 className={`seller-filter-tab ${statusFilter === 'ACTIVE' ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter('ACTIVE')}
+                onClick={() => {
+                  setStatusFilter('ACTIVE')
+                  setCurrentPage(1)
+                }}
               >
                 Active
               </button>
               <button
                 type="button"
                 className={`seller-filter-tab ${statusFilter === 'INACTIVE' ? 'is-active' : ''}`}
-                onClick={() => setStatusFilter('INACTIVE')}
+                onClick={() => {
+                  setStatusFilter('INACTIVE')
+                  setCurrentPage(1)
+                }}
               >
                 Inactive
               </button>
@@ -443,8 +817,29 @@ export function SellerProductsTab({
 
             <button
               type="button"
+              className="seller-btn-secondary"
+              onClick={() => setIsBulkPriceModalOpen(true)}
+              title="Bulk update prices by percentage or fixed amount"
+              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+            >
+              Bulk Price
+            </button>
+
+            <button
+              type="button"
+              className="seller-btn-secondary"
+              onClick={() => setIsCsvModalOpen(true)}
+              title="Import products via CSV"
+              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
+            >
+              Import CSV
+            </button>
+
+            <button
+              type="button"
               className="seller-btn-primary"
               onClick={handleOpenAddModal}
+              style={{ fontSize: '0.8rem', padding: '0.45rem 0.85rem' }}
             >
               <span>+</span> Add Product
             </button>
@@ -507,7 +902,16 @@ export function SellerProductsTab({
                           <img
                             src={resolveImageUrl(p.image_url)}
                             alt={p.name}
-                            style={{ width: '40px', height: '40px', borderRadius: '6px', objectFit: 'cover' }}
+                            onClick={() => setZoomedImage({ url: resolveImageUrl(p.image_url), name: p.name })}
+                            title="Click to zoom image"
+                            style={{
+                              width: '40px',
+                              height: '40px',
+                              borderRadius: '6px',
+                              objectFit: 'cover',
+                              cursor: 'pointer',
+                              border: '1px solid var(--border-subtle, rgba(0,0,0,0.1))',
+                            }}
                             onError={(e) => {
                               (e.target as HTMLElement).style.display = 'none'
                             }}
@@ -549,9 +953,8 @@ export function SellerProductsTab({
                     <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>{formatPrice(p.price)}</td>
                     <td>
                       <span
-                        className={`status-pill ${
-                          p.stock_quantity === 0 ? 'danger' : p.stock_quantity <= 5 ? 'warning' : 'neutral'
-                        }`}
+                        className={`status-pill ${p.stock_quantity === 0 ? 'danger' : p.stock_quantity <= 5 ? 'warning' : 'neutral'
+                          }`}
                       >
                         {p.stock_quantity} in stock
                       </span>
@@ -617,6 +1020,21 @@ export function SellerProductsTab({
               </tbody>
             </table>
           </div>
+        )}
+
+        {totalCount > 0 && (
+          <SellerPagination
+            currentPage={currentPage}
+            totalCount={totalCount}
+            pageSize={pageSize}
+            onPageChange={(page) => setCurrentPage(page)}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize)
+              setCurrentPage(1)
+            }}
+            pageSizeOptions={[10, 25, 50]}
+            itemLabel="products"
+          />
         )}
       </div>
 
@@ -689,6 +1107,20 @@ export function SellerProductsTab({
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                   <div className="seller-form-group">
+                    <label htmlFor={addCostPriceId} className="seller-form-label">Cost Price (₹ INR)</label>
+                    <input
+                      id={addCostPriceId}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="seller-form-input"
+                      placeholder="Optional cost price"
+                      value={formCostPrice}
+                      onChange={(e) => setFormCostPrice(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="seller-form-group">
                     <label htmlFor={addStockId} className="seller-form-label">Initial Stock *</label>
                     <input
                       id={addStockId}
@@ -701,18 +1133,18 @@ export function SellerProductsTab({
                       required
                     />
                   </div>
+                </div>
 
-                  <div className="seller-form-group">
-                    <label htmlFor={addSkuId} className="seller-form-label">SKU (Stock Identifier)</label>
-                    <input
-                      id={addSkuId}
-                      type="text"
-                      className="seller-form-input"
-                      placeholder="ART-VASE-01"
-                      value={formSku}
-                      onChange={(e) => setFormSku(e.target.value)}
-                    />
-                  </div>
+                <div className="seller-form-group">
+                  <label htmlFor={addSkuId} className="seller-form-label">SKU (Stock Identifier)</label>
+                  <input
+                    id={addSkuId}
+                    type="text"
+                    className="seller-form-input"
+                    placeholder="ART-VASE-01"
+                    value={formSku}
+                    onChange={(e) => setFormSku(e.target.value)}
+                  />
                 </div>
 
                 <div className="seller-form-group">
@@ -836,7 +1268,7 @@ export function SellerProductsTab({
         <div className="seller-modal-overlay">
           <div className="seller-modal-dialog">
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Edit Product #{editingProduct.id}</h3>
+              <h3 className="seller-modal-title">Edit Product {editingProduct.id}</h3>
               <button
                 type="button"
                 className="seller-modal-close"
@@ -898,6 +1330,20 @@ export function SellerProductsTab({
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                   <div className="seller-form-group">
+                    <label htmlFor={editCostPriceId} className="seller-form-label">Cost Price (₹ INR)</label>
+                    <input
+                      id={editCostPriceId}
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="seller-form-input"
+                      placeholder="Optional cost price"
+                      value={formCostPrice}
+                      onChange={(e) => setFormCostPrice(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="seller-form-group">
                     <label htmlFor={editStockId} className="seller-form-label">Stock Quantity *</label>
                     <input
                       id={editStockId}
@@ -909,17 +1355,17 @@ export function SellerProductsTab({
                       required
                     />
                   </div>
+                </div>
 
-                  <div className="seller-form-group">
-                    <label htmlFor={editSkuId} className="seller-form-label">SKU</label>
-                    <input
-                      id={editSkuId}
-                      type="text"
-                      className="seller-form-input"
-                      value={formSku}
-                      onChange={(e) => setFormSku(e.target.value)}
-                    />
-                  </div>
+                <div className="seller-form-group">
+                  <label htmlFor={editSkuId} className="seller-form-label">SKU</label>
+                  <input
+                    id={editSkuId}
+                    type="text"
+                    className="seller-form-input"
+                    value={formSku}
+                    onChange={(e) => setFormSku(e.target.value)}
+                  />
                 </div>
 
                 <div className="seller-form-group">
@@ -968,7 +1414,7 @@ export function SellerProductsTab({
                         <polyline points="17 8 12 3 7 8" />
                         <line x1="12" y1="3" x2="12" y2="15" />
                       </svg>
-                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image File' : 'Upload Image File'}
+                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image' : 'Upload Image'}
                     </label>
                     <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>JPG, PNG, WebP, GIF (Max 5MB)</span>
                   </div>
@@ -1010,7 +1456,7 @@ export function SellerProductsTab({
                     onChange={(e) => setFormIsActive(e.target.checked)}
                   />
                   <label htmlFor={editActiveId} style={{ fontSize: '0.84rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
-                    Active (visible in marketplace)
+                    Active on storefront
                   </label>
                 </div>
               </div>
@@ -1029,7 +1475,7 @@ export function SellerProductsTab({
                   className="seller-btn-primary"
                   disabled={isSubmitting}
                 >
-                  {isSubmitting ? 'Saving...' : 'Save Changes'}
+                  {isSubmitting ? 'Saving Changes...' : 'Save Changes'}
                 </button>
               </div>
             </form>
@@ -1243,6 +1689,672 @@ export function SellerProductsTab({
                 type="button"
                 className="seller-btn-secondary"
                 onClick={() => setManagingVariantProduct(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Zoom Modal */}
+      {zoomedImage && (
+        <div
+          className="seller-modal-overlay"
+          onClick={() => setZoomedImage(null)}
+          style={{ zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.75)' }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              maxWidth: '90vw',
+              maxHeight: '90vh',
+              backgroundColor: 'var(--bg-surface, #ffffff)',
+              borderRadius: '12px',
+              overflow: 'hidden',
+              boxShadow: 'var(--shadow-xl, 0 20px 25px -5px rgba(0,0,0,0.3))',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.85rem 1.25rem', borderBottom: '1px solid var(--border-subtle)' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-primary)' }}>
+                {zoomedImage.name}
+              </div>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setZoomedImage(null)}
+                style={{ fontSize: '1.25rem', lineHeight: 1, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}
+              >
+                &times;
+              </button>
+            </div>
+            <div style={{ padding: '1rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <img
+                src={zoomedImage.url}
+                alt={zoomedImage.name}
+                style={{ maxWidth: '80vw', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk Price Update Modal */}
+      {isBulkPriceModalOpen && (
+        <div
+          className="seller-modal-overlay"
+          onClick={() => {
+            if (!isBulkUpdating) {
+              setIsBulkPriceModalOpen(false)
+              setIsConfirmingBulk(false)
+            }
+          }}
+        >
+          <div
+            className="seller-modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxWidth: '515px',
+              width: '100%',
+              backgroundColor: '#FFFFFF',
+              borderRadius: '12px',
+              padding: '1.5rem',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
+              display: 'flex',
+              flexDirection: 'column',
+              boxSizing: 'border-box',
+              border: 'none',
+            }}
+          >
+            {/* Header matching reference screenshot */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '1.25rem',
+              }}
+            >
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: '1.15rem',
+                  fontWeight: 700,
+                  color: '#0F172A',
+                  letterSpacing: '-0.01em',
+                }}
+              >
+                {isConfirmingBulk ? 'Confirm Price Changes' : 'Bulk Price Update'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isBulkUpdating) {
+                    setIsBulkPriceModalOpen(false)
+                    setIsConfirmingBulk(false)
+                  }
+                }}
+                disabled={isBulkUpdating}
+                aria-label="Close modal"
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#94A3B8',
+                  fontSize: '1.15rem',
+                  lineHeight: 1,
+                  cursor: 'pointer',
+                  padding: '0.2rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleBulkPriceSubmit} style={{ display: 'flex', flexDirection: 'column' }}>
+              {bulkError && (
+                <div
+                  style={{
+                    padding: '0.5rem 0.75rem',
+                    backgroundColor: '#FEF2F2',
+                    color: '#EF4444',
+                    borderRadius: '6px',
+                    fontSize: '0.75rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  {bulkError}
+                </div>
+              )}
+
+              {isConfirmingBulk ? (
+                /* Confirmation Step */
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  <div
+                    style={{
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '8px',
+                      backgroundColor: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '0.8rem',
+                      lineHeight: 1.45,
+                      color: '#334155',
+                      marginBottom: '1rem',
+                    }}
+                  >
+                    You are about to update prices for <strong>{affectedProducts.length}</strong> product
+                    {affectedProducts.length !== 1 ? 's' : ''} in{' '}
+                    <strong>
+                      {bulkCategory === 'ALL'
+                        ? 'All Categories'
+                        : sellerCategories.find((c) => c.id === bulkCategory)?.name || 'Selected Category'}
+                    </strong>{' '}
+                    by{' '}
+                    <strong style={{ color: parsedBulkValue > 0 ? '#10B981' : '#EF4444' }}>
+                      {parsedBulkValue > 0 ? `+${parsedBulkValue}` : parsedBulkValue}
+                      {bulkMode === 'PERCENTAGE' ? '%' : ' ₹'}
+                    </strong>
+                    . All changes will be executed in a single atomic database transaction.
+                  </div>
+
+                  <div
+                    style={{
+                      backgroundColor: '#F4F3EE',
+                      borderRadius: '8px',
+                      padding: '0.75rem 0.9rem',
+                      marginBottom: '1.25rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: '#334155',
+                        marginBottom: '0.45rem',
+                      }}
+                    >
+                      Price Preview ({previewData.items.length} product{previewData.items.length !== 1 ? 's' : ''} eligible):
+                    </div>
+                    <div
+                      style={{
+                        maxHeight: '130px',
+                        overflowY: 'auto',
+                        paddingRight: '0.25rem',
+                      }}
+                    >
+                      {previewData.items.map((item) => (
+                        <div
+                          key={item.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            padding: '0.22rem 0',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: '240px',
+                              color: '#334155',
+                            }}
+                            title={item.name}
+                          >
+                            {item.name}
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+                            <span style={{ textDecoration: 'line-through', color: '#94A3B8', fontSize: '0.75rem' }}>
+                              {formatPrice(item.currentPrice)}
+                            </span>
+                            <span
+                              style={{
+                                fontWeight: 700,
+                                color: item.isInvalid ? '#EF4444' : '#0F172A',
+                                fontSize: '0.78rem',
+                              }}
+                            >
+                              {formatPrice(item.newPrice)}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Confirmation Footer */}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.65rem' }}>
+                    <button
+                      type="button"
+                      style={{
+                        padding: '0.45rem 1.15rem',
+                        fontSize: '0.8125rem',
+                        fontWeight: 500,
+                        color: '#334155',
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setIsConfirmingBulk(false)}
+                      disabled={isBulkUpdating}
+                    >
+                      &larr; Back to Edit
+                    </button>
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '0.45rem 1.15rem',
+                        fontSize: '0.8125rem',
+                        fontWeight: 500,
+                        color: '#FFFFFF',
+                        backgroundColor: '#0F172A',
+                        border: 'none',
+                        borderRadius: '6px',
+                        cursor: isBulkUpdating ? 'not-allowed' : 'pointer',
+                      }}
+                      disabled={isBulkUpdating}
+                    >
+                      {isBulkUpdating ? 'Updating Prices...' : 'Confirm & Apply Updates'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Configuration Form matching screenshot */
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {/* 1. Target Category */}
+                  <div style={{ marginBottom: '1rem' }}>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        color: '#1E293B',
+                        marginBottom: '0.35rem',
+                      }}
+                    >
+                      Target Category
+                    </label>
+                    <select
+                      style={{
+                        width: '100%',
+                        height: '38px',
+                        padding: '0 0.75rem',
+                        fontSize: '0.875rem',
+                        color: '#1E293B',
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #E2E8F0',
+                        borderRadius: '8px',
+                        outline: 'none',
+                        cursor: 'pointer',
+                        boxSizing: 'border-box',
+                      }}
+                      value={bulkCategory}
+                      onChange={(e) => {
+                        setBulkCategory(e.target.value === 'ALL' ? 'ALL' : Number(e.target.value))
+                        setBulkError(null)
+                      }}
+                    >
+                      <option value="ALL">All Categories ({products.length} products)</option>
+                      {sellerCategories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.count} product{c.count !== 1 ? 's' : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* 2. Adjustment Type */}
+                  <div style={{ marginBottom: '1rem' }}>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        color: '#1E293B',
+                        marginBottom: '0.35rem',
+                      }}
+                    >
+                      Adjustment Type
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                      <button
+                        type="button"
+                        style={{
+                          height: '36px',
+                          borderRadius: '6px',
+                          fontSize: '0.8125rem',
+                          fontWeight: bulkMode === 'PERCENTAGE' ? 600 : 500,
+                          backgroundColor: bulkMode === 'PERCENTAGE' ? '#0F172A' : '#FFFFFF',
+                          color: bulkMode === 'PERCENTAGE' ? '#FFFFFF' : '#334155',
+                          border: bulkMode === 'PERCENTAGE' ? '1px solid #0F172A' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                        onClick={() => {
+                          setBulkMode('PERCENTAGE')
+                          setBulkError(null)
+                        }}
+                      >
+                        Percentage (%)
+                      </button>
+                      <button
+                        type="button"
+                        style={{
+                          height: '36px',
+                          borderRadius: '6px',
+                          fontSize: '0.8125rem',
+                          fontWeight: bulkMode === 'FIXED' ? 600 : 500,
+                          backgroundColor: bulkMode === 'FIXED' ? '#0F172A' : '#FFFFFF',
+                          color: bulkMode === 'FIXED' ? '#FFFFFF' : '#334155',
+                          border: bulkMode === 'FIXED' ? '1px solid #0F172A' : '1px solid #E2E8F0',
+                          cursor: 'pointer',
+                          transition: 'all 0.15s ease',
+                        }}
+                        onClick={() => {
+                          setBulkMode('FIXED')
+                          setBulkError(null)
+                        }}
+                      >
+                        Fixed Amount (₹)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 3. Percentage Change (%) / Fixed Amount Change (₹) */}
+                  <div style={{ marginBottom: '1rem' }}>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.8125rem',
+                        fontWeight: 600,
+                        color: '#1E293B',
+                        marginBottom: '0.35rem',
+                      }}
+                    >
+                      {bulkMode === 'PERCENTAGE' ? 'Percentage Change (%)' : 'Fixed Amount Change (₹)'}
+                    </label>
+                    <input
+                      type="number"
+                      step={bulkMode === 'PERCENTAGE' ? '0.1' : '1'}
+                      style={{
+                        width: '100%',
+                        height: '38px',
+                        padding: '0 0.75rem',
+                        fontSize: '0.875rem',
+                        color: '#1E293B',
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #E2E8F0',
+                        borderRadius: '8px',
+                        outline: 'none',
+                        boxSizing: 'border-box',
+                      }}
+                      placeholder={
+                        bulkMode === 'PERCENTAGE'
+                          ? 'e.g. 5'
+                          : 'e.g. 50'
+                      }
+                      value={bulkValue}
+                      onChange={(e) => {
+                        setBulkValue(e.target.value)
+                        setBulkError(null)
+                      }}
+                      required
+                    />
+                    <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '0.35rem' }}>
+                      Enter positive numbers to increase prices, or negative numbers to discount prices.
+                    </div>
+                  </div>
+
+                  {/* Invalid Price Warning */}
+                  {previewData.hasInvalidPrice && (
+                    <div
+                      style={{
+                        padding: '0.5rem 0.75rem',
+                        backgroundColor: '#FEF2F2',
+                        color: '#EF4444',
+                        borderRadius: '6px',
+                        fontSize: '0.75rem',
+                        lineHeight: 1.4,
+                        marginBottom: '0.75rem',
+                      }}
+                    >
+                      ⚠️ Cannot apply: Resulting price for {previewData.invalidItems.length} product(s) would be ₹0.00
+                      or negative (e.g. "{previewData.invalidItems[0].name}" would become{' '}
+                      {formatPrice(previewData.invalidItems[0].newPrice)}). All prices must remain at least ₹0.01.
+                    </div>
+                  )}
+
+                  {/* 4. Contained Price Preview panel matching reference screenshot */}
+                  <div
+                    style={{
+                      backgroundColor: '#F4F3EE',
+                      borderRadius: '8px',
+                      padding: '0.75rem 0.9rem',
+                      marginBottom: '1.25rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: '#334155',
+                        marginBottom: '0.45rem',
+                      }}
+                    >
+                      Price Preview ({affectedProducts.length} product{affectedProducts.length !== 1 ? 's' : ''} eligible):
+                    </div>
+
+                    {affectedProducts.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '1rem',
+                          textAlign: 'center',
+                          color: '#94A3B8',
+                          fontSize: '0.78rem',
+                        }}
+                      >
+                        No products found in this category.
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          maxHeight: '130px',
+                          overflowY: 'auto',
+                          paddingRight: '0.25rem',
+                        }}
+                      >
+                        {previewData.items.map((item) => (
+                          <div
+                            key={item.id}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              padding: '0.22rem 0',
+                              fontSize: '0.78rem',
+                            }}
+                          >
+                            <span
+                              style={{
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                maxWidth: '240px',
+                                color: '#334155',
+                              }}
+                              title={item.name}
+                            >
+                              {item.name}
+                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+                              <span
+                                style={{
+                                  textDecoration: 'line-through',
+                                  color: '#94A3B8',
+                                  fontSize: '0.75rem',
+                                }}
+                              >
+                                {formatPrice(item.currentPrice)}
+                              </span>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  color: item.isInvalid ? '#EF4444' : '#0F172A',
+                                  fontSize: '0.78rem',
+                                }}
+                              >
+                                {isValidBulkValue ? formatPrice(item.newPrice) : formatPrice(item.currentPrice)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 5. Compact Footer with Cancel and Apply Price Changes buttons */}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '0.65rem' }}>
+                    <button
+                      type="button"
+                      style={{
+                        padding: '0.45rem 1.15rem',
+                        fontSize: '0.8125rem',
+                        fontWeight: 500,
+                        color: '#334155',
+                        backgroundColor: '#FFFFFF',
+                        border: '1px solid #CBD5E1',
+                        borderRadius: '6px',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        setIsBulkPriceModalOpen(false)
+                        setIsConfirmingBulk(false)
+                      }}
+                      disabled={isBulkUpdating}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      style={{
+                        padding: '0.45rem 1.15rem',
+                        fontSize: '0.8125rem',
+                        fontWeight: 500,
+                        color: '#FFFFFF',
+                        backgroundColor: '#0F172A',
+                        border: 'none',
+                        borderRadius: '6px',
+                        cursor:
+                          isBulkUpdating ||
+                          !isValidBulkValue ||
+                          previewData.hasInvalidPrice ||
+                          affectedProducts.length === 0
+                            ? 'not-allowed'
+                            : 'pointer',
+                        opacity:
+                          isBulkUpdating ||
+                          !isValidBulkValue ||
+                          previewData.hasInvalidPrice ||
+                          affectedProducts.length === 0
+                            ? 0.6
+                            : 1,
+                      }}
+                      disabled={
+                        isBulkUpdating ||
+                        !isValidBulkValue ||
+                        previewData.hasInvalidPrice ||
+                        affectedProducts.length === 0
+                      }
+                    >
+                      {isBulkUpdating ? 'Applying...' : 'Apply Price Changes'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* CSV Bulk Import Modal */}
+      {isCsvModalOpen && (
+        <div className="seller-modal-overlay" onClick={() => setIsCsvModalOpen(false)}>
+          <div
+            className="seller-modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '520px' }}
+          >
+            <div className="seller-modal-header">
+              <h3 className="seller-modal-title">Bulk Import Products (CSV)</h3>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setIsCsvModalOpen(false)}
+              >
+                &times;
+              </button>
+            </div>
+            <div className="seller-modal-body">
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '1rem' }}>
+                Upload a standard CSV file to rapidly list multiple catalog items. Download our pre-formatted template to ensure compatibility.
+              </p>
+
+              <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                <button
+                  type="button"
+                  className="seller-btn-secondary seller-btn-sm"
+                  onClick={handleDownloadCsvTemplate}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Download CSV Template
+                </button>
+              </div>
+
+              <div className="seller-form-group">
+                <label className="seller-form-label">Select CSV File</label>
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="seller-form-input"
+                  onChange={handleCsvFileSelected}
+                  disabled={isCsvImporting}
+                  style={{ padding: '0.5rem' }}
+                />
+              </div>
+
+              {isCsvImporting && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.75rem', backgroundColor: 'var(--bg-muted)', borderRadius: '6px' }}>
+                  <div className="seller-spinner" style={{ width: '18px', height: '18px' }} />
+                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Parsing and importing products into your catalog...</span>
+                </div>
+              )}
+
+              {csvFeedback && (
+                <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: 'var(--bg-surface-hover)', borderRadius: '6px', fontSize: '0.78rem', color: 'var(--text-secondary)', whiteSpace: 'pre-line', border: '1px solid var(--border-subtle)' }}>
+                  {csvFeedback}
+                </div>
+              )}
+            </div>
+
+            <div className="seller-modal-footer">
+              <button
+                type="button"
+                className="seller-btn-secondary"
+                onClick={() => setIsCsvModalOpen(false)}
+                disabled={isCsvImporting}
               >
                 Close
               </button>

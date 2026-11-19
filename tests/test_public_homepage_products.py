@@ -219,7 +219,7 @@ def run_tests():
         print("[PASS] Criterion 6: Image paths stored as /uploads/products/... and resolved via static mount")
 
         # ---------------------------------------------------------------------
-        # Criterion 8: Out of stock availability flag
+        # Criterion 8: Sold-out items stay off public discovery surfaces.
         # ---------------------------------------------------------------------
         zero_stock_prod = Product(
             seller_id=seller_approved.id,
@@ -237,10 +237,12 @@ def run_tests():
 
         res_check_zero = client.get(f"/api/products?search={suffix}")
         zero_matching = [p for p in res_check_zero.json()["products"] if p["id"] == zero_stock_prod.id]
-        assert len(zero_matching) == 1
-        assert zero_matching[0]["is_in_stock"] is False
-        assert zero_matching[0]["availability_status"] == "OUT_OF_STOCK"
-        print("[PASS] Criterion 8: Out of stock products accurately report is_in_stock=False and OUT_OF_STOCK status")
+        assert zero_matching == []
+        detail_res = client.get(f"/api/products/{zero_stock_prod.id}")
+        assert detail_res.status_code == 200
+        assert detail_res.json()["is_in_stock"] is False
+        assert detail_res.json()["availability_status"] == "OUT_OF_STOCK"
+        print("[PASS] Criterion 8: Sold-out items are excluded from catalog results and remain accurately labeled on direct detail pages")
 
         print("===========================================================================")
         print("ALL 8 VERIFICATION CRITERIA PASSED SUCCESSFULLY!")

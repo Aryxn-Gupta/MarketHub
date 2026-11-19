@@ -1,27 +1,40 @@
-import { useState, useId, useMemo } from 'react'
+import { useState, useEffect, useId, useMemo } from 'react'
 import type { SellerRefundItem, RefundReviewPayload } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { SellerPagination } from './SellerPagination'
 import { formatPrice } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 
 interface SellerRefundsTabProps {
   refunds: SellerRefundItem[]
+  totalRefunds?: number
   isLoading: boolean
   error: string | null
   onReviewRefund: (refundId: number, payload: RefundReviewPayload) => Promise<void>
+  onRefundsQuery?: (page: number, pageSize: number, status?: string) => Promise<void>
 }
 
 export function SellerRefundsTab({
   refunds,
+  totalRefunds,
   isLoading,
   error,
   onReviewRefund,
+  onRefundsQuery,
 }: SellerRefundsTabProps) {
   const [statusFilter, setStatusFilter] = useState<string>('ALL')
   const [currentPage, setCurrentPage] = useState(1)
-  const pageSize = 10
+  const [pageSize, setPageSize] = useState(10)
   const [reviewingItem, setReviewingItem] = useState<SellerRefundItem | null>(null)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
+
+  // Trigger server-side query when statusFilter, currentPage, or pageSize changes
+  useEffect(() => {
+    if (onRefundsQuery) {
+      void onRefundsQuery(currentPage, pageSize, statusFilter)
+    }
+  }, [onRefundsQuery, currentPage, pageSize, statusFilter])
 
   // Review form states
   const [targetStatus, setTargetStatus] = useState<'APPROVED' | 'REJECTED'>('APPROVED')
@@ -32,6 +45,21 @@ export function SellerRefundsTab({
   // Accessible unique IDs for form elements
   const statusSelectId = useId()
   const notesTextareaId = useId()
+
+  // Escape key handler for refund modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && reviewingItem && !isSubmitting) {
+        setReviewingItem(null)
+      }
+    }
+    if (reviewingItem) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [reviewingItem, isSubmitting])
 
   const handleOpenReview = (item: SellerRefundItem) => {
     setReviewingItem(item)
@@ -48,14 +76,17 @@ export function SellerRefundsTab({
     setIsSubmitting(true)
 
     try {
+      const recNote = `[Recommendation: ${targetStatus}] ${notes.trim()}`.trim()
       await onReviewRefund(reviewingItem.id, {
-        status: targetStatus,
-        notes: notes.trim() || undefined,
+        notes: recNote,
       })
-      showSuccess(`Refund claim #${reviewingItem.id} marked as ${targetStatus}.`)
+      showSuccess(`Refund recommendation recorded for claim #${reviewingItem.id}.`)
       setReviewingItem(null)
+      if (onRefundsQuery) {
+        await onRefundsQuery(currentPage, pageSize, statusFilter)
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to update refund status.'
+      const msg = err instanceof Error ? err.message : 'Failed to record refund recommendation.'
       setModalError(msg)
       showError(msg)
     } finally {
@@ -64,17 +95,19 @@ export function SellerRefundsTab({
   }
 
   const filteredRefunds = useMemo(() => {
+    if (onRefundsQuery) return refunds
     return refunds.filter((r) => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false
       return true
     })
-  }, [refunds, statusFilter])
+  }, [onRefundsQuery, refunds, statusFilter])
 
-  const totalPages = Math.ceil(filteredRefunds.length / pageSize) || 1
+  const totalCount = onRefundsQuery ? (totalRefunds ?? refunds.length) : filteredRefunds.length
   const pagedRefunds = useMemo(() => {
+    if (onRefundsQuery) return refunds
     const startIndex = (currentPage - 1) * pageSize
     return filteredRefunds.slice(startIndex, startIndex + pageSize)
-  }, [filteredRefunds, currentPage, pageSize])
+  }, [onRefundsQuery, refunds, filteredRefunds, currentPage, pageSize])
 
   return (
     <div className="seller-refunds">
@@ -87,7 +120,7 @@ export function SellerRefundsTab({
         {/* Filter Bar */}
         <div className="seller-filter-bar">
           <div className="seller-card-title">
-            Refund Requests ({refunds.length})
+            Refund Requests ({totalCount})
           </div>
 
           <div className="seller-filter-tabs">
@@ -136,7 +169,7 @@ export function SellerRefundsTab({
             <table className="seller-table">
               <thead>
                 <tr>
-                  <th>Refund #</th>
+                  <th>Refund ID</th>
                   <th>Order &amp; Product</th>
                   <th>Refund Amount</th>
                   <th>Customer Reason</th>
@@ -149,15 +182,15 @@ export function SellerRefundsTab({
                 {pagedRefunds.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Refund #{item.id}</div>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Refund {item.id}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        {item.created_at ? new Date(item.created_at).toLocaleDateString() : '—'}
+                        {item.created_at ? formatDate(item.created_at) : '—'}
                       </div>
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{item.product_name}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        Order #{item.order_id} &bull; Customer: {item.customer_name}
+                        Order {item.order_id} &bull; Customer: {item.customer_name}
                       </div>
                     </td>
                     <td style={{ fontWeight: 800, color: 'var(--status-warning-text, #FBBF24)', fontSize: '0.92rem' }}>
@@ -207,47 +240,19 @@ export function SellerRefundsTab({
             </table>
           </div>
 
-          {totalPages > 1 && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '1rem',
-                marginTop: '1.25rem',
-                paddingTop: '1rem',
-                borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
+          {totalCount > 0 && (
+            <SellerPagination
+              currentPage={currentPage}
+              totalCount={totalCount}
+              pageSize={pageSize}
+              onPageChange={(page) => setCurrentPage(page)}
+              onPageSizeChange={(newSize) => {
+                setPageSize(newSize)
+                setCurrentPage(1)
               }}
-            >
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                {Math.min(currentPage * pageSize, filteredRefunds.length)} of {filteredRefunds.length} refund claims
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-                >
-                  Previous
-                </button>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, padding: '0 0.4rem' }}>
-                  Page {currentPage} of {totalPages}
-                </span>
-                <button
-                  type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+              pageSizeOptions={[10, 25, 50]}
+              itemLabel="refund claims"
+            />
           )}
           </>
         )}
@@ -258,7 +263,7 @@ export function SellerRefundsTab({
         <div className="seller-modal-overlay">
           <div className="seller-modal-dialog">
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Refund Decision: Claim #{reviewingItem.id}</h3>
+              <h3 className="seller-modal-title">Refund Decision: Claim {reviewingItem.id}</h3>
               <button
                 type="button"
                 className="seller-modal-close"
@@ -279,7 +284,7 @@ export function SellerRefundsTab({
                 <div style={{ padding: '0.85rem', backgroundColor: 'var(--bg-muted)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Claim Details</div>
                   <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem' }}>
-                    Order #{reviewingItem.order_id} &bull; {reviewingItem.product_name}
+                    Order {reviewingItem.order_id} &bull; {reviewingItem.product_name}
                   </div>
                   <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--color-primary-dark)', marginTop: '0.3rem' }}>
                     Claim Amount: {formatPrice(reviewingItem.amount)}
@@ -290,15 +295,15 @@ export function SellerRefundsTab({
                 </div>
 
                 <div className="seller-form-group">
-                  <label htmlFor={statusSelectId} className="seller-form-label">Decision Status *</label>
+                  <label htmlFor={statusSelectId} className="seller-form-label">Merchant Recommendation *</label>
                   <select
                     id={statusSelectId}
                     className="seller-form-select"
                     value={targetStatus}
                     onChange={(e) => setTargetStatus(e.target.value as 'APPROVED' | 'REJECTED')}
                   >
-                    <option value="APPROVED">Approve Refund (not yet transferred)</option>
-                    <option value="REJECTED">Reject Refund</option>
+                    <option value="APPROVED">Recommend Approval (Awaiting Admin Transfer)</option>
+                    <option value="REJECTED">Recommend Rejection</option>
                   </select>
                 </div>
 

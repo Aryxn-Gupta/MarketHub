@@ -1,27 +1,47 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import type { CustomerReviewItem } from '../../types/seller'
 import { replyToSellerReview } from '../../services/sellerService'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { formatDate } from '../../utils/date'
 
 interface SellerReviewsTabProps {
   reviews?: CustomerReviewItem[]
+  totalReviews?: number
   shopName?: string
   isLoading?: boolean
   onReplyReview?: (reviewId: number, response: string) => Promise<boolean>
+  onReviewsQuery?: (page: number, rating?: number | 'ALL', search?: string) => Promise<void>
 }
 
 export function SellerReviewsTab({
   reviews = [],
+  totalReviews,
   shopName,
   isLoading = false,
   onReplyReview,
+  onReviewsQuery,
 }: SellerReviewsTabProps) {
   const [ratingFilter, setRatingFilter] = useState<number | 'ALL'>('ALL')
+  const [onlyNeedsResponse, setOnlyNeedsResponse] = useState(false)
   const [sortBy, setSortBy] = useState<'NEWEST' | 'HIGHEST' | 'LOWEST'>('NEWEST')
   const [searchTerm, setSearchTerm] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 8
+
+  const needsResponseCount = useMemo(
+    () => reviews.filter((r) => !r.seller_response || !r.seller_response.trim()).length,
+    [reviews]
+  )
+
+  // Trigger server-side query on page, rating filter, or search changes
+  useEffect(() => {
+    if (!onReviewsQuery) return
+    const timer = window.setTimeout(() => {
+      void onReviewsQuery(currentPage, ratingFilter, searchTerm)
+    }, searchTerm ? 250 : 0)
+    return () => window.clearTimeout(timer)
+  }, [currentPage, ratingFilter, searchTerm, onReviewsQuery])
 
   // Reply modal state
   const [replyingReview, setReplyingReview] = useState<CustomerReviewItem | null>(null)
@@ -61,8 +81,12 @@ export function SellerReviewsTab({
 
   // Filter and sort reviews
   const filteredReviews = useMemo(() => {
+    if (onReviewsQuery) return reviews
     return reviews
       .filter((review) => {
+        if (onlyNeedsResponse && (review.seller_response && review.seller_response.trim())) {
+          return false
+        }
         if (ratingFilter !== 'ALL' && Math.round(review.rating) !== ratingFilter) {
           return false
         }
@@ -86,13 +110,16 @@ export function SellerReviewsTab({
         const dateB = new Date(b.created_at).getTime() || 0
         return dateB - dateA
       })
-  }, [reviews, ratingFilter, sortBy, searchTerm])
+  }, [reviews, ratingFilter, onlyNeedsResponse, sortBy, searchTerm, onReviewsQuery])
 
-  const totalPages = Math.ceil(filteredReviews.length / pageSize) || 1
-  const pagedReviews = useMemo(() => {
+  const isServerPaged = Boolean(onReviewsQuery)
+  const totalRecords = isServerPaged ? (totalReviews ?? reviews.length) : filteredReviews.length
+  const totalPages = Math.ceil(totalRecords / pageSize) || 1
+  const displayedReviews = useMemo(() => {
+    if (isServerPaged) return reviews
     const startIndex = (currentPage - 1) * pageSize
     return filteredReviews.slice(startIndex, startIndex + pageSize)
-  }, [filteredReviews, currentPage, pageSize])
+  }, [isServerPaged, reviews, filteredReviews, currentPage, pageSize])
 
   const handleOpenReplyModal = (review: CustomerReviewItem) => {
     setReplyingReview(review)
@@ -119,6 +146,9 @@ export function SellerReviewsTab({
       }
       showSuccess('Your merchant response has been published successfully.')
       handleCloseReplyModal()
+      if (onReviewsQuery) {
+        await onReviewsQuery(currentPage, ratingFilter, searchTerm)
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to publish response'
       showError(msg)
@@ -315,19 +345,53 @@ export function SellerReviewsTab({
             <div className="seller-filter-tabs">
               <button
                 type="button"
-                className={`seller-tab-btn ${ratingFilter === 'ALL' ? 'is-active' : ''}`}
+                className={`seller-tab-btn ${ratingFilter === 'ALL' && !onlyNeedsResponse ? 'is-active' : ''}`}
                 onClick={() => {
                   setRatingFilter('ALL')
+                  setOnlyNeedsResponse(false)
                   setCurrentPage(1)
                 }}
               >
                 All
               </button>
+              <button
+                type="button"
+                className={`seller-tab-btn ${onlyNeedsResponse ? 'is-active' : ''}`}
+                onClick={() => {
+                  setOnlyNeedsResponse(!onlyNeedsResponse)
+                  setCurrentPage(1)
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  fontWeight: 600,
+                  ...(needsResponseCount > 0 && !onlyNeedsResponse
+                    ? { color: 'var(--status-warning-text, #D97706)' }
+                    : {}),
+                }}
+              >
+                <span>⚡ Needs Response</span>
+                {needsResponseCount > 0 && (
+                  <span
+                    style={{
+                      backgroundColor: onlyNeedsResponse ? 'var(--text-primary)' : 'var(--status-warning-bg, #FEF3C7)',
+                      color: onlyNeedsResponse ? 'var(--bg-surface)' : 'var(--status-warning-text, #B45309)',
+                      padding: '0.1rem 0.45rem',
+                      borderRadius: '999px',
+                      fontSize: '0.72rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {needsResponseCount}
+                  </span>
+                )}
+              </button>
               {[5, 4, 3, 2, 1].map((r) => (
                 <button
                   key={r}
                   type="button"
-                  className={`seller-tab-btn ${ratingFilter === r ? 'is-active' : ''}`}
+                  className={`seller-tab-btn ${ratingFilter === r && !onlyNeedsResponse ? 'is-active' : ''}`}
                   onClick={() => {
                     setRatingFilter(r)
                     setCurrentPage(1)
@@ -367,7 +431,7 @@ export function SellerReviewsTab({
             <div className="seller-spinner" style={{ margin: '0 auto 1rem' }} />
             <p style={{ color: 'var(--text-muted)' }}>Loading reviews...</p>
           </div>
-        ) : filteredReviews.length === 0 ? (
+        ) : displayedReviews.length === 0 ? (
           <div
             style={{
               padding: '3.5rem 1.5rem',
@@ -405,7 +469,7 @@ export function SellerReviewsTab({
                 margin: '0 0 0.5rem',
               }}
             >
-              {reviews.length === 0
+              {totalRecords === 0 && ratingFilter === 'ALL' && !searchTerm
                 ? 'No Customer Reviews Yet'
                 : 'No reviews match your filter criteria'}
             </h3>
@@ -418,7 +482,7 @@ export function SellerReviewsTab({
                 margin: '0 0 1.25rem',
               }}
             >
-              {reviews.length === 0
+              {totalRecords === 0 && ratingFilter === 'ALL' && !searchTerm
                 ? 'Once verified customers complete purchases and leave feedback on your boutique products, their verified reviews, ratings, and customer comments will appear here.'
                 : 'Try adjusting your search keyword or clearing rating filters to see more customer reviews.'}
             </p>
@@ -456,7 +520,7 @@ export function SellerReviewsTab({
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-            {pagedReviews.map((review) => (
+            {displayedReviews.map((review) => (
               <div
                 key={review.id}
                 style={{
@@ -527,7 +591,7 @@ export function SellerReviewsTab({
                       ))}
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                      {review.created_at ? new Date(review.created_at).toLocaleDateString() : 'Recent'}
+                      {review.created_at ? formatDate(review.created_at) : 'Recent'}
                     </div>
                   </div>
                 </div>
@@ -580,7 +644,7 @@ export function SellerReviewsTab({
                       <span>Seller Response:</span>
                       {review.seller_response_at && (
                         <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400 }}>
-                          {new Date(review.seller_response_at).toLocaleDateString()}
+                          {formatDate(review.seller_response_at)}
                         </span>
                       )}
                     </div>
@@ -625,14 +689,14 @@ export function SellerReviewsTab({
                 }}
               >
                 <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                  Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                  {Math.min(currentPage * pageSize, filteredReviews.length)} of {filteredReviews.length} reviews
+                  Showing {(currentPage - 1) * pageSize + (totalRecords > 0 ? 1 : 0)} to{' '}
+                  {Math.min(currentPage * pageSize, totalRecords)} of {totalRecords} reviews
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                   <button
                     type="button"
                     className="seller-btn-secondary"
-                    disabled={currentPage <= 1}
+                    disabled={currentPage <= 1 || isLoading}
                     onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                     style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                   >
@@ -644,7 +708,7 @@ export function SellerReviewsTab({
                   <button
                     type="button"
                     className="seller-btn-secondary"
-                    disabled={currentPage >= totalPages}
+                    disabled={currentPage >= totalPages || isLoading}
                     onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                     style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                   >

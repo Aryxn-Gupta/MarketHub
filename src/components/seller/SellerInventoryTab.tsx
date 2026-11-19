@@ -1,30 +1,40 @@
-import { useState, useId, useMemo } from 'react'
+import React, { useState, useId, useMemo, useEffect } from 'react'
 import type {
   InventoryItem,
   InventoryAdjustmentItem,
   InventoryAdjustmentPayload,
+  SellerInventoryResponse,
 } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 import { formatPrice } from '../../utils/currency'
+import { formatDateTime } from '../../utils/date'
+import { SellerInventoryForecasting } from './SellerInventoryForecasting'
 
 interface SellerInventoryTabProps {
   inventory: InventoryItem[]
+  inventoryMeta: SellerInventoryResponse | null
   adjustments: InventoryAdjustmentItem[]
   isLoading: boolean
   error: string | null
+  targetFilter?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null
   onAdjustStock: (productId: number, payload: InventoryAdjustmentPayload) => Promise<void>
+  onInventoryQuery: (page: number, search: string, stockStatus: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK') => Promise<void>
 }
 
 export function SellerInventoryTab({
   inventory,
+  inventoryMeta,
   adjustments,
   isLoading,
   error,
+  targetFilter: initialTargetFilter,
   onAdjustStock,
+  onInventoryQuery,
 }: SellerInventoryTabProps) {
+  const [subTab, setSubTab] = useState<'stock' | 'forecast'>('stock')
   const [searchTerm, setSearchTerm] = useState('')
-  const [filterMode, setFilterMode] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'>('ALL')
+  const [filterMode, setFilterMode] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'>(initialTargetFilter || 'ALL')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
   const [adjustingItem, setAdjustingItem] = useState<InventoryItem | null>(null)
@@ -33,6 +43,23 @@ export function SellerInventoryTab({
   const historyPageSize = 8
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
+  // Sync with external target filter navigation during render
+  const [prevTargetFilter, setPrevTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(initialTargetFilter || null)
+  if (initialTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(initialTargetFilter || null)
+    if (initialTargetFilter) {
+      setFilterMode(initialTargetFilter)
+      setCurrentPage(1)
+    }
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void onInventoryQuery(currentPage, searchTerm, filterMode)
+    }, searchTerm ? 250 : 0)
+    return () => window.clearTimeout(timer)
+  }, [currentPage, searchTerm, filterMode, onInventoryQuery])
+
   // Adjustment modal form states
   const [adjustType, setAdjustType] = useState<'ADD' | 'REMOVE'>('ADD')
   const [adjustQty, setAdjustQty] = useState('5')
@@ -40,6 +67,21 @@ export function SellerInventoryTab({
   const [adjustNotes, setAdjustNotes] = useState('')
   const [modalError, setModalError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // Escape key handler for adjustment modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && adjustingItem && !isSubmitting) {
+        setAdjustingItem(null)
+      }
+    }
+    if (adjustingItem) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [adjustingItem, isSubmitting])
 
   // Accessible unique IDs for form elements
   const qtyInputId = useId()
@@ -100,10 +142,10 @@ export function SellerInventoryTab({
   }
 
   // Summary counts
-  const totalItems = inventory.length
-  const lowStockItems = inventory.filter((i) => i.is_low_stock).length
-  const outOfStockItems = inventory.filter((i) => i.is_out_of_stock).length
-  
+  const totalItems = inventoryMeta?.total !== undefined ? inventoryMeta.total : inventory.length
+  const lowStockItems = inventoryMeta?.low_stock_total !== undefined ? inventoryMeta.low_stock_total : inventory.filter((i) => i.is_low_stock).length
+  const outOfStockItems = inventoryMeta?.out_of_stock_total !== undefined ? inventoryMeta.out_of_stock_total : inventory.filter((i) => i.is_out_of_stock).length
+
   // Filtered list
   const filteredList = useMemo(() => {
     return inventory.filter((item) => {
@@ -119,11 +161,10 @@ export function SellerInventoryTab({
     })
   }, [inventory, filterMode, searchTerm])
 
-  const totalPages = Math.ceil(filteredList.length / pageSize) || 1
+  const totalPages = Math.ceil(totalItems / pageSize) || 1
   const pagedInventory = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize
-    return filteredList.slice(startIndex, startIndex + pageSize)
-  }, [filteredList, currentPage, pageSize])
+    return filteredList
+  }, [filteredList])
 
   const historyTotalPages = Math.ceil(adjustments.length / historyPageSize) || 1
   const pagedAdjustments = useMemo(() => {
@@ -138,196 +179,229 @@ export function SellerInventoryTab({
         type={notification?.type}
         onClose={clearNotification}
       />
-      {/* Action / Filter Bar */}
-      <div className="seller-card">
-        <div className="seller-filter-bar">
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div className="seller-search-box">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Search inventory by title or SKU..."
-                value={searchTerm}
-                onChange={(e) => {
-                  setSearchTerm(e.target.value)
-                  setCurrentPage(1)
-                }}
-              />
-            </div>
 
-            <div className="seller-filter-tabs">
-              <button
-                type="button"
-                className={`seller-filter-tab ${filterMode === 'ALL' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setFilterMode('ALL')
-                  setCurrentPage(1)
-                }}
-              >
-                All Items ({totalItems})
-              </button>
-              <button
-                type="button"
-                className={`seller-filter-tab ${filterMode === 'LOW_STOCK' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setFilterMode('LOW_STOCK')
-                  setCurrentPage(1)
-                }}
-              >
-                Low Stock ({lowStockItems})
-              </button>
-              <button
-                type="button"
-                className={`seller-filter-tab ${filterMode === 'OUT_OF_STOCK' ? 'is-active' : ''}`}
-                onClick={() => {
-                  setFilterMode('OUT_OF_STOCK')
-                  setCurrentPage(1)
-                }}
-              >
-                Out of Stock ({outOfStockItems})
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            className="seller-btn-secondary"
-            onClick={() => {
-              setIsViewingHistory(true)
-              setHistoryPage(1)
-            }}
-          >
-            Stock Change History ({adjustments.length})
-          </button>
-        </div>
-
-        {/* Inventory Table */}
-        {isLoading ? (
-          <div className="seller-loading-state">
-            <div className="seller-spinner" />
-            <p>Loading inventory levels...</p>
-          </div>
-        ) : error ? (
-          <div className="seller-empty-state">
-            <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
-          </div>
-        ) : filteredList.length === 0 ? (
-          <div className="seller-empty-state">
-            <p>No inventory records match your criteria.</p>
-          </div>
-        ) : (
-          <>
-            <div className="seller-table-container">
-            <table className="seller-table">
-              <thead>
-                <tr>
-                  <th>Product</th>
-                  <th>SKU</th>
-                  <th>Category</th>
-                  <th>Unit Price</th>
-                  <th>Current Stock</th>
-                  <th>Alert Status</th>
-                  <th style={{ textAlign: 'right' }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedInventory.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.name}</div>
-                      {Boolean(item.has_variants) && (
-                        <span className="status-pill neutral" style={{ fontSize: '0.68rem', padding: '0.1rem 0.4rem', marginTop: '0.2rem', display: 'inline-block' }}>
-                          {item.variants_count ? `${item.variants_count} variants` : 'Has variants'}
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{item.sku}</td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{item.category_name || 'N/A'}</td>
-                    <td style={{ color: 'var(--color-primary-dark)', fontWeight: 600 }}>{formatPrice(item.price)}</td>
-                    <td style={{ fontWeight: 800, fontSize: '0.92rem' }}>{item.stock_quantity}</td>
-                    <td>
-                      {item.is_out_of_stock ? (
-                        <span className="status-pill danger">Out of Stock</span>
-                      ) : item.is_low_stock ? (
-                        <span className="status-pill warning">Low Stock</span>
-                      ) : (
-                        <span className="status-pill success">Healthy</span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="seller-btn-primary seller-btn-sm"
-                        onClick={() => handleOpenAdjust(item)}
-                      >
-                        Adjust Stock
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {totalPages > 1 && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '1rem',
-                marginTop: '1.25rem',
-                paddingTop: '1rem',
-                borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
-              }}
-            >
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                {Math.min(currentPage * pageSize, filteredList.length)} of {filteredList.length} items
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-                >
-                  Previous
-                </button>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, padding: '0 0.4rem' }}>
-                  Page {currentPage} of {totalPages}
-                </span>
-                <button
-                  type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage >= totalPages}
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
-          </>
-        )}
+      {/* Subtab Navigation */}
+      <div className="seller-subtab-nav" style={{ marginBottom: '1.25rem' }}>
+        <button
+          type="button"
+          className={`seller-subtab-btn ${subTab === 'stock' ? 'is-active' : ''}`}
+          onClick={() => setSubTab('stock')}
+        >
+          Stock Levels
+        </button>
+        <button
+          type="button"
+          className={`seller-subtab-btn ${subTab === 'forecast' ? 'is-active' : ''}`}
+          onClick={() => setSubTab('forecast')}
+        >
+          AI Demand &amp; Stock Forecasting
+        </button>
       </div>
 
-      {/* Adjust Stock Modal */}
+      {subTab === 'forecast' ? (
+        <SellerInventoryForecasting />
+      ) : (
+        <div className="seller-card">
+          {/* Action / Filter Bar */}
+          <div className="seller-filter-bar">
+            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="seller-search-box">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <input
+                  type="text"
+                  placeholder="Search inventory by title or SKU..."
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value)
+                    setCurrentPage(1)
+                  }}
+                />
+              </div>
+
+              <div className="seller-filter-tabs">
+                <button
+                  type="button"
+                  className={`seller-filter-tab ${filterMode === 'ALL' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setFilterMode('ALL')
+                    setCurrentPage(1)
+                  }}
+                >
+                  All Items ({totalItems})
+                </button>
+                <button
+                  type="button"
+                  className={`seller-filter-tab ${filterMode === 'LOW_STOCK' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setFilterMode('LOW_STOCK')
+                    setCurrentPage(1)
+                  }}
+                >
+                  Low Stock ({lowStockItems})
+                </button>
+                <button
+                  type="button"
+                  className={`seller-filter-tab ${filterMode === 'OUT_OF_STOCK' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setFilterMode('OUT_OF_STOCK')
+                    setCurrentPage(1)
+                  }}
+                >
+                  Out of Stock ({outOfStockItems})
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="seller-btn-secondary"
+              onClick={() => {
+                setIsViewingHistory(true)
+                setHistoryPage(1)
+              }}
+            >
+              Audit History ({adjustments.length})
+            </button>
+          </div>
+
+          {/* Inventory Table */}
+          {isLoading ? (
+            <div className="seller-loading-state">
+              <div className="seller-spinner" />
+              <p>Loading inventory balances...</p>
+            </div>
+          ) : error ? (
+            <div className="seller-empty-state">
+              <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
+            </div>
+          ) : pagedInventory.length === 0 ? (
+            <div className="seller-empty-state">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="1.5">
+                <rect x="2" y="7" width="20" height="14" rx="2" ry="2" />
+                <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+              </svg>
+              <h3>No inventory items found</h3>
+              <p>
+                {inventory.length === 0
+                  ? 'No inventory tracked yet. Add products to begin monitoring stock levels.'
+                  : 'No items match your active search and filter criteria.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="seller-table-container">
+                <table className="seller-table">
+                  <thead>
+                    <tr>
+                      <th>Item &amp; Details</th>
+                      <th>SKU</th>
+                      <th>Current Stock</th>
+                      <th>Unit Price</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pagedInventory.map((item) => (
+                      <tr key={item.id}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.name}</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                            Category: {item.category_name || 'Unassigned'}
+                            {item.has_variants && ' • Multi-variant'}
+                          </div>
+                        </td>
+                        <td>
+                          <span style={{ fontFamily: 'monospace', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                            {item.sku || '—'}
+                          </span>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <span
+                              style={{
+                                fontSize: '1rem',
+                                fontWeight: 800,
+                                color: item.stock_quantity === 0
+                                  ? 'var(--status-danger-text, #EF4444)'
+                                  : item.stock_quantity <= 5
+                                  ? 'var(--status-warning-text, #F59E0B)'
+                                  : 'var(--text-primary)',
+                              }}
+                            >
+                              {item.stock_quantity}
+                            </span>
+                            <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>units</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span style={{ fontWeight: 600 }}>{formatPrice(item.price)}</span>
+                        </td>
+                        <td>
+                          <span
+                            className={`status-pill ${item.stock_quantity === 0 ? 'danger' : item.stock_quantity <= 5 ? 'warning' : 'success'}`}
+                          >
+                            {item.stock_quantity === 0 ? 'Out of Stock' : item.stock_quantity <= 5 ? 'Low Stock' : 'In Stock'}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="seller-btn-secondary seller-btn-sm"
+                            onClick={() => handleOpenAdjust(item)}
+                          >
+                            Adjust Stock
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="seller-pagination">
+                  <button
+                    type="button"
+                    className="seller-btn-secondary seller-btn-sm"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                  >
+                    Previous
+                  </button>
+                  <span className="seller-pagination-info">
+                    Page {currentPage} of {totalPages} ({totalItems} items)
+                  </span>
+                  <button
+                    type="button"
+                    className="seller-btn-secondary seller-btn-sm"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage === totalPages}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Stock Adjustment Modal */}
       {adjustingItem && (
         <div className="seller-modal-overlay">
           <div className="seller-modal-dialog">
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Adjust Stock: {adjustingItem.name}</h3>
+              <h3 className="seller-modal-title">Adjust Inventory: {adjustingItem.name}</h3>
               <button
                 type="button"
                 className="seller-modal-close"
                 onClick={() => setAdjustingItem(null)}
+                disabled={isSubmitting}
               >
                 &times;
               </button>
@@ -336,72 +410,46 @@ export function SellerInventoryTab({
             <form onSubmit={handleAdjustSubmit}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div className="seller-form-error" style={{ marginBottom: '1rem' }}>
                     {modalError}
                   </div>
                 )}
 
-                {adjustingItem.has_variants && (
-                  <div style={{ padding: '0.75rem', backgroundColor: 'var(--bg-surface-hover, #F8F9FA)', border: '1px solid var(--border-subtle, rgba(0,0,0,0.1))', borderRadius: '6px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>
-                    This product uses SKU variant inventory. Total stock ({adjustingItem.stock_quantity}) is synced automatically from its active variants. To modify variant stocks, please use the Variants action in the Products tab.
-                  </div>
-                )}
-
-                {/* Current Stock Preview Card */}
-                <div style={{ padding: '0.85rem', backgroundColor: 'var(--bg-muted)', borderRadius: '8px', border: '1px solid var(--border-subtle)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Current Stock</div>
-                    <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--text-primary)' }}>{adjustingItem.stock_quantity} units</div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>New Projected Stock</div>
-                    <div
-                      style={{
-                        fontSize: '1.4rem',
-                        fontWeight: 800,
-                        color:
-                          adjustingItem.stock_quantity + (adjustType === 'ADD' ? parseInt(adjustQty || '0', 10) : -parseInt(adjustQty || '0', 10)) < 0
-                            ? '#EF4444'
-                            : 'var(--color-primary-dark)',
-                      }}
-                    >
-                      {adjustingItem.stock_quantity + (adjustType === 'ADD' ? parseInt(adjustQty || '0', 10) : -parseInt(adjustQty || '0', 10))} units
-                    </div>
+                <div className="seller-form-group">
+                  <span className="seller-form-label">Current Balance</span>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                    {adjustingItem.stock_quantity} units
                   </div>
                 </div>
 
-                {/* Operation Toggle */}
                 <div className="seller-form-group">
                   <span className="seller-form-label">Adjustment Type</span>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                    <button
-                      type="button"
-                      className={`seller-filter-tab ${adjustType === 'ADD' ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setAdjustType('ADD')
-                        setAdjustReason('RESTOCK')
-                      }}
-                      style={{ padding: '0.6rem', textAlign: 'center' }}
-                    >
-                      + Add Stock (Restock)
-                    </button>
-                    <button
-                      type="button"
-                      className={`seller-filter-tab ${adjustType === 'REMOVE' ? 'is-active' : ''}`}
-                      onClick={() => {
-                        setAdjustType('REMOVE')
-                        setAdjustReason('DAMAGE')
-                      }}
-                      style={{ padding: '0.6rem', textAlign: 'center' }}
-                    >
-                      - Deduct Stock (Damage/Shrinkage)
-                    </button>
+                  <div style={{ display: 'flex', gap: '1rem', marginTop: '0.25rem' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.88rem' }}>
+                      <input
+                        type="radio"
+                        name="adjustType"
+                        value="ADD"
+                        checked={adjustType === 'ADD'}
+                        onChange={() => setAdjustType('ADD')}
+                      />
+                      Add Stock (Restock)
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.88rem' }}>
+                      <input
+                        type="radio"
+                        name="adjustType"
+                        value="REMOVE"
+                        checked={adjustType === 'REMOVE'}
+                        onChange={() => setAdjustType('REMOVE')}
+                      />
+                      Deduct Stock (Damage / Loss)
+                    </label>
                   </div>
                 </div>
 
-                {/* Quantity Input */}
                 <div className="seller-form-group">
-                  <label htmlFor={qtyInputId} className="seller-form-label">Quantity to {adjustType === 'ADD' ? 'Add' : 'Deduct'} *</label>
+                  <label htmlFor={qtyInputId} className="seller-form-label">Quantity</label>
                   <input
                     id={qtyInputId}
                     type="number"
@@ -413,39 +461,30 @@ export function SellerInventoryTab({
                   />
                 </div>
 
-                {/* Reason Selection */}
                 <div className="seller-form-group">
-                  <label htmlFor={reasonSelectId} className="seller-form-label">Reason Code *</label>
+                  <label htmlFor={reasonSelectId} className="seller-form-label">Reason</label>
                   <select
                     id={reasonSelectId}
                     className="seller-form-select"
                     value={adjustReason}
                     onChange={(e) => setAdjustReason(e.target.value)}
                   >
-                    {adjustType === 'ADD' ? (
-                      <>
-                        <option value="RESTOCK">Supplier Restock / New Delivery</option>
-                        <option value="AUDIT_CORRECTION">Inventory Audit Surplus</option>
-                        <option value="RETURN_RESTOCK">Customer Return Restocked</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="DAMAGE">Damaged / Defective Stock</option>
-                        <option value="EXPIRED">Expired / Obsolete Item</option>
-                        <option value="AUDIT_CORRECTION">Inventory Audit Shortage</option>
-                        <option value="SHRINKAGE">Lost / Unaccounted Shrinkage</option>
-                      </>
-                    )}
+                    <option value="RESTOCK">Supplier Restock</option>
+                    <option value="COUNT_CORRECTION">Cycle Count Correction</option>
+                    <option value="DAMAGE">Damaged Goods</option>
+                    <option value="RETURN">Customer Return Restock</option>
+                    <option value="INTERNAL_USE">Internal Use / Promotion</option>
+                    <option value="OTHER">Other</option>
                   </select>
                 </div>
 
-                {/* Audit Notes */}
                 <div className="seller-form-group">
-                  <label htmlFor={notesTextareaId} className="seller-form-label">Audit Notes (Optional)</label>
+                  <label htmlFor={notesTextareaId} className="seller-form-label">Notes (Optional)</label>
                   <textarea
                     id={notesTextareaId}
                     className="seller-form-textarea"
-                    placeholder="e.g. Batch #4092 received from artisan workshop..."
+                    rows={2}
+                    placeholder="Provide reference (e.g. PO #8928, damaged during transit)..."
                     value={adjustNotes}
                     onChange={(e) => setAdjustNotes(e.target.value)}
                   />
@@ -464,9 +503,9 @@ export function SellerInventoryTab({
                 <button
                   type="submit"
                   className="seller-btn-primary"
-                  disabled={isSubmitting || Boolean(adjustingItem.has_variants)}
+                  disabled={isSubmitting}
                 >
-                  {adjustingItem.has_variants ? 'Manage Variants in Products' : isSubmitting ? 'Recording...' : 'Confirm Stock Adjustment'}
+                  {isSubmitting ? 'Updating...' : 'Save Stock Adjustment'}
                 </button>
               </div>
             </form>
@@ -474,12 +513,12 @@ export function SellerInventoryTab({
         </div>
       )}
 
-      {/* Stock Change History Modal */}
+      {/* Audit History Modal */}
       {isViewingHistory && (
         <div className="seller-modal-overlay">
-          <div className="seller-modal-dialog" style={{ maxWidth: '680px' }}>
+          <div className="seller-modal-dialog" style={{ maxWidth: '780px' }}>
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Inventory Audit Trail</h3>
+              <h3 className="seller-modal-title">Inventory Adjustment History</h3>
               <button
                 type="button"
                 className="seller-modal-close"
@@ -489,88 +528,83 @@ export function SellerInventoryTab({
               </button>
             </div>
 
-            <div className="seller-modal-body" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+            <div className="seller-modal-body">
               {adjustments.length === 0 ? (
                 <div className="seller-empty-state">
-                  <p>No inventory adjustments recorded yet.</p>
+                  <p>No inventory adjustments logged yet.</p>
                 </div>
               ) : (
                 <>
                   <div className="seller-table-container">
-                  <table className="seller-table">
-                    <thead>
-                      <tr>
-                        <th>Product</th>
-                        <th>Delta</th>
-                        <th>Stock Transition</th>
-                        <th>Reason</th>
-                        <th>Date</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedAdjustments.map((log) => (
-                        <tr key={log.id}>
-                          <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{log.product_name || `Product #${log.product_id}`}</td>
-                          <td style={{ fontWeight: 800, color: log.change_quantity > 0 ? 'var(--status-success-text, #10B981)' : 'var(--status-danger-text, #F87171)' }}>
-                            {log.change_quantity > 0 ? `+${log.change_quantity}` : log.change_quantity}
-                          </td>
-                          <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                            {log.previous_stock} &rarr; <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{log.new_stock}</span>
-                          </td>
-                          <td>
-                            <span className="status-pill neutral">{log.reason}</span>
-                          </td>
-                          <td style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                            {log.created_at ? new Date(log.created_at).toLocaleDateString() : '—'}
-                          </td>
+                    <table className="seller-table">
+                      <thead>
+                        <tr>
+                          <th>Date &amp; Time</th>
+                          <th>Product</th>
+                          <th>Change</th>
+                          <th>Reason</th>
+                          <th>Notes</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {pagedAdjustments.map((adj) => (
+                          <tr key={adj.id}>
+                            <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                              {adj.created_at ? formatDateTime(adj.created_at) : 'N/A'}
+                            </td>
+                            <td>
+                              <div style={{ fontWeight: 600 }}>{adj.product_name}</div>
+                              {adj.sku && (
+                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{adj.sku}</div>
+                              )}
+                            </td>
+                            <td>
+                              <span
+                                style={{
+                                  fontWeight: 800,
+                                  color: adj.change_quantity > 0
+                                    ? 'var(--status-success-text, #10B981)'
+                                    : 'var(--status-danger-text, #EF4444)',
+                                }}
+                              >
+                                {adj.change_quantity > 0 ? `+${adj.change_quantity}` : adj.change_quantity}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="seller-pill-badge">{adj.reason}</span>
+                            </td>
+                            <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                              {adj.notes || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
 
-                {historyTotalPages > 1 && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '0.75rem',
-                      marginTop: '1rem',
-                      paddingTop: '0.75rem',
-                      borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
-                    }}
-                  >
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      Showing {(historyPage - 1) * historyPageSize + 1} to{' '}
-                      {Math.min(historyPage * historyPageSize, adjustments.length)} of {adjustments.length} logs
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  {historyTotalPages > 1 && (
+                    <div className="seller-pagination" style={{ marginTop: '1rem' }}>
                       <button
                         type="button"
-                        className="seller-btn-secondary"
-                        disabled={historyPage <= 1}
+                        className="seller-btn-secondary seller-btn-sm"
                         onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                        disabled={historyPage === 1}
                       >
                         Previous
                       </button>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>
-                        {historyPage} / {historyTotalPages}
+                      <span className="seller-pagination-info">
+                        Page {historyPage} of {historyTotalPages}
                       </span>
                       <button
                         type="button"
-                        className="seller-btn-secondary"
-                        disabled={historyPage >= historyTotalPages}
+                        className="seller-btn-secondary seller-btn-sm"
                         onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                        disabled={historyPage === historyTotalPages}
                       >
                         Next
                       </button>
                     </div>
-                  </div>
-                )}
+                  )}
                 </>
               )}
             </div>

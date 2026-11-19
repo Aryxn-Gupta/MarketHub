@@ -2,22 +2,11 @@ import { useState, useEffect, useCallback } from 'react'
 import type { AdminPlatformSettingItem } from '../../types/admin'
 import { getAdminPlatformSettings, updateAdminPlatformSetting } from '../../services/adminService'
 import { AdminNotification } from './AdminNotification'
+import { formatDateTime } from '../../utils/date'
 
 function formatDate(iso?: string | null): string {
   if (!iso) return 'Not yet updated'
-  try {
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return iso
-    return d.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 export function AdminSettingsTab() {
@@ -35,6 +24,23 @@ export function AdminSettingsTab() {
   // Confirmation Modal State
   const [pendingSave, setPendingSave] = useState<{ key: string; oldValue: string; newValue: string } | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+
+  // Escape key support to dismiss confirmation modal or cancel edit
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (pendingSave && !isSaving) {
+          setPendingSave(null)
+        } else if (editingKey) {
+          setEditingKey(null)
+          setEditValue('')
+          setEditError(null)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [pendingSave, isSaving, editingKey])
 
   const fetchSettings = useCallback(async () => {
     setIsLoading(true)
@@ -216,7 +222,7 @@ export function AdminSettingsTab() {
                       <td>
                         <code
                           style={{
-                            backgroundColor: 'var(--admin-bg-subtle, #F1F5F9)',
+                            backgroundColor: 'var(--bg-surface-hover)',
                             color: 'var(--text-primary)',
                             padding: '0.2rem 0.45rem',
                             borderRadius: '4px',
@@ -348,7 +354,7 @@ export function AdminSettingsTab() {
               padding: '1.5rem',
               boxShadow: 'var(--admin-shadow-lg, 0 20px 25px -5px rgba(0, 0, 0, 0.2))',
               borderRadius: '8px',
-              border: '1px solid var(--admin-border, #CBD5E1)',
+              border: '1px solid var(--border-subtle)',
             }}
             role="dialog"
             aria-modal="true"
@@ -366,8 +372,8 @@ export function AdminSettingsTab() {
             <div
               style={{
                 padding: '0.75rem 0.85rem',
-                backgroundColor: 'var(--admin-bg-subtle, #F1F5F9)',
-                border: '1px solid var(--admin-border, #E2E8F0)',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-subtle)',
                 borderRadius: '6px',
                 fontSize: '0.8rem',
                 color: 'var(--text-secondary)',

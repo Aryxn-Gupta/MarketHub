@@ -5,46 +5,15 @@ import type {
 } from '../../types/admin'
 import * as adminService from '../../services/adminService'
 import { AdminNotification } from './AdminNotification'
+import { formatDate, formatDateTime } from '../../utils/date'
+import { AdminDateFilter } from './AdminDateFilter'
 
-interface AdminQueriesTabProps {
+export interface AdminQueriesTabProps {
   onRefreshOverview?: () => void
+  initialStatus?: string
 }
 
-/**
- * Format ISO datetime string into readable date.
- */
-function formatDate(isoString?: string | null): string {
-  if (!isoString) return '—'
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })
-  } catch {
-    return '—'
-  }
-}
 
-/**
- * Format ISO datetime string into readable date and time.
- */
-function formatDateTime(isoString?: string | null): string {
-  if (!isoString) return '—'
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return '—'
-  }
-}
 
 /**
  * Helper to get user initials for avatar.
@@ -67,7 +36,7 @@ const STATUS_OPTIONS: { id: SupportTicketStatus; label: string }[] = [
 
 const PAGE_SIZE = 10
 
-export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
+export function AdminQueriesTab({ onRefreshOverview, initialStatus = 'ALL' }: AdminQueriesTabProps) {
   // Data State
   const [queries, setQueries] = useState<AdminSupportQueryItem[]>([])
   const [totalRecords, setTotalRecords] = useState(0)
@@ -76,26 +45,28 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
   const [refreshTrigger, setRefreshTrigger] = useState(0)
 
   // Filter, Search, Sort & Pagination State
-  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<string>(initialStatus)
   const [searchInput, setSearchInput] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest')
   const [currentPage, setCurrentPage] = useState(1)
 
   // Detail Modal State
   const [selectedQuery, setSelectedQuery] = useState<AdminSupportQueryItem | null>(null)
   const [isLoadingDetails, setIsLoadingDetails] = useState(false)
+  const [showUnsavedConfirm, setShowUnsavedConfirm] = useState(false)
 
   // Reply Section State
   const [replyText, setReplyText] = useState('')
-  const [replyStatusAction, setReplyStatusAction] = useState<string>('KEEP')
   const [isSendingReply, setIsSendingReply] = useState(false)
   const [replyError, setReplyError] = useState<string | null>(null)
   const [replySuccess, setReplySuccess] = useState<string | null>(null)
+  const [retryingReplyId, setRetryingReplyId] = useState<number | null>(null)
 
-  // Status & Internal Notes State
+  // Status State
   const [editStatus, setEditStatus] = useState<SupportTicketStatus>('OPEN')
-  const [editNotes, setEditNotes] = useState('')
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null)
@@ -124,11 +95,18 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     setStatusFilter('ALL')
     setSearchInput('')
     setDebouncedSearch('')
+    setStartDate('')
+    setEndDate('')
     setSortOrder('newest')
     setCurrentPage(1)
   }
 
-  const isFiltered = statusFilter !== 'ALL' || debouncedSearch !== '' || sortOrder !== 'newest'
+  const isFiltered =
+    statusFilter !== 'ALL' ||
+    debouncedSearch !== '' ||
+    sortOrder !== 'newest' ||
+    Boolean(startDate) ||
+    Boolean(endDate)
 
   // Fetch queries from API
   useEffect(() => {
@@ -136,7 +114,15 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     const offset = (currentPage - 1) * PAGE_SIZE
 
     adminService
-      .getAdminSupportQueries(statusFilter, debouncedSearch, sortOrder, PAGE_SIZE, offset)
+      .getAdminSupportQueries(
+        statusFilter,
+        debouncedSearch,
+        sortOrder,
+        PAGE_SIZE,
+        offset,
+        startDate || undefined,
+        endDate || undefined
+      )
       .then((data) => {
         if (isMounted) {
           setQueries(data.queries || [])
@@ -159,7 +145,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     return () => {
       isMounted = false
     }
-  }, [statusFilter, debouncedSearch, sortOrder, currentPage, refreshTrigger])
+  }, [statusFilter, debouncedSearch, sortOrder, currentPage, refreshTrigger, startDate, endDate])
 
   const handleManualRefresh = () => {
     setIsLoading(true)
@@ -175,9 +161,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
   const handleOpenDetail = useCallback(async (query: AdminSupportQueryItem) => {
     setSelectedQuery(query)
     setEditStatus((query.status as SupportTicketStatus) || 'OPEN')
-    setEditNotes(query.admin_notes || '')
     setReplyText('')
-    setReplyStatusAction('KEEP')
     setStatusError(null)
     setStatusSuccess(null)
     setReplyError(null)
@@ -188,7 +172,6 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
       const fullQuery = await adminService.getAdminSupportQuery(query.id)
       setSelectedQuery(fullQuery)
       setEditStatus((fullQuery.status as SupportTicketStatus) || 'OPEN')
-      setEditNotes(fullQuery.admin_notes || '')
     } catch {
       // Keep basic info if detail fetch fails
     } finally {
@@ -196,37 +179,46 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     }
   }, [])
 
-  const handleCloseDetail = useCallback(() => {
-    if (isUpdatingStatus || isSendingReply) return
-
-    const hasUnsavedReply = replyText.trim().length > 0
-    const hasUnsavedNotes = editNotes.trim() !== (selectedQuery?.admin_notes || '').trim()
-    const hasUnsavedStatus = editStatus !== selectedQuery?.status
-
-    if (hasUnsavedReply || hasUnsavedNotes || hasUnsavedStatus) {
-      if (!window.confirm('You have unsaved changes in this ticket. Are you sure you want to close?')) {
-        return
-      }
-    }
-
+  const handleForceCloseDetail = useCallback(() => {
     setSelectedQuery(null)
     setStatusError(null)
     setStatusSuccess(null)
     setReplyError(null)
     setReplySuccess(null)
     setReplyText('')
-  }, [isUpdatingStatus, isSendingReply, replyText, editNotes, editStatus, selectedQuery])
+    setShowUnsavedConfirm(false)
+  }, [])
 
-  // Escape key handler for modal
+  const handleCloseDetail = useCallback(() => {
+    if (isUpdatingStatus || isSendingReply) return
+
+    const hasUnsavedReply = replyText.trim().length > 0
+    const hasUnsavedStatus = editStatus !== selectedQuery?.status
+
+    if (hasUnsavedReply || hasUnsavedStatus) {
+      setShowUnsavedConfirm(true)
+      return
+    }
+
+    handleForceCloseDetail()
+  }, [isUpdatingStatus, isSendingReply, replyText, editStatus, selectedQuery, handleForceCloseDetail])
+
+  // Escape key handler for modal and confirmation dialog
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && selectedQuery && !isUpdatingStatus && !isSendingReply) {
-        handleCloseDetail()
+      if (e.key === 'Escape' && !isUpdatingStatus && !isSendingReply) {
+        if (showUnsavedConfirm) {
+          setShowUnsavedConfirm(false)
+        } else if (selectedQuery) {
+          handleCloseDetail()
+        }
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
+    if (selectedQuery || showUnsavedConfirm) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedQuery, isUpdatingStatus, isSendingReply, handleCloseDetail])
+  }, [selectedQuery, showUnsavedConfirm, isUpdatingStatus, isSendingReply, handleCloseDetail])
 
   // 1. Submit Customer Reply Handler
   const handleSendReply = async (e: React.FormEvent) => {
@@ -243,27 +235,21 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     setReplyError(null)
     setReplySuccess(null)
 
-    const targetStatus = replyStatusAction !== 'KEEP' ? replyStatusAction : undefined
-
     try {
       const newReply = await adminService.sendAdminSupportQueryReply(
         selectedQuery.id,
-        cleanReply,
-        targetStatus
+        cleanReply
       )
 
       const updatedReplies = [...(selectedQuery.replies || []), newReply]
-      const updatedStatus = (targetStatus as SupportTicketStatus) || selectedQuery.status
 
       const updatedQuery: AdminSupportQueryItem = {
         ...selectedQuery,
-        status: updatedStatus,
         replies: updatedReplies,
         updated_at: new Date().toISOString(),
       }
 
       setSelectedQuery(updatedQuery)
-      setEditStatus(updatedStatus)
       setReplyText('')
 
       // Update queries list
@@ -289,9 +275,50 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     }
   }
 
-  // 2. Submit Status & Internal Notes Handler
-  const handleSaveStatusUpdate = async (e: React.FormEvent) => {
-    e.preventDefault()
+  // 1b. Retry Customer Support Reply Notification Handler
+  const handleRetryReplyNotification = async (replyId: number) => {
+    if (!selectedQuery || retryingReplyId !== null) return
+    setRetryingReplyId(replyId)
+    setReplyError(null)
+    setReplySuccess(null)
+
+    try {
+      const res = await adminService.retrySupportReplyNotification(selectedQuery.id, replyId)
+      const updatedReplies = (selectedQuery.replies || []).map((r) =>
+        r.id === replyId
+          ? {
+              ...r,
+              delivery_status: res.delivery_status,
+              email_sent: res.email_sent,
+              delivery_error: res.delivery_error,
+            }
+          : r
+      )
+      const updatedQuery = {
+        ...selectedQuery,
+        replies: updatedReplies,
+      }
+      setSelectedQuery(updatedQuery)
+      setQueries((prev) => prev.map((q) => (q.id === updatedQuery.id ? updatedQuery : q)))
+
+      if (res.delivery_status === 'SENT' || res.email_sent) {
+        setReplySuccess(`Notification retry delivered successfully to ${selectedQuery.email}.`)
+      } else if (res.delivery_status === 'PENDING') {
+        setReplySuccess('Notification retry scheduled for background delivery.')
+      } else {
+        setReplyError(`Notification retry failed: ${res.message || res.delivery_error || 'SMTP delivery failure'}`)
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to retry reply notification.'
+      setReplyError(msg)
+    } finally {
+      setRetryingReplyId(null)
+    }
+  }
+
+  // 2. Submit Status Update Handler
+  const handleSaveStatusUpdate = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
     if (!selectedQuery || isUpdatingStatus) return
 
     setIsUpdatingStatus(true)
@@ -301,8 +328,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
     try {
       const updated = await adminService.updateAdminSupportQueryStatus(
         selectedQuery.id,
-        editStatus,
-        editNotes.trim() || undefined
+        editStatus
       )
 
       const fullUpdated: AdminSupportQueryItem = {
@@ -311,7 +337,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
       }
 
       setSelectedQuery(fullUpdated)
-      setStatusSuccess(`Ticket status updated to ${updated.status} and internal notes saved.`)
+      setStatusSuccess(`Ticket status updated to ${updated.status}.`)
 
       // Update in active queries list
       setQueries((prev) => prev.map((q) => (q.id === fullUpdated.id ? fullUpdated : q)))
@@ -329,6 +355,20 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
 
   return (
     <div className="admin-tab-container">
+      <AdminDateFilter
+        startDate={startDate}
+        endDate={endDate}
+        onDateRangeChange={(start, end) => {
+          setStartDate(start)
+          setEndDate(end)
+          setCurrentPage(1)
+        }}
+        isLoading={isLoading}
+        title="Customer Support Queries"
+        allowAll={true}
+        className="admin-queries-date-filter"
+      />
+
       {/* ---------------------------------------------------------------------- */}
       {/* TOOLBAR: STATUS TABS, SEARCH, SORTING, CLEAR FILTERS                   */}
       {/* ---------------------------------------------------------------------- */}
@@ -363,7 +403,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
               <input
                 type="text"
                 className="admin-search-input"
-                placeholder="Search name, email, subject, or #ID..."
+                placeholder="Search name, email, subject, or ID..."
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 aria-label="Search support queries"
@@ -453,7 +493,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
           <div className="admin-state-box">
             <div
               className="admin-state-icon"
-              style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #EF4444)' }}
+              style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text)' }}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="10" />
@@ -512,7 +552,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
           <div className="admin-state-box">
             <div
               className="admin-state-icon"
-              style={{ backgroundColor: 'var(--bg-muted, #F1F3F5)', color: 'var(--text-muted)' }}
+              style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-muted)' }}
             >
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -562,7 +602,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                       title="Click to view complete ticket details"
                     >
                       <td style={{ fontWeight: 800, color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                        #SQ-{q.id}
+                        {q.id}
                       </td>
 
                       <td>
@@ -677,7 +717,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                 >
                   <div className="admin-query-mobile-top">
                     <span style={{ fontWeight: 800, color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                      #SQ-{q.id}
+                      {q.id}
                     </span>
                     <span className={`admin-status-pill admin-status-${q.status}`}>
                       {q.status.replace('_', ' ')}
@@ -770,7 +810,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
                   <span className="admin-modal-badge" style={{ margin: 0 }}>
-                    Support Ticket #SQ-{selectedQuery.id}
+                    Support Ticket {selectedQuery.id}
                   </span>
                   <span className={`admin-status-pill admin-status-${selectedQuery.status}`}>
                     {selectedQuery.status.replace('_', ' ')}
@@ -825,7 +865,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                       </div>
                       <div>
                         <a
-                          href={`mailto:${selectedQuery.email}?subject=Re:%20[MarketHub%20Support%20#SQ-${selectedQuery.id}]%20${encodeURIComponent(selectedQuery.subject)}`}
+                          href={`mailto:${selectedQuery.email}?subject=Re:%20[MarketHub%20Support%20${selectedQuery.id}]%20${encodeURIComponent(selectedQuery.subject)}`}
                           style={{
                             color: 'var(--color-lime-text)',
                             textDecoration: 'underline',
@@ -843,7 +883,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                   <div style={{ marginTop: '0.4rem' }}>
                     {selectedQuery.user_id ? (
                       <span className="admin-query-member-badge">
-                        Registered Member (User ID #{selectedQuery.user_id})
+                        Registered Member (User ID {selectedQuery.user_id})
                       </span>
                     ) : (
                       <span className="admin-query-guest-badge">
@@ -914,15 +954,64 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                             </span>
                           </div>
 
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            {reply.email_sent ? (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            {reply.email_sent || reply.delivery_status === 'SENT' ? (
                               <span className="admin-query-badge-delivered">
                                 Delivered via Email
+                              </span>
+                            ) : reply.delivery_status === 'PENDING' ? (
+                              <span
+                                className="admin-query-badge-pending"
+                                style={{
+                                  backgroundColor: 'var(--status-warning-bg, rgba(245, 158, 11, 0.12))',
+                                  color: 'var(--status-warning-text)',
+                                  padding: '0.2rem 0.5rem',
+                                  borderRadius: '4px',
+                                  fontSize: '0.74rem',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                ⏳ Queued for Email
+                              </span>
+                            ) : reply.delivery_status === 'FAILED' ? (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                                <span
+                                  className="admin-query-badge-failed"
+                                  style={{
+                                    backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.12))',
+                                    color: 'var(--status-danger-text)',
+                                    padding: '0.2rem 0.5rem',
+                                    borderRadius: '4px',
+                                    fontSize: '0.74rem',
+                                    fontWeight: 600,
+                                  }}
+                                  title={reply.delivery_error || 'Email delivery failed'}
+                                >
+                                  ⚠️ Email Failed
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRetryReplyNotification(reply.id)}
+                                  disabled={retryingReplyId === reply.id}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: 'var(--status-success-text)',
+                                    fontSize: '0.72rem',
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline',
+                                    padding: 0,
+                                    fontWeight: 600,
+                                  }}
+                                  title="Retry email notification to customer"
+                                >
+                                  {retryingReplyId === reply.id ? 'Retrying...' : 'Retry Email'}
+                                </button>
                               </span>
                             ) : (
                               <span
                                 className="admin-query-badge-history"
-                                title="Saved to ticket history. SMTP was unconfigured at dispatch time."
+                                title={reply.delivery_error || 'Saved to ticket history. SMTP was unconfigured at dispatch time.'}
                               >
                                 Saved to History
                               </span>
@@ -1005,119 +1094,58 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '0.75rem',
+                      justifyContent: 'flex-end',
+                      gap: '0.5rem',
                     }}
                   >
-                    {/* Status on Reply Selector */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
-                      <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
-                        Update status on send:
-                      </span>
-                      <select
-                        className="admin-input"
-                        value={replyStatusAction}
-                        onChange={(e) => setReplyStatusAction(e.target.value)}
-                        disabled={isSendingReply}
-                        style={{ height: '34px', padding: '0.2rem 0.6rem', fontSize: '0.8rem', width: 'auto' }}
-                      >
-                        <option value="KEEP">Keep Current ({selectedQuery.status})</option>
-                        <option value="IN_PROGRESS">Set to IN_PROGRESS</option>
-                        <option value="RESOLVED">Set to RESOLVED</option>
-                        <option value="CLOSED">Set to CLOSED</option>
-                      </select>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      {replyText && (
-                        <button
-                          type="button"
-                          className="admin-btn-secondary"
-                          onClick={() => setReplyText('')}
-                          disabled={isSendingReply}
-                          style={{ height: '36px', padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
-                        >
-                          Clear
-                        </button>
-                      )}
-
+                    {replyText && (
                       <button
-                        type="submit"
-                        className="admin-btn-primary"
-                        disabled={!replyText.trim() || isSendingReply}
-                        style={{
-                          height: '36px',
-                          padding: '0.4rem 1.1rem',
-                          fontSize: '0.84rem',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '0.4rem',
-                        }}
+                        type="button"
+                        className="admin-btn-secondary"
+                        onClick={() => setReplyText('')}
+                        disabled={isSendingReply}
+                        style={{ height: '36px', padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
                       >
-                        {isSendingReply ? (
-                          <>
-                            <span className="admin-spinner" style={{ width: '13px', height: '13px' }} />
-                            <span>Sending Reply...</span>
-                          </>
-                        ) : (
-                          <>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <line x1="22" y1="2" x2="11" y2="13" />
-                              <polygon points="22 2 15 22 11 13 2 9 22 2" fill="currentColor" />
-                            </svg>
-                            <span>Send Customer Reply</span>
-                          </>
-                        )}
+                        Clear
                       </button>
-                    </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="admin-btn-primary"
+                      disabled={!replyText.trim() || isSendingReply}
+                      style={{
+                        height: '36px',
+                        padding: '0.4rem 1.1rem',
+                        fontSize: '0.84rem',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                      }}
+                    >
+                      {isSendingReply ? (
+                        <>
+                          <span className="admin-spinner" style={{ width: '13px', height: '13px' }} />
+                          <span>Sending Reply...</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <line x1="22" y1="2" x2="11" y2="13" />
+                            <polygon points="22 2 15 22 11 13 2 9 22 2" fill="currentColor" />
+                          </svg>
+                          <span>Send Customer Reply</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </form>
               </div>
 
-              {/* SECTION E: Internal Admin Notes & Status Controls */}
-              <div className="admin-query-notes-container">
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.45rem',
-                      fontWeight: 800,
-                      fontSize: '0.92rem',
-                      color: 'var(--text-primary)',
-                      marginBottom: '0.2rem',
-                    }}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-                      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                    <span>Internal Admin Notes &amp; Status (Private — Staff Only)</span>
-                  </div>
-                  <p className="admin-query-section-sub" style={{ margin: 0 }}>
-                    These records are strictly private to administrators and are never displayed to the customer.
-                  </p>
-                </div>
-
-                {/* Internal Notes & Status Notifications with 3s auto-dismiss & manual close */}
-                <AdminNotification
-                  message={statusError}
-                  type="error"
-                  onClose={() => setStatusError(null)}
-                  style={{ marginBottom: '0.85rem' }}
-                />
-
-                <AdminNotification
-                  message={statusSuccess}
-                  type="success"
-                  onClose={() => setStatusSuccess(null)}
-                  style={{ marginBottom: '0.85rem' }}
-                />
-
-                <form onSubmit={handleSaveStatusUpdate}>
-                  {/* Status Selection Buttons */}
-                  <div style={{ marginBottom: '1rem' }}>
+              {/* SECTION E: Ticket Status Controls */}
+              <div className="admin-card" style={{ padding: '1rem 1.25rem', marginTop: '0.5rem', background: 'var(--bg-card)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div>
                     <div
                       style={{
                         fontSize: '0.76rem',
@@ -1130,7 +1158,7 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                     >
                       Ticket Status
                     </div>
-                    <div className="admin-status-select-grid">
+                    <div className="admin-status-select-grid" style={{ marginBottom: 0 }}>
                       {STATUS_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
@@ -1139,65 +1167,55 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                           onClick={() => setEditStatus(opt.id)}
                           disabled={isUpdatingStatus}
                         >
-                          {editStatus === opt.id ? opt.label : opt.label}
+                          {opt.label}
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {/* Internal Notes Textarea */}
-                  <div style={{ marginBottom: '1.1rem' }}>
-                    <label
-                      htmlFor="query-internal-notes"
-                      style={{
-                        display: 'block',
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                        color: 'var(--text-muted)',
-                        marginBottom: '0.4rem',
-                      }}
-                    >
-                      Internal Notes
-                    </label>
-                    <textarea
-                      id="query-internal-notes"
-                      className="admin-input"
-                      rows={3}
-                      placeholder="Add private staff notes, investigation details, or resolution comments..."
-                      value={editNotes}
-                      onChange={(e) => setEditNotes(e.target.value)}
-                      disabled={isUpdatingStatus}
-                      style={{
-                        resize: 'vertical',
-                        minHeight: '90px',
-                        fontFamily: 'inherit',
-                        lineHeight: '1.5',
-                        padding: '0.75rem 0.9rem',
-                      }}
-                    />
-                  </div>
-
-                  {/* Prominent Save Ticket Changes Button */}
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                     <button
-                      type="submit"
+                      type="button"
                       className="admin-btn-primary"
-                      disabled={isUpdatingStatus}
-                      style={{ minWidth: '170px' }}
+                      onClick={() => handleSaveStatusUpdate()}
+                      disabled={isUpdatingStatus || editStatus === selectedQuery.status}
+                      style={{
+                        minWidth: '150px',
+                        height: '38px',
+                        padding: '0.45rem 1.2rem',
+                        fontSize: '0.84rem',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.4rem',
+                      }}
                     >
                       {isUpdatingStatus ? (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                        <>
                           <span className="admin-spinner" style={{ width: '13px', height: '13px' }} />
-                          <span>Saving Changes...</span>
-                        </span>
+                          <span>Updating...</span>
+                        </>
                       ) : (
-                        'Save Ticket Changes'
+                        'Update Status'
                       )}
                     </button>
                   </div>
-                </form>
+                </div>
+
+                {/* Status Notifications */}
+                <AdminNotification
+                  message={statusError}
+                  type="error"
+                  onClose={() => setStatusError(null)}
+                  style={{ marginTop: '0.75rem' }}
+                />
+
+                <AdminNotification
+                  message={statusSuccess}
+                  type="success"
+                  onClose={() => setStatusSuccess(null)}
+                  style={{ marginTop: '0.75rem' }}
+                />
               </div>
             </div>
 
@@ -1211,6 +1229,68 @@ export function AdminQueriesTab({ onRefreshOverview }: AdminQueriesTabProps) {
                 style={{ padding: '0.55rem 1.25rem' }}
               >
                 Close Window
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Confirmation Modal: Unsaved Changes */}
+      {showUnsavedConfirm && (
+        <div
+          className="admin-modal-overlay"
+          style={{ zIndex: 1200 }}
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowUnsavedConfirm(false)
+          }}
+        >
+          <div
+            className="admin-modal-card"
+            style={{
+              maxWidth: '460px',
+              width: '92%',
+              margin: 'auto',
+              padding: '1.5rem',
+              boxShadow: 'var(--admin-shadow-lg, 0 20px 25px -5px rgba(0, 0, 0, 0.2))',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-surface, var(--bg-secondary))',
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unsaved-changes-dialog-title"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h3 id="unsaved-changes-dialog-title" style={{ margin: 0, fontSize: '1.15rem', color: 'var(--status-warning-text)' }}>
+                Discard Unsaved Changes?
+              </h3>
+              <button
+                type="button"
+                className="admin-icon-btn"
+                onClick={() => setShowUnsavedConfirm(false)}
+                aria-label="Close dialog"
+              >
+                ✕
+              </button>
+            </div>
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 1.25rem 0' }}>
+              You have an unsaved reply message or status edit in ticket <strong>{selectedQuery?.id}</strong>. Are you sure you want to close without saving?
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => setShowUnsavedConfirm(false)}
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                className="admin-action-btn-reject"
+                onClick={handleForceCloseDetail}
+              >
+                Discard &amp; Close
               </button>
             </div>
           </div>

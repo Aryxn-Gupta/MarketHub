@@ -52,6 +52,7 @@ FILTERABLE_ATTRIBUTES: list[str] = [
     "price",
     "stock_quantity",
     "seller_id",
+    "is_in_stock",
 ]
 SORTABLE_ATTRIBUTES: list[str] = [
     "price",

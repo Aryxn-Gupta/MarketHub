@@ -1,0 +1,492 @@
+import { useState, useEffect, useCallback } from 'react'
+import * as adminService from '../../services/adminService'
+import { AdminNotification } from './AdminNotification'
+
+interface SellerNotificationItem {
+  application_id: number
+  user_id: number
+  applicant_name: string
+  applicant_email: string
+  shop_name: string | null
+  notification_type: string
+  delivery_status: string
+  delivery_error: string | null
+  last_attempt_at: string | null
+  notification_sent_at?: string | null
+  attempt_count: number
+  can_retry: boolean
+}
+
+interface SupportNotificationItem {
+  reply_id: number
+  query_id: number
+  recipient_name: string
+  recipient_email: string
+  ticket_subject: string
+  message_snippet: string
+  delivery_status: string
+  delivery_error: string | null
+  last_attempt_at: string | null
+  attempt_count: number
+  can_retry: boolean
+}
+
+interface FailedNotificationsData {
+  summary: {
+    total_failed_seller: number
+    total_pending_seller: number
+    total_failed_support: number
+    total_pending_support: number
+    total_issues: number
+  }
+  seller_notifications: SellerNotificationItem[]
+  support_notifications: SupportNotificationItem[]
+}
+
+interface AdminNotificationMonitoringProps {
+  onRefreshParent?: () => void
+}
+
+export function AdminNotificationMonitoring({ onRefreshParent }: AdminNotificationMonitoringProps) {
+  const [data, setData] = useState<FailedNotificationsData | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [fetchError, setFetchError] = useState<string | null>(null)
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'FAILED' | 'PENDING'>('ALL')
+  const [retryingKey, setRetryingKey] = useState<string | null>(null)
+  const [notice, setNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
+
+  const refresh = useCallback(async (filter: 'ALL' | 'FAILED' | 'PENDING') => {
+    setIsLoading(true)
+    setFetchError(null)
+    try {
+      const res = await adminService.getFailedNotifications(filter)
+      setData(res as unknown as FailedNotificationsData)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to retrieve notification records.'
+      setFetchError(msg)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let ignore = false
+    const load = async () => {
+      try {
+        const res = await adminService.getFailedNotifications(statusFilter)
+        if (!ignore) {
+          setData(res as unknown as FailedNotificationsData)
+        }
+      } catch (err) {
+        if (!ignore) {
+          const msg = err instanceof Error ? err.message : 'Failed to retrieve notification records.'
+          setFetchError(msg)
+        }
+      } finally {
+        if (!ignore) {
+          setIsLoading(false)
+        }
+      }
+    }
+    load()
+    return () => {
+      ignore = true
+    }
+  }, [statusFilter])
+
+  const handleRetrySeller = async (appId: number) => {
+    const key = `seller-${appId}`
+    if (retryingKey !== null) return
+    setRetryingKey(key)
+    setNotice(null)
+
+    try {
+      const res = await adminService.retryApplicationNotification(appId)
+      if (res.success || res.notification_status === 'SENT' || res.notification_status === 'PENDING') {
+        setNotice({
+          type: 'success',
+          message: res.message || `Application ${appId} notification retry dispatched successfully.`,
+        })
+      } else {
+        setNotice({
+          type: 'error',
+          message: res.message || res.notification_error || `Application ${appId} notification retry failed.`,
+        })
+      }
+      await refresh(statusFilter)
+      if (onRefreshParent) onRefreshParent()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Retry request failed.'
+      setNotice({ type: 'error', message: msg })
+    } finally {
+      setRetryingKey(null)
+    }
+  }
+
+  const handleRetrySupport = async (queryId: number, replyId: number) => {
+    const key = `support-${replyId}`
+    if (retryingKey !== null) return
+    setRetryingKey(key)
+    setNotice(null)
+
+    try {
+      const res = await adminService.retrySupportReplyNotification(queryId, replyId)
+      if (res.success || res.email_sent || res.delivery_status === 'SENT' || res.delivery_status === 'PENDING') {
+        setNotice({
+          type: 'success',
+          message: res.message || `Support reply ${replyId} notification retry dispatched successfully.`,
+        })
+      } else {
+        setNotice({
+          type: 'error',
+          message: res.message || res.delivery_error || `Support reply ${replyId} notification retry failed.`,
+        })
+      }
+      await refresh(statusFilter)
+      if (onRefreshParent) onRefreshParent()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Retry request failed.'
+      setNotice({ type: 'error', message: msg })
+    } finally {
+      setRetryingKey(null)
+    }
+  }
+
+  const summary = data?.summary || {
+    total_failed_seller: 0,
+    total_pending_seller: 0,
+    total_failed_support: 0,
+    total_pending_support: 0,
+    total_issues: 0,
+  }
+
+  return (
+    <div className="admin-card" style={{ marginTop: '1.5rem', marginBottom: '1.5rem' }}>
+      {/* Header with Title and Summary Counts */}
+      <div className="admin-card-header" style={{ alignItems: 'flex-start' }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+            <h3 className="admin-card-title" style={{ margin: 0 }}>
+              Email Notification Health &amp; Recovery
+            </h3>
+            {summary.total_issues > 0 ? (
+              <span
+                style={{
+                  backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                  color: 'var(--status-danger-text)',
+                  padding: '0.2rem 0.6rem',
+                  borderRadius: '12px',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                }}
+              >
+                {summary.total_issues} Action{summary.total_issues > 1 ? 's' : ''} Needed
+              </span>
+            ) : (
+              <span
+                style={{
+                  backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                  color: 'var(--status-success-text)',
+                  padding: '0.2rem 0.6rem',
+                  borderRadius: '12px',
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                }}
+              >
+                ✓ Healthy
+              </span>
+            )}
+          </div>
+          <p className="admin-card-subtitle" style={{ marginTop: '0.25rem' }}>
+            Centralized monitoring of platform transactional emails, Brevo delivery status, and retry controls.
+          </p>
+        </div>
+
+        {/* Action Controls: Status Tabs & Refresh */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className="admin-filter-tabs" style={{ marginBottom: 0 }}>
+            {(['ALL', 'FAILED', 'PENDING'] as const).map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                className={`admin-tab-btn ${statusFilter === filter ? 'is-active' : ''}`}
+                onClick={() => setStatusFilter(filter)}
+                style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem' }}
+              >
+                {filter === 'ALL' ? 'All Issues' : filter === 'FAILED' ? 'Failed' : 'Queued'}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            onClick={() => refresh(statusFilter)}
+            disabled={isLoading}
+            style={{ fontSize: '0.78rem', padding: '0.35rem 0.75rem', height: '32px' }}
+            title="Refresh notification health"
+          >
+            {isLoading ? 'Refreshing...' : '↻ Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {/* Toast Notice */}
+      {notice && (
+        <AdminNotification
+          message={notice.message}
+          type={notice.type}
+          onClose={() => setNotice(null)}
+          style={{ marginBottom: '1rem' }}
+        />
+      )}
+
+      {/* KPI Overview Pills */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '0.75rem',
+          padding: '0.75rem 0 1.25rem 0',
+        }}
+      >
+        <div style={{ padding: '0.65rem 0.85rem', backgroundColor: 'var(--surface-sunken)', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>FAILED SELLER EMAILS</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: summary.total_failed_seller > 0 ? 'var(--status-danger-text)' : 'var(--text-primary)' }}>
+            {summary.total_failed_seller}
+          </div>
+        </div>
+
+        <div style={{ padding: '0.65rem 0.85rem', backgroundColor: 'var(--surface-sunken)', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>FAILED SUPPORT REPLIES</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: summary.total_failed_support > 0 ? 'var(--status-danger-text)' : 'var(--text-primary)' }}>
+            {summary.total_failed_support}
+          </div>
+        </div>
+
+        <div style={{ padding: '0.65rem 0.85rem', backgroundColor: 'var(--surface-sunken)', borderRadius: '8px' }}>
+          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>QUEUED (IN-FLIGHT)</div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 800, color: summary.total_pending_seller + summary.total_pending_support > 0 ? 'var(--status-warning-text)' : 'var(--text-primary)' }}>
+            {summary.total_pending_seller + summary.total_pending_support}
+          </div>
+        </div>
+      </div>
+
+      {/* State Render: Loading, Error, Empty, or Tables */}
+      {isLoading && !data ? (
+        <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+          <div style={{ fontWeight: 600 }}>Loading notification records...</div>
+        </div>
+      ) : fetchError ? (
+        <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--status-danger-text)' }}>
+          <div style={{ fontWeight: 700 }}>Unable to load notification health</div>
+          <p style={{ fontSize: '0.82rem', marginTop: '0.25rem' }}>{fetchError}</p>
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            onClick={() => refresh(statusFilter)}
+            style={{ marginTop: '0.5rem', fontSize: '0.8rem' }}
+          >
+            Retry Loading
+          </button>
+        </div>
+      ) : summary.total_issues === 0 ? (
+        <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: '1.5rem', marginBottom: '0.5rem' }}>✓</div>
+          <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '0.95rem' }}>
+            All platform emails are in good standing
+          </div>
+          <p style={{ fontSize: '0.82rem', maxWidth: '420px', margin: '0.25rem auto 0 auto' }}>
+            No failed deliveries or pending dispatches recorded. Transactional emails are flowing normally through Brevo SMTP.
+          </p>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          {/* 1. Seller Notifications Section */}
+          {data?.seller_notifications && data.seller_notifications.length > 0 && (
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+                Seller Application Notifications ({data.seller_notifications.length})
+              </div>
+              <div className="admin-table-container">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Storefront / Applicant</th>
+                      <th>Type</th>
+                      <th>Delivery Status</th>
+                      <th>Attempts</th>
+                      <th>Last Error</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.seller_notifications.map((item) => {
+                      const isPending = item.delivery_status === 'PENDING'
+                      const isRetrying = retryingKey === `seller-${item.application_id}`
+                      return (
+                        <tr key={item.application_id}>
+                          <td>
+                            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                              {item.shop_name || 'Boutique Merchant'}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {item.applicant_name} ({item.applicant_email})
+                            </div>
+                          </td>
+                          <td>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                              {item.notification_type}
+                            </span>
+                          </td>
+                          <td>
+                            {item.delivery_status === 'SENT' ? (
+                              <span style={{ color: 'var(--status-success-text)', fontWeight: 600, fontSize: '0.78rem' }}>✓ Sent</span>
+                            ) : isPending ? (
+                              <span style={{ color: 'var(--status-warning-text)', fontWeight: 600, fontSize: '0.78rem' }}>⏳ Queued</span>
+                            ) : (
+                              <span style={{ color: 'var(--status-danger-text)', fontWeight: 600, fontSize: '0.78rem' }}>⚠️ Failed</span>
+                            )}
+                          </td>
+                          <td style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                            {item.attempt_count > 0 ? `${item.attempt_count}/5` : '1/5'}
+                          </td>
+                          <td>
+                            <div
+                              style={{
+                                fontSize: '0.76rem',
+                                color: 'var(--text-secondary)',
+                                maxWidth: '300px',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={item.delivery_error || 'No error details recorded'}
+                            >
+                              {item.delivery_error || '—'}
+                            </div>
+                          </td>
+                          <td>
+                            {item.can_retry && !isPending && (
+                              <button
+                                type="button"
+                                className="admin-btn-secondary"
+                                onClick={() => handleRetrySeller(item.application_id)}
+                                disabled={isRetrying || retryingKey !== null}
+                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', height: '28px' }}
+                              >
+                                {isRetrying ? 'Retrying...' : 'Retry'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 2. Support Query Replies Section */}
+          {data?.support_notifications && data.support_notifications.length > 0 && (
+            <div>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+                Customer Support Ticket Replies ({data.support_notifications.length})
+              </div>
+              <div className="admin-table-container">
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Ticket / Recipient</th>
+                      <th>Message Snippet</th>
+                      <th>Delivery Status</th>
+                      <th>Attempts</th>
+                      <th>Last Error</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.support_notifications.map((item) => {
+                      const isPending = item.delivery_status === 'PENDING'
+                      const isRetrying = retryingKey === `support-${item.reply_id}`
+                      return (
+                        <tr key={item.reply_id}>
+                          <td>
+                            <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                              {item.query_id}: {item.ticket_subject}
+                            </div>
+                            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {item.recipient_name} ({item.recipient_email})
+                            </div>
+                          </td>
+                          <td>
+                            <div
+                              style={{
+                                fontSize: '0.76rem',
+                                color: 'var(--text-secondary)',
+                                maxWidth: '240px',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={item.message_snippet}
+                            >
+                              {item.message_snippet}
+                            </div>
+                          </td>
+                          <td>
+                            {item.delivery_status === 'SENT' ? (
+                              <span style={{ color: 'var(--status-success-text)', fontWeight: 600, fontSize: '0.78rem' }}>✓ Sent</span>
+                            ) : isPending ? (
+                              <span style={{ color: 'var(--status-warning-text)', fontWeight: 600, fontSize: '0.78rem' }}>⏳ Queued</span>
+                            ) : item.delivery_status === 'SAVED_TO_HISTORY' ? (
+                              <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>Saved Offline</span>
+                            ) : (
+                              <span style={{ color: 'var(--status-danger-text)', fontWeight: 600, fontSize: '0.78rem' }}>⚠️ Failed</span>
+                            )}
+                          </td>
+                          <td style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                            {item.attempt_count > 0 ? `${item.attempt_count}/5` : '1/5'}
+                          </td>
+                          <td>
+                            <div
+                              style={{
+                                fontSize: '0.76rem',
+                                color: 'var(--text-secondary)',
+                                maxWidth: '280px',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                              title={item.delivery_error || 'No error details recorded'}
+                            >
+                              {item.delivery_error || '—'}
+                            </div>
+                          </td>
+                          <td>
+                            {item.can_retry && !isPending && (
+                              <button
+                                type="button"
+                                className="admin-btn-secondary"
+                                onClick={() => handleRetrySupport(item.query_id, item.reply_id)}
+                                disabled={isRetrying || retryingKey !== null}
+                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem', height: '28px' }}
+                              >
+                                {isRetrying ? 'Retrying...' : 'Retry Email'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

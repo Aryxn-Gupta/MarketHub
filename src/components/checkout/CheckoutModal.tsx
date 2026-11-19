@@ -57,6 +57,12 @@ export function CheckoutModal({
   const [paymentMethod, setPaymentMethod] = useState<'COD' | 'PREPAID_PENDING'>('COD')
   const [customerNotes, setCustomerNotes] = useState('')
 
+  // Coupon state
+  const [couponInput, setCouponInput] = useState('')
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null)
+  const [couponError, setCouponError] = useState<string | null>(null)
+  const [isApplyingCoupon, setIsApplyingCoupon] = useState(false)
+
   // Submission & Confirmation state
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [orderError, setOrderError] = useState<string | null>(null)
@@ -106,6 +112,7 @@ export function CheckoutModal({
     orderService.getCheckoutSummary({
       address_id: selectedAddressId ?? undefined,
       direct_buy_item: directBuyItem ?? undefined,
+      coupon_code: appliedCouponCode ?? undefined,
     })
       .then((res) => {
         if (!isSubscribed) return
@@ -125,7 +132,46 @@ export function CheckoutModal({
     return () => {
       isSubscribed = false
     }
-  }, [isOpen, currentUser, selectedAddressId, directBuyItem])
+  }, [isOpen, currentUser, selectedAddressId, directBuyItem, appliedCouponCode])
+
+  const handleApplyCoupon = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!couponInput.trim()) return
+    setCouponError(null)
+    setIsApplyingCoupon(true)
+    try {
+      const code = couponInput.trim().toUpperCase()
+      const res = await orderService.getCheckoutSummary({
+        address_id: selectedAddressId ?? undefined,
+        direct_buy_item: directBuyItem ?? undefined,
+        coupon_code: code,
+      })
+      if (!res.coupon_code || res.discount_amount <= 0) {
+        throw new Error('This coupon could not be applied.')
+      }
+      setSummary(res)
+      setAppliedCouponCode(res.coupon_code)
+      setCouponInput('')
+    } catch (err) {
+      setCouponError(err instanceof Error ? err.message : 'Invalid or expired coupon code.')
+    } finally {
+      setIsApplyingCoupon(false)
+    }
+  }
+
+  const handleRemoveCoupon = async () => {
+    setAppliedCouponCode(null)
+    setCouponError(null)
+    try {
+      const res = await orderService.getCheckoutSummary({
+        address_id: selectedAddressId ?? undefined,
+        direct_buy_item: directBuyItem ?? undefined,
+      })
+      setSummary(res)
+    } catch {
+      // fallback
+    }
+  }
 
   // Fetch checkout summary whenever selectedAddressId or directBuyItem changes
   useEffect(() => loadCheckoutSummary(), [loadCheckoutSummary])
@@ -266,6 +312,7 @@ export function CheckoutModal({
         payment_method: paymentMethod,
         direct_buy_item: directBuyItem ?? undefined,
         customer_notes: customerNotes.trim() || undefined,
+        coupon_code: appliedCouponCode || undefined,
       })
 
       // If cart purchase, clear cart
@@ -499,6 +546,70 @@ export function CheckoutModal({
             ) : null}
           </section>
 
+          {/* Section: Seller Coupon / Promo Code */}
+          <section className="checkout-section" aria-label="Coupon Discount">
+            <h3 className="checkout-section-title" style={{ marginBottom: '0.65rem' }}>
+              <span>Store Coupon / Promo Code</span>
+            </h3>
+
+            {appliedCouponCode && summary?.coupon_discount && summary.coupon_discount > 0 ? (
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '0.6rem 0.85rem',
+                backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
+                borderRadius: '8px',
+                fontSize: '0.85rem',
+                color: '#10b981',
+                fontWeight: 600,
+              }}>
+                <span>Coupon Applied: {appliedCouponCode} (-{formatPrice(summary.coupon_discount)})</span>
+                <button
+                  type="button"
+                  onClick={handleRemoveCoupon}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#ef4444',
+                    cursor: 'pointer',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    padding: '0.2rem 0.4rem',
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleApplyCoupon} style={{ display: 'flex', gap: '0.5rem' }}>
+                <input
+                  type="text"
+                  placeholder="Enter store coupon code"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  className="checkout-form-input"
+                  style={{ flex: 1, textTransform: 'uppercase' }}
+                  disabled={isApplyingCoupon}
+                />
+                <button
+                  type="submit"
+                  disabled={isApplyingCoupon || !couponInput.trim()}
+                  className="checkout-btn-place-order"
+                  style={{ width: 'auto', padding: '0 1rem', fontSize: '0.82rem', whiteSpace: 'nowrap' }}
+                >
+                  {isApplyingCoupon ? 'Checking...' : 'Apply'}
+                </button>
+              </form>
+            )}
+            {couponError && (
+              <div style={{ color: '#ef4444', fontSize: '0.78rem', marginTop: '0.35rem' }}>
+                {couponError}
+              </div>
+            )}
+          </section>
+
           {/* Section 3: Payment Method Selection */}
           <section className="checkout-section" aria-labelledby="payment-heading">
             <h3 id="payment-heading" className="checkout-section-title" style={{ marginBottom: '0.85rem' }}>
@@ -568,7 +679,11 @@ export function CheckoutModal({
         <div className="checkout-footer">
           <div className="checkout-summary-breakdown">
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-              Subtotal: <strong>{formatPrice(summary?.subtotal ?? 0)}</strong> • Shipping: <strong>{formatPrice(summary?.shipping_fee ?? 0)}</strong>
+              Subtotal: <strong>{formatPrice(summary?.subtotal ?? 0)}</strong>
+              {summary && summary.discount_amount > 0 && (
+                <> • Discount: <strong style={{ color: '#10b981' }}>-{formatPrice(summary.discount_amount)}</strong></>
+              )}
+              {' • '}Shipping: <strong>{formatPrice(summary?.shipping_fee ?? 0)}</strong>
             </div>
             <div className="checkout-summary-total">
               Total: {formatPrice(summary?.total ?? 0)}

@@ -163,6 +163,20 @@ export function AddressManagementModal({ isOpen, onClose }: AddressManagementMod
                       <div>
                         <div style={{ fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <span>{addr.full_name}</span>
+                          <span
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '0.12rem 0.45rem',
+                              borderRadius: '6px',
+                              background: 'var(--bg-surface-secondary, rgba(0, 0, 0, 0.05))',
+                              color: 'var(--text-secondary)',
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            {addr.address_type || 'HOME'}
+                          </span>
                           {addr.is_default && (
                             <span className="checkout-address-badge-default" style={{ margin: 0 }}>
                               Default
@@ -281,6 +295,19 @@ export function AddressManagementModal({ isOpen, onClose }: AddressManagementMod
                   onChange={(e) => setFormData({ ...formData, pincode: e.target.value })}
                 />
               </div>
+              <div className="checkout-form-group">
+                <label className="checkout-form-label">Address Type</label>
+                <select
+                  className="checkout-form-input"
+                  value={formData.address_type || 'HOME'}
+                  onChange={(e) => setFormData({ ...formData, address_type: e.target.value as 'HOME' | 'WORK' | 'OTHER' })}
+                >
+                  <option value="HOME">Home</option>
+                  <option value="WORK">Work / Office</option>
+                  <option value="OTHER">Other</option>
+                </select>
+              </div>
+
               <div className="checkout-form-group" style={{ justifyContent: 'center' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
                   <input

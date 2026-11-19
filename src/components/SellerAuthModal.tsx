@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { AuthUser } from '../types/auth'
 import * as authService from '../services/authService'
+import { GoogleSignInButton } from './GoogleSignInButton'
 import '../styles/components/AuthModal.css'
 
 interface SellerAuthModalProps {
@@ -56,6 +57,25 @@ export function SellerAuthModal({ isOpen, onClose, onSuccess }: SellerAuthModalP
       setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.')
       setIsLoading(false)
     }
+  }
+
+  const handleGoogleSuccess = async (credential: string) => {
+    setError(null)
+    setIsLoading(true)
+    try {
+      const user = await authService.loginWithGoogleAndGetCurrentUser(credential, 'seller')
+      const welcomeMessage = `Welcome back, ${user.name}!`
+      setPassword('')
+      onClose()
+      onSuccess(user, welcomeMessage)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google authentication failed. Please try again.')
+      setIsLoading(false)
+    }
+  }
+
+  const handleGoogleError = (errorMessage: string) => {
+    setError(errorMessage)
   }
 
   return (
@@ -163,6 +183,18 @@ export function SellerAuthModal({ isOpen, onClose, onSuccess }: SellerAuthModalP
             )}
           </button>
         </form>
+
+        {/* OAuth / Google Sign-In */}
+        <div className="auth-divider">
+          <span>or continue with</span>
+        </div>
+
+        <GoogleSignInButton
+          onSuccess={handleGoogleSuccess}
+          onError={handleGoogleError}
+          text="signin_with"
+          disabled={isLoading}
+        />
       </div>
     </div>
   )

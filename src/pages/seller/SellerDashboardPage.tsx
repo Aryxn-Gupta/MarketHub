@@ -11,11 +11,14 @@ import { SellerReviewsTab } from '../../components/seller/SellerReviewsTab';
 import { SellerInquiriesTab } from '../../components/seller/SellerInquiriesTab';
 import { SellerProfileTab } from '../../components/seller/SellerProfileTab';
 import { SellerAnalyticsTab } from '../../components/seller/SellerAnalyticsTab';
+import { SellerActivityHistoryTab } from '../../components/seller/SellerActivityHistoryTab';
+import { SellerNotificationCenter } from '../../components/seller/SellerNotificationCenter';
 import { ThemeToggle } from '../../components/common/ThemeToggle';
 
 import type { AuthUser } from '../../types/auth';
 import type {
   SellerActiveTab,
+  SellerNavigateOptions,
   SellerOverviewStats,
   SellerCategory,
   SellerProduct,
@@ -38,7 +41,8 @@ import type {
   UpdateSellerProfilePayload,
   SellerApplicationStatusResponse,
   CustomerReviewItem,
-  SellerInquiryItem
+  SellerInquiryItem,
+  SellerInventoryResponse
 } from '../../types/seller';
 
 import {
@@ -69,8 +73,9 @@ import {
   updateSellerProfile,
   getSellerApplicationStatus
 } from '../../services/sellerService';
+import { formatDate } from '../../utils/date';
 
-interface SellerDashboardProps {
+export interface SellerDashboardProps {
   currentUser: AuthUser;
   applicationStatusOnly?: boolean;
   onApproved?: () => void;
@@ -95,6 +100,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       (appStatus ? appStatus.status === 'APPROVED' : currentUser.seller_application_status === 'APPROVED'));
 
   const [activeTab, setActiveTab] = useState<SellerActiveTab>('overview');
+  const [returnsSubTab, setReturnsSubTab] = useState<'returns' | 'refunds'>('returns');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(() => isApprovedSeller);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +166,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   // Auto-refresh authoritative status from backend if client timer detects cooldown just expired
   useEffect(() => {
     if (appStatus?.status === 'REJECTED' && !appStatus?.can_reapply && isCooldownExpired) {
-      getSellerApplicationStatus().then(setAppStatus).catch(() => {});
+      getSellerApplicationStatus().then(setAppStatus).catch(() => { });
     }
   }, [isCooldownExpired, appStatus?.status, appStatus?.can_reapply]);
 
@@ -176,14 +182,28 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [overviewStats, setOverviewStats] = useState<SellerOverviewStats | null>(null);
   const [categories, setCategories] = useState<SellerCategory[]>([]);
   const [products, setProducts] = useState<SellerProduct[]>([]);
+  const [totalProducts, setTotalProducts] = useState<number>(0);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [inventoryMeta, setInventoryMeta] = useState<SellerInventoryResponse | null>(null);
   const [adjustments, setAdjustments] = useState<InventoryAdjustmentItem[]>([]);
   const [orders, setOrders] = useState<SellerOrderItem[]>([]);
+  const [totalOrders, setTotalOrders] = useState<number>(0);
   const [returns, setReturns] = useState<SellerReturnItem[]>([]);
+  const [totalReturns, setTotalReturns] = useState<number>(0);
   const [refunds, setRefunds] = useState<SellerRefundItem[]>([]);
+  const [totalRefunds, setTotalRefunds] = useState<number>(0);
   const [reviews, setReviews] = useState<CustomerReviewItem[]>([]);
+  const [totalReviews, setTotalReviews] = useState<number>(0);
   const [inquiries, setInquiries] = useState<SellerInquiryItem[]>([]);
+  const [totalInquiries, setTotalInquiries] = useState<number>(0);
   const [profile, setProfile] = useState<SellerShopProfile | null>(null);
+
+  // Target navigation filter states for deep linking
+  const [ordersTargetStatus, setOrdersTargetStatus] = useState<string | null>(null);
+  const [inventoryTargetFilter, setInventoryTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(null);
+  const [productsTargetStatus, setProductsTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(null);
+  const [inquiriesTargetFilter, setInquiriesTargetFilter] = useState<string | null>(null);
+  const [returnsTargetStatus, setReturnsTargetStatus] = useState<string | null>(null);
 
   // Add Product modal state controlled by header or overview button
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
@@ -214,6 +234,181 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     }
   }, []);
 
+  const loadInventoryPage = useCallback(async (
+    page = 1,
+    search = '',
+    stockStatus: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' = 'ALL'
+  ) => {
+    setIsLoading(true);
+    try {
+      const result = await getSellerInventory(page, 10, search, stockStatus);
+      setInventory(result.inventory);
+      setInventoryMeta(result);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load inventory.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadOrdersPage = useCallback(async (
+    page = 1,
+    status = 'ALL',
+    search = ''
+  ) => {
+    setIsLoading(true);
+    try {
+      const limit = 10;
+      const offset = (page - 1) * limit;
+      const res = await getSellerOrders(
+        status === 'ALL' ? undefined : status,
+        search.trim() ? search.trim() : undefined,
+        limit,
+        offset
+      );
+      setOrders(res.orders);
+      setTotalOrders(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load orders:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load orders.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadReturnsPage = useCallback(async (
+    page = 1,
+    status = 'ALL',
+    requestType = 'ALL'
+  ) => {
+    setIsLoading(true);
+    try {
+      const limit = 10;
+      const offset = (page - 1) * limit;
+      const res = await getSellerReturns(
+        status === 'ALL' ? undefined : status,
+        requestType === 'ALL' ? undefined : requestType,
+        limit,
+        offset
+      );
+      setReturns(res.returns);
+      setTotalReturns(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load returns:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load returns.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadReviewsPage = useCallback(async (
+    page = 1,
+    rating?: number | 'ALL',
+    search?: string
+  ) => {
+    setIsLoading(true);
+    try {
+      const limit = 8;
+      const offset = (page - 1) * limit;
+      const res = await getSellerReviews(
+        rating === 'ALL' || rating === undefined ? undefined : rating,
+        search?.trim() ? search.trim() : undefined,
+        limit,
+        offset
+      );
+      setReviews(res.reviews);
+      setTotalReviews(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load reviews:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load reviews.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadProductsPage = useCallback(async (
+    page = 1,
+    pageSize = 10,
+    categoryId?: number,
+    status: 'ALL' | 'ACTIVE' | 'INACTIVE' = 'ALL',
+    search = ''
+  ) => {
+    setIsLoading(true);
+    try {
+      const offset = (page - 1) * pageSize;
+      const isActiveParam = status === 'ALL' ? undefined : status === 'ACTIVE';
+      const res = await getSellerProducts(
+        categoryId,
+        isActiveParam,
+        search.trim() ? search.trim() : undefined,
+        pageSize,
+        offset
+      );
+      setProducts(res.products);
+      setTotalProducts(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load products:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load products.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadRefundsPage = useCallback(async (
+    page = 1,
+    pageSize = 10,
+    status = 'ALL'
+  ) => {
+    setIsLoading(true);
+    try {
+      const offset = (page - 1) * pageSize;
+      const res = await getSellerRefunds(
+        status === 'ALL' ? undefined : status,
+        pageSize,
+        offset
+      );
+      setRefunds(res.refunds);
+      setTotalRefunds(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load refunds:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load refunds.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const loadInquiriesPage = useCallback(async (
+    page = 1,
+    pageSize = 10,
+    status = 'ALL',
+    search = ''
+  ) => {
+    setIsLoading(true);
+    try {
+      const offset = (page - 1) * pageSize;
+      const res = await getSellerInquiries(
+        status === 'ALL' ? undefined : status,
+        pageSize,
+        offset,
+        search.trim() ? search.trim() : undefined
+      );
+      setInquiries(res.inquiries);
+      setTotalInquiries(res.total);
+      setError(null);
+    } catch (err: unknown) {
+      console.error('Failed to load inquiries:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load inquiries.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
   // Lazy tab loaders
   const loadTabSpecificData = useCallback(async (tab: SellerActiveTab) => {
     try {
@@ -223,47 +418,41 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           break;
         }
         case 'products': {
-          const res = await getSellerProducts();
-          setProducts(res.products);
+          await loadProductsPage(1, 10, undefined, 'ALL', '');
           break;
         }
         case 'inventory': {
-          const [invRes, adjData] = await Promise.all([
-            getSellerInventory(),
-            getInventoryAdjustments()
-          ]);
-          setInventory(invRes.inventory);
+          const adjData = await getInventoryAdjustments();
           setAdjustments(adjData);
           break;
         }
         case 'orders': {
-          const res = await getSellerOrders();
-          setOrders(res.orders);
+          await loadOrdersPage(1, 'ALL', '');
           break;
         }
         case 'returns': {
-          const res = await getSellerReturns();
-          setReturns(res.returns);
+          await loadReturnsPage(1, 'ALL', 'ALL');
           break;
         }
         case 'refunds': {
-          const res = await getSellerRefunds();
-          setRefunds(res.refunds);
+          await loadRefundsPage(1, 10, 'ALL');
           break;
         }
         case 'reviews': {
-          const res = await getSellerReviews();
-          setReviews(res.reviews);
+          await loadReviewsPage(1, 'ALL', '');
           break;
         }
         case 'inquiries': {
-          const res = await getSellerInquiries();
-          setInquiries(res.inquiries);
+          await loadInquiriesPage(1, 10, 'ALL', '');
           break;
         }
         case 'profile': {
           const profData = await getSellerProfile();
           setProfile(profData);
+          break;
+        }
+        case 'activity': {
+          // Store Activity Log tab manages its own internal data fetching
           break;
         }
         case 'overview':
@@ -282,7 +471,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     } catch (err: unknown) {
       console.error(`Error loading data for tab ${tab}:`, err);
     }
-  }, []);
+  }, [loadOrdersPage, loadReturnsPage, loadReviewsPage, loadProductsPage, loadRefundsPage, loadInquiriesPage]);
 
   // Initial load on mount (only for approved sellers)
   useEffect(() => {
@@ -313,10 +502,42 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   }, [applicationStatusOnly, isApprovedSeller]);
 
   // When switching tabs, load corresponding tab data
-  const handleSelectTab = (tab: SellerActiveTab) => {
+  const handleSelectTab = (tab: SellerActiveTab, options?: SellerNavigateOptions) => {
     setActiveTab(tab);
     setIsMobileSidebarOpen(false);
-    loadTabSpecificData(tab);
+
+    if (options?.subTab) {
+      setReturnsSubTab(options.subTab);
+    }
+    if (tab === 'returns' || tab === 'refunds') {
+      const retStatus = options?.returnStatus;
+      if (retStatus) {
+        setReturnsTargetStatus(retStatus);
+        void loadReturnsPage(1, retStatus, 'ALL');
+      } else {
+        setReturnsTargetStatus('ALL');
+        void loadTabSpecificData(tab);
+      }
+    } else if (tab === 'orders') {
+      const status = options?.orderStatus ?? 'ALL';
+      setOrdersTargetStatus(status);
+      void loadOrdersPage(1, status, '');
+    } else if (tab === 'inventory') {
+      const stock = options?.stockFilter ?? options?.inventoryStatus ?? 'ALL';
+      setInventoryTargetFilter(stock);
+      void loadInventoryPage(1, '', stock);
+      void getInventoryAdjustments().then(setAdjustments).catch(() => { });
+    } else if (tab === 'products') {
+      const prodStatus = options?.productStatus ?? 'ALL';
+      setProductsTargetStatus(prodStatus);
+      void loadTabSpecificData(tab);
+    } else if (tab === 'inquiries') {
+      const inqFilter = options?.inquiryFilter ?? 'ALL';
+      setInquiriesTargetFilter(inqFilter);
+      void loadTabSpecificData(tab);
+    } else {
+      void loadTabSpecificData(tab);
+    }
   };
 
   // --- HANDLERS ---
@@ -350,18 +571,15 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const handleAdjustStock = async (productId: number, payload: InventoryAdjustmentPayload): Promise<void> => {
     await adjustInventory(productId, payload);
     await Promise.all([
-      loadTabSpecificData('inventory'),
-      loadDashboardData(true)
+      getInventoryAdjustments().then(setAdjustments),
+      loadDashboardData(true),
     ]);
   };
 
   // Order Fulfillment Actions
   const handleUpdateFulfillment = async (orderItemId: number, payload: FulfillmentUpdatePayload): Promise<void> => {
     await updateOrderFulfillment(orderItemId, payload);
-    await Promise.all([
-      loadTabSpecificData('orders'),
-      loadDashboardData(true)
-    ]);
+    await loadDashboardData(true);
   };
 
   // Returns Actions
@@ -439,10 +657,11 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       case 'products': return 'Product Catalog';
       case 'inventory': return 'Inventory & Stock Control';
       case 'orders': return 'Order Fulfillment';
-      case 'returns': return 'Customer Returns';
-      case 'refunds': return 'Refund Claims';
+      case 'returns':
+      case 'refunds': return 'Returns & Refunds';
       case 'reviews': return 'Customer Reviews & Feedback';
       case 'inquiries': return 'Product Inquiries & Q&A';
+      case 'activity': return 'Merchant Activity & Audit Log';
       case 'profile': return 'Shop Settings & Profile';
       default: return 'Seller Hub';
     }
@@ -590,7 +809,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                     <span className="info-label">Submitted On:</span>
                     <span className="info-val">
                       {appStatus?.created_at
-                        ? new Date(appStatus.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                        ? formatDate(appStatus.created_at)
                         : 'Recently'}
                     </span>
                   </div>
@@ -645,7 +864,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                     <span className="seller-restricted-detail-label">Reviewed On</span>
                     <span className="seller-restricted-detail-val">
                       {appStatus?.reviewed_at
-                        ? new Date(appStatus.reviewed_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                        ? formatDate(appStatus.reviewed_at)
                         : 'Recently'}
                     </span>
                   </div>
@@ -656,8 +875,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                       {canReapply
                         ? 'Available Now'
                         : daysRemaining === 1
-                        ? '1 day'
-                        : `${daysRemaining} days`}
+                          ? '1 day'
+                          : `${daysRemaining} days`}
                     </span>
                   </div>
 
@@ -665,7 +884,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                     <span className="seller-restricted-detail-label">You Can Reapply On</span>
                     <span className="seller-restricted-detail-val">
                       {eligibleDate
-                        ? eligibleDate.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+                        ? formatDate(eligibleDate)
                         : '30 days from review'}
                     </span>
                   </div>
@@ -746,6 +965,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         pendingOrdersCount={
           (overviewStats?.new_orders || 0) + (overviewStats?.processing_orders || 0)
         }
+        pendingReturnsCount={overviewStats?.pending_returns || 0}
+        pendingRefundsCount={refunds.filter((r) => r.status === 'REQUESTED').length}
         onLogout={onLogout}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -753,7 +974,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
       {/* Main Workspace Area */}
       <main className="seller-main seller-dashboard-main">
-        {/* Top Header Bar */}
+        {/* Top Header Bar (Stitch Console Brand) */}
         <header className="seller-header seller-top-bar">
           <div className="seller-header-left seller-top-bar-left">
             <button
@@ -772,20 +993,22 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           </div>
 
           <div className="seller-header-right seller-top-bar-right">
-            <a
-              href="#store"
-              className="seller-btn-secondary seller-btn-sm"
-              style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', borderRadius: '6px' }}
-              title="Open buyer storefront"
-            >
-              <span>View Store</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-            </a>
+            <SellerNotificationCenter onNavigateTab={handleSelectTab} />
             <ThemeToggle className="theme-toggle-dashboard" />
+            <button
+              type="button"
+              className="seller-header-logout-btn"
+              onClick={onLogout}
+              title="Sign out of seller portal"
+              aria-label="Sign out"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                <polyline points="16 17 21 12 16 7" />
+                <line x1="21" y1="12" x2="9" y2="12" />
+              </svg>
+              <span>Logout</span>
+            </button>
           </div>
         </header>
 
@@ -829,6 +1052,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                     setActiveTab('products');
                     setIsAddModalOpen(true);
                   }}
+                  currentUser={currentUser}
                 />
               )}
 
@@ -841,13 +1065,16 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
               {activeTab === 'products' && (
                 <SellerProductsTab
                   products={products}
+                  totalProducts={totalProducts}
                   categories={categories}
                   isLoading={isLoading}
                   error={error}
+                  targetStatus={productsTargetStatus}
                   onCreateProduct={handleCreateProduct}
                   onUpdateProduct={handleUpdateProduct}
                   onDeleteProduct={handleDeleteProduct}
                   onRefreshProducts={() => loadDashboardData(true)}
+                  onProductsQuery={loadProductsPage}
                   isAddModalOpen={isAddModalOpen}
                   setIsAddModalOpen={setIsAddModalOpen}
                 />
@@ -856,59 +1083,112 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
               {activeTab === 'inventory' && (
                 <SellerInventoryTab
                   inventory={inventory}
+                  inventoryMeta={inventoryMeta}
                   adjustments={adjustments}
                   isLoading={isLoading}
                   error={error}
+                  targetFilter={inventoryTargetFilter}
                   onAdjustStock={handleAdjustStock}
+                  onInventoryQuery={loadInventoryPage}
                 />
               )}
 
               {activeTab === 'orders' && (
                 <SellerOrdersTab
                   orders={orders}
+                  totalOrders={totalOrders}
                   isLoading={isLoading}
                   error={error}
+                  targetStatus={ordersTargetStatus}
                   onUpdateFulfillment={handleUpdateFulfillment}
+                  onOrdersQuery={loadOrdersPage}
                 />
               )}
 
-              {activeTab === 'returns' && (
-                <SellerReturnsTab
-                  returns={returns}
-                  isLoading={isLoading}
-                  error={error}
-                  onReviewReturn={handleReviewReturn}
-                  onSchedulePickup={handleScheduleReturnPickup}
-                  onUpdatePickup={handleUpdateReturnPickup}
-                  onInspectReturn={handleInspectReturn}
-                  onDispatchReplacement={handleDispatchReplacement}
-                />
-              )}
+              {(activeTab === 'returns' || activeTab === 'refunds') && (
+                <div className="seller-unified-returns-container">
+                  <div
+                    className="seller-subtab-nav"
+                    style={{
+                      display: 'flex',
+                      gap: '0.5rem',
+                      marginBottom: '1.25rem',
+                      borderBottom: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
+                      paddingBottom: '0.75rem',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className={`seller-filter-tab ${returnsSubTab === 'returns' ? 'is-active' : ''}`}
+                      onClick={() => setReturnsSubTab('returns')}
+                      style={{ fontSize: '0.85rem', padding: '0.5rem 1rem' }}
+                    >
+                      Return Requests &amp; Exchanges ({totalReturns})
+                    </button>
+                    <button
+                      type="button"
+                      className={`seller-filter-tab ${returnsSubTab === 'refunds' ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setReturnsSubTab('refunds');
+                        void loadRefundsPage(1, 10, 'ALL');
+                      }}
+                      style={{ fontSize: '0.85rem', padding: '0.5rem 1rem' }}
+                    >
+                      Refund Claims &amp; Recommendations ({totalRefunds || refunds.length})
+                    </button>
+                  </div>
 
-              {activeTab === 'refunds' && (
-                <SellerRefundsTab
-                  refunds={refunds}
-                  isLoading={isLoading}
-                  error={error}
-                  onReviewRefund={handleReviewRefund}
-                />
+                  {returnsSubTab === 'returns' ? (
+                    <SellerReturnsTab
+                      returns={returns}
+                      totalReturns={totalReturns}
+                      isLoading={isLoading}
+                      error={error}
+                      targetFilter={returnsTargetStatus}
+                      onReviewReturn={handleReviewReturn}
+                      onSchedulePickup={handleScheduleReturnPickup}
+                      onUpdatePickup={handleUpdateReturnPickup}
+                      onInspectReturn={handleInspectReturn}
+                      onDispatchReplacement={handleDispatchReplacement}
+                      onReturnsQuery={loadReturnsPage}
+                    />
+                  ) : (
+                    <SellerRefundsTab
+                      refunds={refunds}
+                      totalRefunds={totalRefunds}
+                      isLoading={isLoading}
+                      error={error}
+                      onReviewRefund={handleReviewRefund}
+                      onRefundsQuery={loadRefundsPage}
+                    />
+                  )}
+                </div>
               )}
 
               {activeTab === 'reviews' && (
                 <SellerReviewsTab
                   reviews={reviews}
+                  totalReviews={totalReviews}
                   shopName={profile?.shop_name || overviewStats?.shop_name}
                   isLoading={isLoading}
                   onReplyReview={handleReplyReview}
+                  onReviewsQuery={loadReviewsPage}
                 />
               )}
 
               {activeTab === 'inquiries' && (
                 <SellerInquiriesTab
                   inquiries={inquiries}
+                  totalInquiries={totalInquiries}
                   isLoading={isLoading}
+                  targetFilter={inquiriesTargetFilter}
                   onReply={handleReplyInquiry}
+                  onInquiriesQuery={loadInquiriesPage}
                 />
+              )}
+
+              {activeTab === 'activity' && (
+                <SellerActivityHistoryTab />
               )}
 
               {activeTab === 'profile' && (
@@ -927,3 +1207,4 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 };
 
 export { SellerDashboard as SellerDashboardPage };
+export default SellerDashboard;

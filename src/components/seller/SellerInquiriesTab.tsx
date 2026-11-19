@@ -1,31 +1,76 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import type { SellerInquiryItem } from '../../types/seller';
 import { SellerNotification } from './SellerNotification';
 import { useAutoDismissNotification } from './useAutoDismissNotification';
+import { SellerPagination } from './SellerPagination';
+import { formatDate, formatDateTime } from '../../utils/date';
 
 interface SellerInquiriesTabProps {
   inquiries: SellerInquiryItem[];
+  totalInquiries?: number;
   isLoading?: boolean;
+  targetFilter?: string | null;
   onReply: (queryId: number, message: string) => Promise<void>;
+  onInquiriesQuery?: (page: number, pageSize: number, status?: string, search?: string) => Promise<void>;
 }
 
 export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
   inquiries = [],
+  totalInquiries,
   isLoading = false,
+  targetFilter: initialTargetFilter,
   onReply,
+  onInquiriesQuery,
 }) => {
-  const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  const [filterStatus, setFilterStatus] = useState<string>(initialTargetFilter || 'ALL');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const pageSize = 6;
+  const [pageSize, setPageSize] = useState<number>(10);
   const [replyTextMap, setReplyTextMap] = useState<Record<number, string>>({});
   const [submittingId, setSubmittingId] = useState<number | null>(null);
   const [replyError, setReplyError] = useState<{ id: number; msg: string } | null>(null);
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000);
 
+  // Debounce search input by 300ms
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Sync with external target filter navigation during render
+  const [prevTargetFilter, setPrevTargetFilter] = useState<string | null>(initialTargetFilter || null);
+  if (initialTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(initialTargetFilter || null);
+    if (initialTargetFilter) {
+      setFilterStatus(initialTargetFilter);
+      setCurrentPage(1);
+    }
+  }
+
+  // Trigger server-side query when status, search, or pagination changes
+  useEffect(() => {
+    if (onInquiriesQuery) {
+      void onInquiriesQuery(currentPage, pageSize, filterStatus, debouncedSearchTerm);
+    }
+  }, [onInquiriesQuery, currentPage, pageSize, filterStatus, debouncedSearchTerm]);
+
+  const isUnanswered = (inq: SellerInquiryItem) =>
+    inq.status?.toUpperCase() !== 'RESOLVED' && (!inq.replies || inq.replies.length === 0);
+
+  const unansweredCount = useMemo(
+    () => inquiries.filter(isUnanswered).length,
+    [inquiries]
+  );
+
   const filteredInquiries = useMemo(() => {
+    if (onInquiriesQuery) return inquiries;
     return inquiries.filter((inq) => {
-      if (filterStatus !== 'ALL' && inq.status?.toUpperCase() !== filterStatus) {
+      if (filterStatus === 'UNANSWERED') {
+        if (!isUnanswered(inq)) return false;
+      } else if (filterStatus !== 'ALL' && inq.status?.toUpperCase() !== filterStatus) {
         return false;
       }
       if (searchTerm.trim()) {
@@ -41,7 +86,9 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
       }
       return true;
     });
-  }, [inquiries, filterStatus, searchTerm]);
+  }, [onInquiriesQuery, inquiries, filterStatus, searchTerm]);
+
+  const totalCount = onInquiriesQuery ? (totalInquiries ?? inquiries.length) : filteredInquiries.length;
 
   const handleReplyChange = (id: number, text: string) => {
     setReplyTextMap((prev) => ({ ...prev, [id]: text }));
@@ -59,6 +106,9 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
       await onReply(id, text);
       showSuccess('Response posted successfully to product inquiry.');
       setReplyTextMap((prev) => ({ ...prev, [id]: '' }));
+      if (onInquiriesQuery) {
+        await onInquiriesQuery(currentPage, pageSize, filterStatus, debouncedSearchTerm);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to post reply';
       setReplyError({ id, msg });
@@ -68,11 +118,11 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
     }
   };
 
-  const totalPages = Math.ceil(filteredInquiries.length / pageSize) || 1;
   const pagedInquiries = useMemo(() => {
+    if (onInquiriesQuery) return inquiries;
     const startIndex = (currentPage - 1) * pageSize;
     return filteredInquiries.slice(startIndex, startIndex + pageSize);
-  }, [filteredInquiries, currentPage, pageSize]);
+  }, [onInquiriesQuery, inquiries, filteredInquiries, currentPage, pageSize]);
 
   return (
     <div className="seller-tab-content">
@@ -84,7 +134,7 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
       {/* Header bar */}
       <div className="seller-tab-header">
         <div>
-          <h2 className="seller-tab-title">Product Inquiries ({inquiries.length})</h2>
+          <h2 className="seller-tab-title">Product Inquiries ({totalCount})</h2>
           <p className="seller-tab-subtitle">
             Customer questions regarding your products. Verified responses appear publicly on the Product Detail Page.
           </p>
@@ -104,19 +154,30 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
           }}
           style={{ flex: 1, minWidth: '220px', padding: '0.6rem 0.9rem', borderRadius: '8px', border: '1px solid var(--border-subtle, #e2e8f0)' }}
         />
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          {['ALL', 'OPEN', 'RESOLVED'].map((status) => (
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {[
+            { id: 'ALL', label: 'All Inquiries' },
+            { id: 'UNANSWERED', label: `Unanswered (${unansweredCount})`, highlight: unansweredCount > 0 },
+            { id: 'OPEN', label: 'Open' },
+            { id: 'RESOLVED', label: 'Resolved' },
+          ].map((tab) => (
             <button
-              key={status}
+              key={tab.id}
               type="button"
-              className={`seller-btn ${filterStatus === status ? 'seller-btn-primary' : 'seller-btn-secondary'}`}
-              style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}
+              className={`seller-btn ${filterStatus === tab.id ? 'seller-btn-primary' : 'seller-btn-secondary'}`}
+              style={{
+                padding: '0.5rem 1rem',
+                fontSize: '0.85rem',
+                ...(tab.highlight && filterStatus !== tab.id
+                  ? { borderColor: 'var(--status-warning-border, #F59E0B)', color: 'var(--status-warning-text, #D97706)' }
+                  : {}),
+              }}
               onClick={() => {
-                setFilterStatus(status);
+                setFilterStatus(tab.id);
                 setCurrentPage(1);
               }}
             >
-              {status === 'ALL' ? 'All Inquiries' : status.charAt(0) + status.slice(1).toLowerCase()}
+              {tab.label}
             </button>
           ))}
         </div>
@@ -159,7 +220,7 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.8rem' }}>
                   <div>
                     <span className="status-pill neutral" style={{ fontSize: '0.75rem', fontWeight: 700 }}>
-                      Product #{inq.product_id}
+                      Product {inq.product_id}
                     </span>
                     {productHeading && (
                       <span style={{ marginLeft: '0.6rem', fontWeight: 600, fontSize: '0.95rem', color: 'var(--text-primary)' }}>
@@ -173,11 +234,7 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
                     </span>
                     {inq.created_at && (
                       <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                        {new Date(inq.created_at).toLocaleDateString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                        })}
+                        {formatDate(inq.created_at)}
                       </span>
                     )}
                   </div>
@@ -210,7 +267,7 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
                               {r.sender_name || (r.sender_role === 'ADMIN' ? 'MarketHub Admin' : 'Merchant Response')}
                             </span>
                             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                              {r.created_at ? new Date(r.created_at).toLocaleString() : ''}
+                              {r.created_at ? formatDateTime(r.created_at) : ''}
                             </span>
                           </div>
                           <div style={{ color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>
@@ -262,47 +319,19 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
           })}
         </div>
 
-        {totalPages > 1 && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '1rem',
-              marginTop: '1.5rem',
-              paddingTop: '1rem',
-              borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
+        {totalCount > 0 && (
+          <SellerPagination
+            currentPage={currentPage}
+            totalCount={totalCount}
+            pageSize={pageSize}
+            onPageChange={(page) => setCurrentPage(page)}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setCurrentPage(1);
             }}
-          >
-            <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-              Showing {(currentPage - 1) * pageSize + 1} to{' '}
-              {Math.min(currentPage * pageSize, filteredInquiries.length)} of {filteredInquiries.length} inquiries
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <button
-                type="button"
-                className="seller-btn-secondary"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-              >
-                Previous
-              </button>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600, padding: '0 0.4rem' }}>
-                Page {currentPage} of {totalPages}
-              </span>
-              <button
-                type="button"
-                className="seller-btn-secondary"
-                disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
+            pageSizeOptions={[10, 25, 50]}
+            itemLabel="inquiries"
+          />
         )}
         </>
       )}

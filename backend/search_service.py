@@ -26,7 +26,7 @@ from typing import Any, Protocol
 
 from fastapi import HTTPException, status
 from sqlalchemy import or_, and_, desc, asc, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from meilisearch.errors import (
     MeilisearchApiError,
     MeilisearchCommunicationError,
@@ -44,6 +44,7 @@ from embeddings import (
     BaseEmbeddingProvider,
     EmbeddingProviderError,
 )
+from product_visibility import public_product_filters, effective_product_stock
 
 logger = logging.getLogger("markethub.search_service")
 
@@ -102,7 +103,9 @@ def build_meilisearch_filter(
     seller_id: int | None = None,
 ) -> str | None:
     """Construct sanitized typed filter expression for Meilisearch without raw string interpolation."""
-    conditions: list[str] = []
+    # All public search modes hide unavailable products, including variant-backed
+    # products whose parent stock is stale. Meilisearch documents carry this flag.
+    conditions: list[str] = ["is_in_stock = true"]
 
     if category_id is not None:
         conditions.append(f"category_id = {int(category_id)}")
@@ -116,8 +119,8 @@ def build_meilisearch_filter(
     if max_price is not None:
         conditions.append(f"price <= {float(max_price)}")
 
-    if in_stock is True:
-        conditions.append("stock_quantity > 0")
+    # `is_in_stock` reflects parent or active-variant inventory and already
+    # covers the explicit in_stock=True request.
 
     return " AND ".join(conditions) if conditions else None
 
@@ -261,16 +264,7 @@ class SemanticVectorRetriever:
 
         # 2. Query eligible products with embeddings from PostgreSQL
         try:
-            approved_seller_ids_query = (
-                db.query(SellerApplication.user_id)
-                .join(User, User.id == SellerApplication.user_id)
-                .filter(
-                    User.role.in_(["SELLER", "ADMIN"]),
-                    SellerApplication.status == "APPROVED",
-                )
-                .distinct()
-            )
-
+            candidate_limit = max(50, min(2000, int(os.getenv("SEMANTIC_CANDIDATE_LIMIT", "500"))))
             query = (
                 db.query(
                     Product,
@@ -280,18 +274,12 @@ class SemanticVectorRetriever:
                 )
                 .join(Category, Product.category_id == Category.id)
                 .join(ProductEmbedding, Product.id == ProductEmbedding.product_id)
+                .options(selectinload(Product.variants))
                 .outerjoin(
                     SellerApplication,
                     (SellerApplication.user_id == Product.seller_id) & (SellerApplication.status == "APPROVED"),
                 )
-                .filter(
-                    Product.seller_id.in_(approved_seller_ids_query),
-                    Product.is_active == True,
-                    Product.moderation_status == "APPROVED",
-                    Product.price > 0,
-                    Product.name.isnot(None),
-                    func.length(func.trim(Product.name)) > 0,
-                )
+                .filter(*public_product_filters())
             )
 
             # Effective Category Filter
@@ -314,10 +302,9 @@ class SemanticVectorRetriever:
             if max_price is not None:
                 query = query.filter(Product.price <= Decimal(str(max_price)))
 
-            if in_stock is True:
-                query = query.filter(Product.stock_quantity > 0)
-
-            rows = query.all()
+            # JSONB vectors have no pgvector index in this deployment. Bound the
+            # CPU and memory cost to a bounded set of newest eligible products.
+            rows = query.order_by(Product.created_at.desc(), Product.id.desc()).limit(candidate_limit).all()
 
         except Exception as exc:
             logger.warning(
@@ -340,7 +327,7 @@ class SemanticVectorRetriever:
             if sim < self.min_similarity:
                 continue
 
-            stock = p.stock_quantity
+            stock = effective_product_stock(p)
             is_in_stock = stock > 0
             if stock <= 0:
                 avail_status = "OUT_OF_STOCK"
@@ -519,16 +506,6 @@ class PostgresqlRetriever:
         page: int = 1,
         limit: int = 20,
     ) -> SearchProductsResponse:
-        approved_seller_ids_query = (
-            db.query(SellerApplication.user_id)
-            .join(User, User.id == SellerApplication.user_id)
-            .filter(
-                User.role.in_(["SELLER", "ADMIN"]),
-                SellerApplication.status == "APPROVED",
-            )
-            .distinct()
-        )
-
         query = (
             db.query(
                 Product,
@@ -540,14 +517,8 @@ class PostgresqlRetriever:
                 SellerApplication,
                 (SellerApplication.user_id == Product.seller_id) & (SellerApplication.status == "APPROVED"),
             )
-            .filter(
-                Product.seller_id.in_(approved_seller_ids_query),
-                Product.is_active == True,
-                Product.moderation_status == "APPROVED",
-                Product.price > 0,
-                Product.name.isnot(None),
-                func.length(func.trim(Product.name)) > 0,
-            )
+            .options(selectinload(Product.variants))
+            .filter(*public_product_filters())
         )
 
         # Effective Category Filter
@@ -611,7 +582,8 @@ class PostgresqlRetriever:
             query = query.filter(Product.price <= Decimal(str(max_price)))
 
         if in_stock is True:
-            query = query.filter(Product.stock_quantity > 0)
+            # Shared availability predicate includes active, stocked variants.
+            pass
 
         # Sorting
         if sort == "price_asc":
@@ -640,7 +612,7 @@ class PostgresqlRetriever:
 
         items: list[PublicProductItem] = []
         for p, cat_name, s_name in rows:
-            stock = p.stock_quantity
+            stock = effective_product_stock(p)
             is_in_stock = stock > 0
             if stock <= 0:
                 avail_status = "OUT_OF_STOCK"

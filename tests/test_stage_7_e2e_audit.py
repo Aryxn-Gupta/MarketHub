@@ -274,15 +274,12 @@ def test_full_product_lifecycle_synchronization(db_session, meili_index):
         assert doc_updated.name == f"Audit Mechanical Keyboard Pro {suffix}"
         assert doc_updated.price == 179.99
 
-        # 4. INVENTORY STOCK ADJUSTMENT: Set stock to 0 -> Availability status must become OUT_OF_STOCK
+        # 4. INVENTORY STOCK ADJUSTMENT: Sold-out products are removed from public search.
         test_product.stock_quantity = 0
         db_session.commit()
         sync_product_to_meilisearch(db_session, test_product.id)
 
-        doc_oos = wait_for_meili_doc(meili_index, test_product.id, "availability_status", "OUT_OF_STOCK")
-        assert doc_oos.stock_quantity == 0
-        assert doc_oos.is_in_stock is False
-        assert doc_oos.availability_status == "OUT_OF_STOCK"
+        assert wait_for_meili_doc_absence(meili_index, test_product.id) is True
 
         # 5. DEACTIVATION: is_active = False -> Must be purged from Meilisearch
         test_product.is_active = False

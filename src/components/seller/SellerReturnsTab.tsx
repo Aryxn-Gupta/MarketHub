@@ -10,6 +10,7 @@ import type {
   ReplacementDispatchPayload,
 } from '../../types/seller'
 import { formatPrice } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 
@@ -62,30 +63,51 @@ function ReturnEvidenceLink({ url }: { url: string }) {
 
 interface SellerReturnsTabProps {
   returns: SellerReturnItem[]
+  totalReturns?: number
   isLoading: boolean
   error: string | null
+  targetFilter?: string | null
   onReviewReturn: (returnId: number, payload: ReturnReviewPayload) => Promise<void>
   onSchedulePickup: (returnId: number, payload: PickupSchedulePayload) => Promise<void>
   onUpdatePickup: (returnId: number, payload: PickupStatusPayload) => Promise<void>
   onInspectReturn: (returnId: number, payload: ReturnInspectionPayload) => Promise<void>
   onDispatchReplacement: (returnId: number, payload: ReplacementDispatchPayload) => Promise<void>
+  onReturnsQuery?: (page: number, status: string, requestType?: string) => Promise<void>
 }
 
 export function SellerReturnsTab({
   returns,
+  totalReturns,
   isLoading,
   error,
+  targetFilter: initialTargetFilter,
   onReviewReturn,
   onSchedulePickup,
   onUpdatePickup,
   onInspectReturn,
   onDispatchReplacement,
+  onReturnsQuery,
 }: SellerReturnsTabProps) {
-  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<string>(initialTargetFilter || 'ALL')
   const [currentPage, setCurrentPage] = useState(1)
+  const [prevTargetFilter, setPrevTargetFilter] = useState<string | null>(initialTargetFilter || null)
+
+  // Sync with incoming target filter during render
+  if (initialTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(initialTargetFilter || null)
+    if (initialTargetFilter) {
+      setStatusFilter(initialTargetFilter)
+      setCurrentPage(1)
+    }
+  }
   const pageSize = 10
   const [reviewingItem, setReviewingItem] = useState<SellerReturnItem | null>(null)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
+
+  useEffect(() => {
+    if (!onReturnsQuery) return
+    void onReturnsQuery(currentPage, statusFilter)
+  }, [currentPage, statusFilter, onReturnsQuery])
 
   // Review form states
   const [decision, setDecision] = useState<'ACCEPTED' | 'REJECTED'>('ACCEPTED')
@@ -103,6 +125,24 @@ export function SellerReturnsTab({
   // Accessible unique IDs for form elements
   const notesTextareaId = useId()
   const pickupDateId = useId()
+
+  // Escape key handler for all returns modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting && !actionBusy) {
+        if (reviewingItem) setReviewingItem(null)
+        else if (schedulingItem) setSchedulingItem(null)
+        else if (inspectionItem) setInspectionItem(null)
+        else if (dispatchItem) setDispatchItem(null)
+      }
+    }
+    if (reviewingItem || schedulingItem || inspectionItem || dispatchItem) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [reviewingItem, schedulingItem, inspectionItem, dispatchItem, isSubmitting, actionBusy])
 
   const handleOpenReview = (item: SellerReturnItem) => {
     setReviewingItem(item)
@@ -126,8 +166,11 @@ export function SellerReturnsTab({
         status: decision,
         seller_notes: sellerNotes.trim() || undefined,
       })
-      showSuccess(`Return #${reviewingItem.id} marked as ${decision}.`)
+      showSuccess(`Return ${reviewingItem.id} marked as ${decision}.`)
       setReviewingItem(null)
+      if (onReturnsQuery) {
+        await onReturnsQuery(currentPage, statusFilter)
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to submit return review.'
       setModalError(msg)
@@ -160,6 +203,9 @@ export function SellerReturnsTab({
         showSuccess('Pickup scheduled successfully.')
         setSchedulingItem(null)
         setActionSuccess({ returnId: schedulingItem.id, message: 'Pickup scheduled successfully.' })
+        if (onReturnsQuery) {
+          await onReturnsQuery(currentPage, statusFilter)
+        }
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Could not schedule pickup.')
       } finally {
@@ -178,6 +224,9 @@ export function SellerReturnsTab({
           failure_reason: failureReason?.trim(),
         })
         showSuccess(`Pickup updated to ${status}.`)
+        if (onReturnsQuery) {
+          await onReturnsQuery(currentPage, statusFilter)
+        }
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Could not update pickup status.')
       } finally {
@@ -198,6 +247,9 @@ export function SellerReturnsTab({
         showSuccess(passed ? 'Return inspection passed and approved.' : 'Return inspection marked as failed.')
         setInspectionItem(null)
         setInspectionNotes('')
+        if (onReturnsQuery) {
+          await onReturnsQuery(currentPage, statusFilter)
+        }
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Could not record inspection.')
       } finally {
@@ -219,6 +271,9 @@ export function SellerReturnsTab({
         })
         showSuccess('Replacement shipment dispatched successfully.')
         setDispatchItem(null)
+        if (onReturnsQuery) {
+          await onReturnsQuery(currentPage, statusFilter)
+        }
       } catch (err) {
         setActionError(err instanceof Error ? err.message : 'Could not record replacement shipment.')
       } finally {
@@ -227,17 +282,21 @@ export function SellerReturnsTab({
   }
 
   const filteredReturns = useMemo(() => {
+    if (onReturnsQuery) return returns
     return returns.filter((r) => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false
       return true
     })
-  }, [returns, statusFilter])
+  }, [returns, statusFilter, onReturnsQuery])
 
-  const totalPages = Math.ceil(filteredReturns.length / pageSize) || 1
-  const pagedReturns = useMemo(() => {
+  const isServerPaged = Boolean(onReturnsQuery)
+  const totalRecords = isServerPaged ? (totalReturns ?? returns.length) : filteredReturns.length
+  const totalPages = Math.ceil(totalRecords / pageSize) || 1
+  const displayedReturns = useMemo(() => {
+    if (isServerPaged) return returns
     const startIndex = (currentPage - 1) * pageSize
     return filteredReturns.slice(startIndex, startIndex + pageSize)
-  }, [filteredReturns, currentPage, pageSize])
+  }, [isServerPaged, returns, filteredReturns, currentPage, pageSize])
 
   return (
     <div className="seller-returns">
@@ -250,7 +309,7 @@ export function SellerReturnsTab({
         {/* Filter Bar */}
         <div className="seller-filter-bar">
           <div className="seller-card-title">
-            Product Returns ({returns.length})
+            Product Returns ({totalRecords})
           </div>
 
           <div className="seller-filter-tabs">
@@ -280,7 +339,7 @@ export function SellerReturnsTab({
           <div className="seller-empty-state">
             <p style={{ color: 'var(--status-danger-text, #EF4444)' }}>{error}</p>
           </div>
-        ) : filteredReturns.length === 0 ? (
+        ) : displayedReturns.length === 0 ? (
           <div className="seller-empty-state">
             <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="1.5">
               <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
@@ -288,7 +347,7 @@ export function SellerReturnsTab({
             </svg>
             <h3>No return requests</h3>
             <p>
-              {returns.length === 0
+              {totalRecords === 0 && statusFilter === 'ALL'
                 ? 'No return requests have been submitted for your products.'
                 : 'No return requests match the selected status.'}
             </p>
@@ -299,7 +358,7 @@ export function SellerReturnsTab({
             <table className="seller-table">
               <thead>
                 <tr>
-                  <th>Return #</th>
+                  <th>Return ID</th>
                   <th>Order &amp; Product</th>
                   <th>Quantity</th>
                   <th>Customer Reason</th>
@@ -309,18 +368,18 @@ export function SellerReturnsTab({
                 </tr>
               </thead>
               <tbody>
-                {pagedReturns.map((item) => (
+                {displayedReturns.map((item) => (
                   <tr key={item.id}>
                     <td>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Return #{item.id}</div>
+                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Return {item.id}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        {item.created_at ? new Date(item.created_at).toLocaleDateString() : '—'}
+                        {item.created_at ? formatDate(item.created_at) : '—'}
                       </div>
                     </td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{item.product_name}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        Order #{item.order_id} &bull; Customer: {item.customer_name}
+                        Order {item.order_id} &bull; Customer: {item.customer_name}
                       </div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>
                         {item.request_type || 'RETURN'}
@@ -534,14 +593,14 @@ export function SellerReturnsTab({
               }}
             >
               <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                {Math.min(currentPage * pageSize, filteredReturns.length)} of {filteredReturns.length} return requests
+                Showing {(currentPage - 1) * pageSize + (totalRecords > 0 ? 1 : 0)} to{' '}
+                {Math.min(currentPage * pageSize, totalRecords)} of {totalRecords} return requests
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <button
                   type="button"
                   className="seller-btn-secondary"
-                  disabled={currentPage <= 1}
+                  disabled={currentPage <= 1 || isLoading}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                   style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                 >
@@ -553,7 +612,7 @@ export function SellerReturnsTab({
                 <button
                   type="button"
                   className="seller-btn-secondary"
-                  disabled={currentPage >= totalPages}
+                  disabled={currentPage >= totalPages || isLoading}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                   style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
                 >
@@ -571,7 +630,7 @@ export function SellerReturnsTab({
         <div className="seller-modal-overlay">
           <div className="seller-modal-dialog">
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Review {reviewingItem.request_type || 'Return'} #{reviewingItem.id}</h3>
+              <h3 className="seller-modal-title">Review {reviewingItem.request_type || 'Return'} {reviewingItem.id}</h3>
               <button
                 type="button"
                 className="seller-modal-close"

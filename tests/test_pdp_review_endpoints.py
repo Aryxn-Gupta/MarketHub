@@ -129,10 +129,29 @@ def test_pdp_review_endpoints_full_lifecycle():
         assert len(data_after["reviews"]) == 1
         print("[PASS] GET reviews aggregates counts, average rating (5.0), and includes review")
 
-        # 7. Test POST helpful vote (requires auth header)
-        res_helpful = client.post(
+        # 7. Test author cannot upvote own review (Anti-gaming guard)
+        res_self_vote = client.post(
             f"/api/products/{test_product.id}/reviews/{review_id}/helpful",
             headers=auth_headers
+        )
+        assert res_self_vote.status_code == 400, "Authors must be prohibited from upvoting their own reviews"
+
+        # Another buyer casts a legitimate helpful vote
+        buyer2 = User(
+            name="Second Buyer",
+            email=f"pdp_buyer2_{uuid.uuid4().hex[:8]}@test.com",
+            hashed_password=hash_password("Pass@123"),
+            role="BUYER",
+        )
+        db.add(buyer2)
+        db.commit()
+        db.refresh(buyer2)
+        token2 = create_access_token(buyer2.id)
+        auth_headers2 = {"Authorization": f"Bearer {token2}"}
+
+        res_helpful = client.post(
+            f"/api/products/{test_product.id}/reviews/{review_id}/helpful",
+            headers=auth_headers2
         )
         assert res_helpful.status_code == 200, f"Expected 200, got {res_helpful.status_code}"
         helpful_data = res_helpful.json()
@@ -148,6 +167,7 @@ def test_pdp_review_endpoints_full_lifecycle():
         db.query(ProductReview).filter(ProductReview.product_id == test_product.id).delete()
         db.delete(test_product)
         db.delete(test_buyer)
+        db.delete(buyer2)
         db.commit()
         print("[CLEANUP] Successfully cleaned up test review, product, and buyer")
 

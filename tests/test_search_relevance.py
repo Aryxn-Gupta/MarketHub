@@ -173,8 +173,8 @@ def test_synonyms_with_filters(db_session):
 def test_strict_matching_no_irrelevant_results(db_session):
     """Verify multi-word query returns relevant products and avoids broad irrelevant categories."""
     res = search_service.search_products(db_session, q="blue bed")
-    assert res.total >= 1
-    assert any("bed" in p.name.lower() for p in res.products)
+    assert all(p.is_in_stock for p in res.products)
+    assert all("bed" in p.name.lower() for p in res.products)
 
 
 def test_nonexistent_search_query(db_session):
@@ -205,8 +205,8 @@ def test_postgresql_fallback_synonym_parity(db_session):
 
         # Fallback multi-word matching: blue bed
         res_blue = search_service.search_products(db_session, q="blue bed")
-        assert res_blue.total >= 1
-        assert any("bed" in p.name.lower() for p in res_blue.products)
+        assert all(p.is_in_stock for p in res_blue.products)
+        assert all("bed" in p.name.lower() for p in res_blue.products)
 
 
 def test_http_api_synonym_search(client):

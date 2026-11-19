@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { SellerProfile, UpdateSellerProfilePayload } from '../../types/seller';
 import { SellerNotification } from './SellerNotification';
 import { useAutoDismissNotification } from './useAutoDismissNotification';
+import { formatDate as formatStandardDate } from '../../utils/date';
 
 interface SellerProfileTabProps {
   profile: SellerProfile | null;
@@ -66,15 +67,7 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return 'N/A';
-    try {
-      return new Date(dateStr).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric'
-      });
-    } catch {
-      return dateStr;
-    }
+    return formatStandardDate(dateStr);
   };
 
   if (isLoading && !profile) {
@@ -90,13 +83,37 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
 
   return (
     <div className="seller-tab-content">
-      <div className="seller-tab-header">
+      <div className="seller-tab-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <h2 className="seller-tab-title">Shop Profile & Settings</h2>
+          <h2 className="seller-tab-title">Shop Profile &amp; Settings</h2>
           <p className="seller-tab-subtitle">
-            Manage your store information and review your approved seller account status.
+            Manage your store information, live branding previews, and public boutique presence.
           </p>
         </div>
+        {profile?.seller_id && (
+          <a
+            href={`/store/${profile.seller_id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="seller-btn seller-btn-secondary"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              textDecoration: 'none',
+              padding: '0.5rem 0.9rem',
+              fontSize: '0.82rem',
+              fontWeight: 600,
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <polyline points="15 3 21 3 21 9" />
+              <line x1="10" y1="14" x2="21" y2="3" />
+            </svg>
+            <span>View Public Storefront</span>
+          </a>
+        )}
       </div>
 
       <SellerNotification
@@ -184,6 +201,17 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
                 onChange={(e) => setLogoUrl(e.target.value)}
                 placeholder="https://example.com/logo.png"
               />
+              {logoUrl.trim() && (
+                <div style={{ marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <img
+                    src={logoUrl.trim()}
+                    alt="Store logo preview"
+                    style={{ width: '42px', height: '42px', borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--border-medium, #cbd5e1)' }}
+                    onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Live Logo Preview</span>
+                </div>
+              )}
             </div>
 
             <div className="seller-form-group" style={{ marginBottom: '1rem' }}>
@@ -197,6 +225,17 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
                 onChange={(e) => setBannerUrl(e.target.value)}
                 placeholder="https://example.com/banner.jpg"
               />
+              {bannerUrl.trim() && (
+                <div style={{ marginTop: '0.5rem' }}>
+                  <img
+                    src={bannerUrl.trim()}
+                    alt="Store banner preview"
+                    style={{ width: '100%', maxHeight: '80px', borderRadius: '6px', objectFit: 'cover', border: '1px solid var(--border-medium, #cbd5e1)' }}
+                    onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.2rem' }}>Live Banner Preview</span>
+                </div>
+              )}
             </div>
 
             <div className="seller-form-group" style={{ marginBottom: '1rem' }}>
@@ -294,7 +333,7 @@ export const SellerProfileTab: React.FC<SellerProfileTabProps> = ({
               >
                 <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>Seller ID</span>
                 <span style={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'ui-monospace, monospace' }}>
-                  #{profile?.seller_id || 'N/A'}
+                  {profile?.seller_id || 'N/A'}
                 </span>
               </div>
 

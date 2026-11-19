@@ -269,12 +269,12 @@ def test_pagination(db_session, search_fixture):
     assert res_p1.page == 1
     assert res_p1.limit == 2
     assert len(res_p1.products) == 2
-    assert res_p1.total == 4
+    assert res_p1.total == 3  # Sold-out products are excluded from public discovery.
     assert res_p1.total_pages == 2
 
     res_p2 = search_service.search_products(db_session, q=suffix, page=2, limit=2)
     assert res_p2.page == 2
-    assert len(res_p2.products) == 2
+    assert len(res_p2.products) == 1
 
     # Mutually exclusive items across pages
     ids_p1 = {p.id for p in res_p1.products}

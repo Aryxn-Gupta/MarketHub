@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import type { AdminApplicationsListResponse, AdminApplicationItem } from '../../types/admin'
 import { AdminNotification } from './AdminNotification'
+import { formatDate, formatDateTime } from '../../utils/date'
+import { AdminDateFilter } from './AdminDateFilter'
 
 interface AdminApplicationsTabProps {
   applicationsData: AdminApplicationsListResponse | null
@@ -8,6 +10,11 @@ interface AdminApplicationsTabProps {
   error: string | null
   statusFilter: string
   onStatusFilterChange: (status: string) => void
+  searchTerm?: string
+  onSearchTermChange?: (term: string) => void
+  startDate?: string
+  endDate?: string
+  onDateRangeChange?: (start: string, end: string) => void
   currentPage: number
   pageSize: number
   totalCount: number
@@ -18,41 +25,7 @@ interface AdminApplicationsTabProps {
   actionInProgressId: number | null
 }
 
-/**
- * Format ISO datetime string into readable date.
- */
-function formatDate(isoString?: string | null): string {
-  if (!isoString) return '—'
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })
-  } catch {
-    return '—'
-  }
-}
 
-/**
- * Format ISO datetime string into readable date and time.
- */
-function formatDateTime(isoString?: string | null): string {
-  if (!isoString) return '—'
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return '—'
-  }
-}
 
 /**
  * Tab 3: Seller Applications Review
@@ -66,6 +39,11 @@ export function AdminApplicationsTab({
   error,
   statusFilter,
   onStatusFilterChange,
+  searchTerm,
+  onSearchTermChange,
+  startDate,
+  endDate,
+  onDateRangeChange,
   currentPage,
   pageSize,
   totalCount,
@@ -82,6 +60,23 @@ export function AdminApplicationsTab({
 
   // Details drawer/modal state
   const [detailApp, setDetailApp] = useState<AdminApplicationItem | null>(null)
+
+  // Escape key support for rejection and detail modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (rejectingApp && !isSubmittingRejection) {
+          setRejectingApp(null)
+          setRejectionReasonInput('')
+          setRejectionError(null)
+        } else if (detailApp) {
+          setDetailApp(null)
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [rejectingApp, isSubmittingRejection, detailApp])
 
   const handleOpenRejectModal = (app: AdminApplicationItem) => {
     setRejectingApp(app)
@@ -120,8 +115,20 @@ export function AdminApplicationsTab({
   }
 
   return (
-    <div className="admin-card">
-      {/* 1. Status Filter Tabs & Summary */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+      {onDateRangeChange && (
+        <AdminDateFilter
+          startDate={startDate || ''}
+          endDate={endDate || ''}
+          onDateRangeChange={onDateRangeChange}
+          isLoading={isLoading}
+          title="Seller Applications"
+          allowAll={true}
+        />
+      )}
+
+      <div className="admin-card">
+        {/* 1. Status Filter Tabs & Summary */}
       <div className="admin-toolbar">
         <div className="admin-filter-tabs">
           {[
@@ -142,6 +149,29 @@ export function AdminApplicationsTab({
           ))}
         </div>
 
+        {onSearchTermChange && (
+          <div className="admin-search-wrapper" style={{ minWidth: '260px' }}>
+            <input
+              type="text"
+              className="admin-search-input"
+              placeholder="Search by ID, applicant, email, or shop..."
+              value={searchTerm || ''}
+              onChange={(e) => onSearchTermChange(e.target.value)}
+              aria-label="Search seller applications by ID, applicant, email, or shop"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                className="admin-search-clear"
+                onClick={() => onSearchTermChange('')}
+                aria-label="Clear search"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
+
         <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
           Showing {applicationsData?.count ?? 0} application records
         </div>
@@ -155,8 +185,8 @@ export function AdminApplicationsTab({
               style={{
                 width: '36px',
                 height: '36px',
-                border: '3px solid rgba(245, 158, 11, 0.2)',
-                borderTopColor: '#F59E0B',
+                border: '3px solid var(--border-subtle)',
+                borderTopColor: 'var(--color-purple)',
                 borderRadius: '50%',
                 animation: 'spin 0.8s linear infinite',
                 marginBottom: '0.5rem',
@@ -186,10 +216,22 @@ export function AdminApplicationsTab({
             </div>
             <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>No Seller Applications Found</div>
             <div className="admin-state-msg">
-              {statusFilter !== 'ALL'
+              {searchTerm
+                ? 'No seller applications match your search query.'
+                : statusFilter !== 'ALL'
                 ? `No merchant applications currently match the "${statusFilter}" status filter.`
                 : 'No merchant applications exist in the platform database.'}
             </div>
+            {searchTerm && onSearchTermChange && (
+              <button
+                type="button"
+                className="admin-btn-retry"
+                style={{ marginTop: '0.75rem' }}
+                onClick={() => onSearchTermChange('')}
+              >
+                Clear Search
+              </button>
+            )}
           </div>
         ) : (
           <table className="admin-table">
@@ -207,7 +249,7 @@ export function AdminApplicationsTab({
             <tbody>
               {applicationsData.applications.map((app) => (
                 <tr key={app.id}>
-                  <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>#{app.id}</td>
+                  <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>{app.id}</td>
                   <td>
                     <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{app.shop_name}</div>
                     <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
@@ -243,11 +285,13 @@ export function AdminApplicationsTab({
                             <span style={{ color: 'var(--text-muted)' }}>—</span>
                           )}
 
-                          {onRetryNotification && (app.status === 'APPROVED' || app.status === 'REJECTED') && (
+                          {onRetryNotification &&
+                            (app.status === 'APPROVED' || app.status === 'REJECTED') &&
+                            app.notification_status !== 'SENT' && (
                             <button
                               type="button"
                               onClick={() => onRetryNotification(app.id)}
-                              disabled={actionInProgressId === app.id}
+                              disabled={actionInProgressId === app.id || app.notification_status === 'PENDING'}
                               style={{
                                 background: 'none',
                                 border: 'none',
@@ -365,6 +409,9 @@ export function AdminApplicationsTab({
       {rejectingApp && (
         <div
           className="admin-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-rejection-modal-title"
           onClick={handleCloseRejectModal}
         >
           <div
@@ -379,7 +426,7 @@ export function AdminApplicationsTab({
                     display: 'inline-block',
                     padding: '0.2rem 0.55rem',
                     backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                    color: '#F87171',
+                    color: 'var(--status-danger-text)',
                     borderRadius: '9999px',
                     fontSize: '0.72rem',
                     fontWeight: 700,
@@ -389,18 +436,19 @@ export function AdminApplicationsTab({
                 >
                   Application Review
                 </span>
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: 'var(--text-primary, #1A1D1F)' }}>
+                <h3 id="admin-rejection-modal-title" style={{ fontSize: '1.2rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                   Reject Seller Application
                 </h3>
               </div>
               <button
                 type="button"
+                aria-label="Close rejection modal"
                 onClick={handleCloseRejectModal}
                 disabled={isSubmittingRejection}
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: 'var(--text-muted, #6C727A)',
+                  color: 'var(--text-muted)',
                   fontSize: '1.2rem',
                   cursor: 'pointer',
                   padding: '0.25rem',
@@ -412,17 +460,17 @@ export function AdminApplicationsTab({
 
             <div
               style={{
-                backgroundColor: 'var(--bg-surface-hover, #F8F9FA)',
-                border: '1px solid var(--border-subtle, rgba(0, 0, 0, 0.08))',
+                backgroundColor: 'var(--bg-surface-hover)',
+                border: '1px solid var(--border-subtle)',
                 borderRadius: '10px',
                 padding: '0.85rem 1rem',
                 marginBottom: '1.25rem',
                 fontSize: '0.86rem',
-                color: 'var(--text-primary, #1A1D1F)',
+                color: 'var(--text-primary)',
               }}
             >
               <div><strong>Shop Name:</strong> {rejectingApp.shop_name}</div>
-              <div style={{ marginTop: '0.25rem', color: 'var(--text-muted, #6C727A)' }}>
+              <div style={{ marginTop: '0.25rem', color: 'var(--text-muted)' }}>
                 <strong>Applicant:</strong> {rejectingApp.applicant_name} ({rejectingApp.applicant_email})
               </div>
             </div>
@@ -435,10 +483,10 @@ export function AdminApplicationsTab({
                   fontSize: '0.85rem',
                   fontWeight: 600,
                   marginBottom: '0.45rem',
-                  color: 'var(--text-secondary, #4A5056)',
+                  color: 'var(--text-secondary)',
                 }}
               >
-                Rejection Reason <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>* (Mandatory)</span>
+                Rejection Reason <span style={{ color: 'var(--status-danger-text)' }}>* (Mandatory)</span>
               </label>
               <textarea
                 id="admin-rejection-reason"
@@ -453,11 +501,11 @@ export function AdminApplicationsTab({
                 disabled={isSubmittingRejection}
                 style={{
                   width: '100%',
-                  backgroundColor: 'var(--bg-primary, #F8F9FA)',
-                  border: `1px solid ${rejectionError ? '#EF4444' : 'var(--border-medium, rgba(0, 0, 0, 0.15))'}`,
+                  backgroundColor: 'var(--bg-surface)',
+                  border: `1px solid ${rejectionError ? 'var(--status-danger-text)' : 'var(--border-subtle)'}`,
                   borderRadius: '10px',
                   padding: '0.75rem',
-                  color: 'var(--text-primary, #1A1D1F)',
+                  color: 'var(--text-primary)',
                   fontSize: '0.88rem',
                   fontFamily: 'inherit',
                   resize: 'vertical',
@@ -465,7 +513,7 @@ export function AdminApplicationsTab({
                   boxSizing: 'border-box',
                 }}
               />
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.35rem', fontSize: '0.74rem', color: 'var(--text-muted, #6C727A)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.35rem', fontSize: '0.74rem', color: 'var(--text-muted)' }}>
                 <span>Rejection reason must be supplied by Admin.</span>
                 <span>{rejectionReasonInput.length}/500</span>
               </div>
@@ -512,14 +560,12 @@ export function AdminApplicationsTab({
               </button>
               <button
                 type="button"
+                className="admin-action-btn-reject"
                 onClick={handleConfirmRejection}
                 disabled={isSubmittingRejection || rejectionReasonInput.trim().length < 5}
                 style={{
                   padding: '0.65rem 1.35rem',
                   borderRadius: '10px',
-                  backgroundColor: '#DC2626',
-                  border: 'none',
-                  color: '#FFFFFF',
                   fontWeight: 700,
                   fontSize: '0.86rem',
                   cursor: (isSubmittingRejection || rejectionReasonInput.trim().length < 5) ? 'not-allowed' : 'pointer',
@@ -540,6 +586,9 @@ export function AdminApplicationsTab({
       {detailApp && (
         <div
           className="admin-modal-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-detail-app-title"
           onClick={() => setDetailApp(null)}
         >
           <div
@@ -552,15 +601,16 @@ export function AdminApplicationsTab({
                 <span className={`admin-status-pill admin-status-${detailApp.status}`} style={{ marginBottom: '0.35rem', display: 'inline-block' }}>
                   {detailApp.status}
                 </span>
-                <h3 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+                <h3 id="admin-detail-app-title" style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                   {detailApp.shop_name}
                 </h3>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  Application #{detailApp.id} • Submitted {formatDateTime(detailApp.created_at)}
+                  Application {detailApp.id} • Submitted {formatDateTime(detailApp.created_at)}
                 </span>
               </div>
               <button
                 type="button"
+                aria-label="Close application details"
                 onClick={() => setDetailApp(null)}
                 style={{
                   background: 'none',
@@ -582,7 +632,7 @@ export function AdminApplicationsTab({
               <div className="admin-modal-two-col-grid">
                 <div><strong>Full Name:</strong> {detailApp.applicant_name}</div>
                 <div><strong>Email:</strong> {detailApp.applicant_email}</div>
-                <div><strong>User ID:</strong> #{detailApp.user_id}</div>
+                <div><strong>User ID:</strong> {detailApp.user_id}</div>
                 <div><strong>Contact Phone:</strong> {detailApp.phone || '—'}</div>
               </div>
             </div>
@@ -638,9 +688,9 @@ export function AdminApplicationsTab({
                           fontSize: '0.74rem',
                           padding: '0.15rem 0.5rem',
                           borderRadius: '4px',
-                          backgroundColor: 'var(--admin-bg-subtle, #F1F5F9)',
-                          color: 'var(--admin-text-secondary, #334155)',
-                          border: '1px solid var(--admin-border, #CBD5E1)',
+                          backgroundColor: 'var(--bg-surface-hover)',
+                          color: 'var(--text-secondary)',
+                          border: '1px solid var(--border-subtle)',
                           fontWeight: 500,
                         }}
                       >
@@ -702,14 +752,16 @@ export function AdminApplicationsTab({
             {/* Modal Actions */}
             <div className="admin-app-modal-footer">
               <div className="admin-app-modal-footer-left">
-                {onRetryNotification && (detailApp.status === 'APPROVED' || detailApp.status === 'REJECTED') && (
+                {onRetryNotification &&
+                  (detailApp.status === 'APPROVED' || detailApp.status === 'REJECTED') &&
+                  detailApp.notification_status !== 'SENT' && (
                   <button
                     type="button"
                     onClick={async () => {
                       await onRetryNotification(detailApp.id)
                       setDetailApp(null)
                     }}
-                    disabled={actionInProgressId === detailApp.id}
+                    disabled={actionInProgressId === detailApp.id || detailApp.notification_status === 'PENDING'}
                     style={{
                       padding: '0.55rem 0.95rem',
                       borderRadius: '8px',
@@ -775,6 +827,7 @@ export function AdminApplicationsTab({
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

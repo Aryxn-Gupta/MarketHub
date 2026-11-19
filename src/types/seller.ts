@@ -12,7 +12,20 @@ export type SellerActiveTab =
   | 'refunds'
   | 'reviews'
   | 'inquiries'
+  | 'activity'
   | 'profile'
+
+export interface SellerNavigateOptions {
+  orderStatus?: string
+  stockFilter?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
+  inventoryStatus?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
+  productStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE'
+  inquiryFilter?: 'ALL' | 'UNANSWERED' | 'OPEN' | 'RESOLVED'
+  subTab?: 'returns' | 'refunds'
+  returnStatus?: string
+}
+
+export type SellerNavigateHandler = (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
 
 export interface CustomerReviewItem {
   id: number
@@ -311,6 +324,7 @@ export interface SellerProductVariant {
   title: string
   attributes?: Record<string, string | number>
   price: number
+  cost_price?: number | null
   stock_quantity: number
   is_active: boolean
   is_in_stock?: boolean
@@ -321,6 +335,7 @@ export interface ProductVariantCreatePayload {
   title: string
   attributes?: Record<string, string | number>
   price: number
+  cost_price?: number | null
   stock_quantity: number
   is_active?: boolean
 }
@@ -330,6 +345,7 @@ export interface ProductVariantUpdatePayload {
   title?: string
   attributes?: Record<string, string | number>
   price?: number
+  cost_price?: number | null
   stock_quantity?: number
   is_active?: boolean
 }
@@ -342,6 +358,7 @@ export interface SellerProduct {
   name: string
   description?: string | null
   price: number
+  cost_price?: number | null
   sku?: string | null
   image_url?: string | null
   stock_quantity: number
@@ -365,6 +382,7 @@ export interface ProductCreatePayload {
   name: string
   description?: string
   price: number
+  cost_price?: number | null
   category_id: number
   sku?: string
   image_url?: string
@@ -376,6 +394,7 @@ export interface ProductUpdatePayload {
   name?: string
   description?: string
   price?: number
+  cost_price?: number | null
   category_id?: number
   sku?: string
   image_url?: string
@@ -403,10 +422,18 @@ export interface InventoryItem {
   is_low_stock: boolean
   is_out_of_stock: boolean
   updated_at?: string | null
+  image_url?: string | null
+  low_stock_threshold?: number
 }
 
 export interface SellerInventoryResponse {
   total: number
+  page: number
+  limit: number
+  total_pages: number
+  all_total: number
+  low_stock_total: number
+  out_of_stock_total: number
   inventory: InventoryItem[]
 }
 
@@ -420,6 +447,7 @@ export interface InventoryAdjustmentItem {
   id: number
   product_id: number
   product_name?: string | null
+  sku?: string | null
   seller_id: number
   change_quantity: number
   previous_stock: number
@@ -582,7 +610,7 @@ export interface SellerRefundsListResponse {
 }
 
 export interface RefundReviewPayload {
-  status: 'APPROVED' | 'PROCESSED' | 'REJECTED'
+  status?: 'APPROVED' | 'PROCESSED' | 'REJECTED'
   notes?: string
 }
 
@@ -654,4 +682,205 @@ export interface UpdateSellerProfilePayload {
   business_type?: string | null
   city?: string | null
   state?: string | null
+}
+
+// ==========================================
+// PHASE 4: NOTIFICATIONS, FORECAST, INSIGHTS, COUPONS, AUDIT
+// ==========================================
+
+export interface SellerNotificationItem {
+  id: number
+  seller_id: number
+  category: string
+  title: string
+  message: string
+  link?: string | null
+  is_read: boolean
+  created_at?: string | null
+}
+
+export interface SellerNotificationListResponse {
+  items: SellerNotificationItem[]
+  total: number
+  unread_count: number
+  page: number
+  limit: number
+}
+
+export interface InventoryForecastItem {
+  product_id: number
+  name: string
+  sku?: string | null
+  image_url?: string | null
+  current_stock: number
+  units_sold_7d: number
+  units_sold_30d: number
+  units_sold_90d: number
+  daily_velocity: number
+  days_remaining: number | null
+  projected_stockout_date: string | null
+  classification: 'CRITICAL' | 'WARNING' | 'HEALTHY' | 'SLOW_MOVING'
+  suggested_reorder_qty: number
+}
+
+export interface InventoryForecastResponse {
+  status_counts: {
+    CRITICAL: number
+    WARNING: number
+    HEALTHY: number
+    SLOW_MOVING: number
+  }
+  total_products: number
+  items: InventoryForecastItem[]
+}
+
+export interface ProductProfitabilityItem {
+  product_id: number
+  name: string
+  sku?: string | null
+  image_url?: string | null
+  selling_price: number
+  cost_price: number | null
+  has_cost_price: boolean
+  unit_profit: number | null
+  gross_margin_percent: number | null
+  units_sold: number
+  revenue: number
+  total_cogs: number | null
+  gross_profit: number | null
+  stock_quantity: number
+}
+
+export interface ProductProfitabilityResponse {
+  period: string
+  total_revenue: number
+  total_cogs: number
+  total_gross_profit: number
+  average_margin_percent: number
+  configured_count: number
+  unconfigured_count: number
+  products: ProductProfitabilityItem[]
+}
+
+export interface ProductDemandItem {
+  product_id: number
+  name: string
+  sku?: string | null
+  image_url?: string | null
+  price: number
+  stock_quantity: number
+  wishlist_count: number
+  cart_quantity: number
+  sales_30d: number
+  units_sold?: number
+  inquiries_count: number
+  reviews_count: number
+  average_rating: number
+  demand_score: number
+  is_high_interest_low_stock: boolean
+  is_high_wishlist_low_sales: boolean
+}
+
+export interface ProductDemandResponse {
+  total_products: number
+  high_interest_low_stock_count: number
+  high_wishlist_low_sales_count: number
+  category_demand?: Array<{ category: string; units_sold: number; product_count: number }>
+  items: ProductDemandItem[]
+}
+
+export interface ShippingAnalyticsResponse {
+  period: string
+  total_packages: number
+  status_breakdown: Record<string, number>
+  delivery_success_rate: number
+  cancellation_rate: number
+  average_dispatch_latency_hours: number
+  estimated_transit_days: number
+  top_regions: Array<{ state: string; orders_count: number; share_percent: number }>
+}
+
+export interface CustomerInsightsResponse {
+  total_unique_customers: number
+  first_time_customers: number
+  repeat_customers: number
+  repeat_customer_rate: number
+  average_customer_ltv: number
+  total_customer_spend: number
+  top_customers: Array<{
+    customer_name: string
+    customer_email?: string | null
+    city?: string | null
+    state?: string | null
+    orders_count: number
+    total_spend: number
+    first_order_date?: string | null
+    latest_order_date?: string | null
+  }>
+  geographic_distribution: Array<{ location: string; customer_count: number }>
+}
+
+export interface SellerCouponItem {
+  id: number
+  seller_id: number
+  code: string
+  discount_type: 'PERCENTAGE' | 'FIXED'
+  discount_value: number
+  min_order_value: number
+  max_discount_amount?: number | null
+  usage_limit?: number | null
+  used_count: number
+  valid_from?: string | null
+  valid_until?: string | null
+  is_active: boolean
+  created_at?: string | null
+  updated_at?: string | null
+}
+
+export interface SellerCouponCreatePayload {
+  code: string
+  discount_type: 'PERCENTAGE' | 'FIXED'
+  discount_value: number
+  min_order_value?: number
+  max_discount_amount?: number | null
+  usage_limit?: number | null
+  valid_from?: string | null
+  valid_until?: string | null
+  is_active?: boolean
+}
+
+export interface SellerCouponUpdatePayload {
+  discount_type?: 'PERCENTAGE' | 'FIXED'
+  discount_value?: number
+  min_order_value?: number
+  max_discount_amount?: number | null
+  usage_limit?: number | null
+  valid_from?: string | null
+  valid_until?: string | null
+  is_active?: boolean
+}
+
+export interface SellerAuditLogItem {
+  id: number
+  seller_id: number
+  actor_id?: number | null
+  actor_name?: string | null
+  category: string
+  action: string
+  entity_type?: string | null
+  entity_id?: string | null
+  entity_name?: string | null
+  previous_values?: Record<string, unknown> | null
+  new_values?: Record<string, unknown> | null
+  status: string
+  reason?: string | null
+  ip_address?: string | null
+  created_at?: string | null
+}
+
+export interface SellerAuditLogResponse {
+  items: SellerAuditLogItem[]
+  total: number
+  page: number
+  limit: number
 }

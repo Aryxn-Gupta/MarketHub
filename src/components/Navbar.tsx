@@ -29,6 +29,7 @@ interface NavbarProps {
   onOpenOrders?: () => void
   onOpenAddresses?: () => void
   onNavigateWishlist?: () => void
+  onOpenSettings?: () => void
 }
 
 export function Navbar({
@@ -49,6 +50,7 @@ export function Navbar({
   onOpenOrders,
   onOpenAddresses,
   onNavigateWishlist,
+  onOpenSettings,
 }: NavbarProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [isProfileOpen, setIsProfileOpen] = useState(false)
@@ -928,7 +930,10 @@ export function Navbar({
                         type="button"
                         className="profile-menu-item"
                         role="menuitem"
-                        onClick={() => setIsProfileOpen(false)}
+                        onClick={() => {
+                          setIsProfileOpen(false)
+                          onOpenSettings?.()
+                        }}
                       >
                         <SettingsIcon />
                         <span>Settings</span>
@@ -1002,7 +1007,10 @@ export function Navbar({
                         type="button"
                         className="profile-menu-item"
                         role="menuitem"
-                        onClick={() => setIsProfileOpen(false)}
+                        onClick={() => {
+                          setIsProfileOpen(false)
+                          onOpenSettings?.()
+                        }}
                       >
                         <SettingsIcon />
                         <span>Settings</span>

@@ -1,4 +1,4 @@
-import { ORDER_ENDPOINTS } from '../constants/auth'
+import { API_BASE_URL, ORDER_ENDPOINTS } from '../constants/auth'
 import { getToken, handleSessionExpired } from './authService'
 import type {
   CheckoutSummaryResponse,
@@ -84,7 +84,12 @@ async function authFetch<T>(url: string, options: RequestInit = {}): Promise<T> 
   }
   headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(url, { ...options, headers })
+  const cleanBase = (API_BASE_URL || '').replace(/\/+$/, '')
+  const resolvedUrl = url.startsWith('http://') || url.startsWith('https://')
+    ? url
+    : `${cleanBase}/${url.replace(/^\/+/, '')}`
+
+  const res = await fetch(resolvedUrl, { ...options, headers })
   if (res.status === 401) {
     handleSessionExpired()
   }
@@ -100,10 +105,21 @@ export async function fetchCheckoutSummary(params: {
   address_id?: number | null
   direct_buy_item?: DirectBuyItem | null
   shipping_pincode?: string
+  coupon_code?: string
 }): Promise<CheckoutSummaryResponse> {
   return authFetch<CheckoutSummaryResponse>(ORDER_ENDPOINTS.CHECKOUT_SUMMARY, {
     method: 'POST',
     body: JSON.stringify(params),
+  })
+}
+
+export async function applyCheckoutCoupon(
+  code: string,
+  directBuyItem?: DirectBuyItem | null
+): Promise<{ valid: boolean; code: string; seller_id: number; discount_amount: number; message: string }> {
+  return authFetch<{ valid: boolean; code: string; seller_id: number; discount_amount: number; message: string }>(ORDER_ENDPOINTS.APPLY_COUPON, {
+    method: 'POST',
+    body: JSON.stringify({ code, direct_buy_item: directBuyItem }),
   })
 }
 
@@ -114,8 +130,8 @@ export async function submitOrder(payload: OrderCreatePayload): Promise<OrderRes
   })
 }
 
-export async function fetchBuyerOrders(): Promise<OrderListResponse> {
-  return authFetch<OrderListResponse>(ORDER_ENDPOINTS.LIST)
+export async function fetchBuyerOrders(page = 1, limit = 20): Promise<OrderListResponse> {
+  return authFetch<OrderListResponse>(ORDER_ENDPOINTS.LIST(page, limit))
 }
 
 export async function fetchOrderDetail(orderId: number): Promise<OrderResponse> {

@@ -5,16 +5,18 @@ interface AdminPlaceholderTabProps {
   title: string
   description: string
   moduleBadge?: string
+  capabilities?: string[]
 }
 
 /**
  * Reusable placeholder card for commerce modules pending backend implementation
- * (e.g., Products, Orders, Categories, Platform Settings).
+ * (e.g., Brand Management, Payment Transactions, Commissions, Settlements, Payouts, Coupons, Campaigns).
  */
 export function AdminPlaceholderTab({
   title,
   description,
-  moduleBadge = 'Module Pending',
+  moduleBadge = 'Coming Soon',
+  capabilities = [],
 }: AdminPlaceholderTabProps) {
   return (
     <div className="admin-card">
@@ -29,6 +31,19 @@ export function AdminPlaceholderTab({
         <h2 className="admin-placeholder-title">{title}</h2>
         <p className="admin-placeholder-text">{description}</p>
         <span className="admin-placeholder-badge">{moduleBadge}</span>
+
+        {capabilities.length > 0 && (
+          <div className="admin-placeholder-roadmap">
+            <h4 className="admin-placeholder-roadmap-title">
+              Planned Capabilities Roadmap
+            </h4>
+            <ul className="admin-placeholder-roadmap-list">
+              {capabilities.map((cap, i) => (
+                <li key={i}>{cap}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   )

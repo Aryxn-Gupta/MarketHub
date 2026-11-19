@@ -5,6 +5,7 @@ export interface AuthUser {
   name: string
   email: string
   role?: 'BUYER' | 'SELLER' | 'ADMIN' | string
+  profile_picture_url?: string | null
   seller_approval_pending_ack?: boolean
   has_seller_application?: boolean
   seller_application_status?: string
@@ -26,6 +27,13 @@ export interface UserLoginPayload {
   email: string
   password: string
   context?: LoginContext | string
+}
+
+// Request payload sent when authenticating with Google Identity Services
+export interface GoogleAuthPayload {
+  id_token: string
+  context?: LoginContext | string
+  password?: string
 }
 
 // Response payload returned by the backend upon successful login or signup

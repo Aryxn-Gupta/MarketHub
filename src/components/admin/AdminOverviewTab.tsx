@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { AdminDashboardStatsResponse } from '../../types/admin'
 import { formatPrice, formatCompactCurrency } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
+import { AdminDateFilter } from './AdminDateFilter'
 
 interface AdminOverviewTabProps {
   stats: AdminDashboardStatsResponse | null
@@ -9,12 +11,30 @@ interface AdminOverviewTabProps {
   dateRangeStart: string
   dateRangeEnd: string
   onDateRangeChange: (start: string, end: string) => void
-  onNavigateToUsers: () => void
+  onNavigateToUsers: (filters?: { role?: string; approvalStatus?: string; startDate?: string; endDate?: string }) => void
   onNavigateToApplications: (statusFilter?: string) => void
-  onNavigateToProducts?: () => void
-  onNavigateToOrders?: () => void
-  onNavigateToReturns?: () => void
-  onNavigateToQueries?: () => void
+  onNavigateToProducts?: (filters?: { status?: 'active' | 'inactive' | 'ALL' }) => void
+  onNavigateToProductAnalytics?: (productId?: number) => void
+  onNavigateToSellerAnalytics?: (sellerId?: number) => void
+  onNavigateToOrders?: (filters?: {
+    startDate?: string
+    endDate?: string
+    status?: string
+    paymentStatus?: string
+  }) => void
+  onNavigateToSalesAnalytics?: () => void
+  onNavigateToReturns?: (filters?: {
+    view?: 'returns' | 'refunds'
+    status?: string
+    startDate?: string
+    endDate?: string
+  }) => void
+  onNavigateToRefunds?: (filters?: {
+    status?: string
+    startDate?: string
+    endDate?: string
+  }) => void
+  onNavigateToQueries?: (statusFilter?: string) => void
   onNavigateToCategories?: () => void
   onReviewApplication: (applicationId: number, decision: 'APPROVED' | 'REJECTED') => Promise<void>
   actionInProgressId: number | null
@@ -23,68 +43,29 @@ interface AdminOverviewTabProps {
 }
 
 /**
- * Helper to format ISO date strings into readable labels (e.g. "Oct 26, 2026").
- */
-function formatDate(isoString?: string | null): string {
-  if (!isoString) return '—'
-  try {
-    const d = new Date(isoString)
-    return d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })
-  } catch {
-    return '—'
-  }
-}
-
-function toLocalDateString(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-/**
- * Format ISO date string (YYYY-MM-DD) to short readable month and day (e.g. "Nov 06").
+ * Format ISO date string (YYYY-MM-DD) to standard short DD/MM.
  */
 function formatChartDate(isoDate: string): string {
   if (!isoDate) return ''
   try {
     const parts = isoDate.split('-')
     if (parts.length === 3) {
-      const year = parseInt(parts[0], 10)
-      const month = parseInt(parts[1], 10) - 1
-      const day = parseInt(parts[2], 10)
-      const d = new Date(year, month, day)
-      return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}`
     }
     const d = new Date(isoDate)
-    return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+    const day = String(d.getDate()).padStart(2, '0')
+    const month = String(d.getMonth() + 1).padStart(2, '0')
+    return `${day}/${month}`
   } catch {
     return isoDate.slice(5)
   }
 }
 
 /**
- * Format ISO date string (YYYY-MM-DD) to full readable label for tooltip (e.g. "Nov 06, 2026").
+ * Format ISO date string (YYYY-MM-DD) to full DD/MM/YYYY for chart tooltips.
  */
 function formatTooltipDate(isoDate: string): string {
-  if (!isoDate) return ''
-  try {
-    const parts = isoDate.split('-')
-    if (parts.length === 3) {
-      const year = parseInt(parts[0], 10)
-      const month = parseInt(parts[1], 10) - 1
-      const day = parseInt(parts[2], 10)
-      const d = new Date(year, month, day)
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    }
-    return formatDate(isoDate)
-  } catch {
-    return isoDate
-  }
+  return formatDate(isoDate)
 }
 
 /**
@@ -131,8 +112,12 @@ export function AdminOverviewTab({
   onNavigateToUsers,
   onNavigateToApplications,
   onNavigateToProducts,
+  onNavigateToProductAnalytics,
+  onNavigateToSellerAnalytics,
   onNavigateToOrders,
+  onNavigateToSalesAnalytics,
   onNavigateToReturns,
+  onNavigateToRefunds,
   onNavigateToQueries,
   onNavigateToCategories,
   onReviewApplication,
@@ -140,68 +125,6 @@ export function AdminOverviewTab({
   onRetry,
   onLogout,
 }: AdminOverviewTabProps) {
-  const [rangePreset, setRangePreset] = useState('30d')
-  const [customStart, setCustomStart] = useState(dateRangeStart)
-  const [customEnd, setCustomEnd] = useState(dateRangeEnd)
-
-  const handlePresetChange = (preset: string) => {
-    setRangePreset(preset)
-    if (preset === 'custom') {
-      setCustomStart(dateRangeStart)
-      setCustomEnd(dateRangeEnd)
-      return
-    }
-
-    const today = new Date()
-    const endStr = toLocalDateString(today)
-    let startStr = endStr
-
-    if (preset === 'today') {
-      startStr = endStr
-    } else if (preset === '7d') {
-      const s = new Date(today)
-      s.setDate(s.getDate() - 6)
-      startStr = toLocalDateString(s)
-    } else if (preset === '30d') {
-      const s = new Date(today)
-      s.setDate(s.getDate() - 29)
-      startStr = toLocalDateString(s)
-    } else if (preset === '90d') {
-      const s = new Date(today)
-      s.setDate(s.getDate() - 89)
-      startStr = toLocalDateString(s)
-    } else if (preset === 'year') {
-      const s = new Date(today.getFullYear(), 0, 1)
-      startStr = toLocalDateString(s)
-    }
-
-    setCustomStart(startStr)
-    setCustomEnd(endStr)
-    onDateRangeChange(startStr, endStr)
-  }
-
-  const handleCustomStartChange = (val: string) => {
-    setCustomStart(val)
-    if (val && customEnd && val <= customEnd) {
-      onDateRangeChange(val, customEnd)
-    }
-  }
-
-  const handleCustomEndChange = (val: string) => {
-    setCustomEnd(val)
-    if (customStart && val && customStart <= val) {
-      onDateRangeChange(customStart, val)
-    }
-  }
-
-  const formattedPeriod = useMemo(() => {
-    const s = stats?.overview?.period_start || dateRangeStart
-    const e = stats?.overview?.period_end || dateRangeEnd
-    if (!s || !e) return '—'
-    if (s === e) return `${formatDate(s)} (Single day)`
-    return `${formatDate(s)} – ${formatDate(e)}`
-  }, [stats?.overview?.period_start, stats?.overview?.period_end, dateRangeStart, dateRangeEnd])
-
   // Compute maximum count for SVG bar chart scaling
   const maxTrendCount = useMemo(() => {
     if (!stats?.registration_trends || stats.registration_trends.length === 0) return 10
@@ -255,7 +178,7 @@ export function AdminOverviewTab({
         <div className="admin-state-box">
           <div
             className="admin-state-icon"
-            style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}
+            style={{ backgroundColor: 'rgba(239, 68, 68, 0.15)', color: 'var(--status-danger-text)' }}
           >
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="12" cy="12" r="10" />
@@ -275,7 +198,7 @@ export function AdminOverviewTab({
                 className="admin-btn-retry"
                 style={{
                   backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                  color: '#EF4444',
+                  color: 'var(--status-danger-text)',
                   borderColor: 'rgba(239, 68, 68, 0.4)',
                 }}
                 onClick={onLogout}
@@ -303,66 +226,13 @@ export function AdminOverviewTab({
 
   return (
     <>
-      <div className="admin-card admin-overview-date-filter">
-        <div style={{ textAlign: 'left' }}>
-          <h2 className="admin-card-title" style={{ fontSize: '0.95rem', fontWeight: 700, letterSpacing: '-0.01em', margin: '0 0 0.25rem 0' }}>
-            Platform Overview
-          </h2>
-          <p className="admin-card-subtitle" style={{ fontSize: '0.78rem', color: 'var(--admin-text-muted, #64748B)', margin: 0 }}>
-            Reporting period: <strong>{formattedPeriod}</strong>
-          </p>
-        </div>
-        <div className="admin-overview-date-controls">
-          {isLoading && (
-            <div className="admin-date-updating-pill" aria-live="polite">
-              <span className="admin-spinner-inline" />
-              <span>Updating...</span>
-            </div>
-          )}
-          <label>
-            <span className="admin-seller-visually-hidden">Analytics date range</span>
-            <select
-              className="admin-search-input"
-              value={rangePreset}
-              onChange={(event) => handlePresetChange(event.target.value)}
-              aria-label="Analytics date range"
-            >
-              <option value="today">Today</option>
-              <option value="7d">Last 7 days</option>
-              <option value="30d">Last 30 days</option>
-              <option value="90d">Last 90 days</option>
-              <option value="year">This year</option>
-              <option value="custom">Custom range</option>
-            </select>
-          </label>
-          {rangePreset === 'custom' && (
-            <div className="admin-custom-date-row">
-              <label className="admin-date-input-group">
-                <span className="admin-date-input-label">From:</span>
-                <input
-                  type="date"
-                  className="admin-search-input admin-date-input"
-                  value={customStart}
-                  max={customEnd || undefined}
-                  onChange={(event) => handleCustomStartChange(event.target.value)}
-                  aria-label="Start date"
-                />
-              </label>
-              <label className="admin-date-input-group">
-                <span className="admin-date-input-label">To:</span>
-                <input
-                  type="date"
-                  className="admin-search-input admin-date-input"
-                  value={customEnd}
-                  min={customStart || undefined}
-                  onChange={(event) => handleCustomEndChange(event.target.value)}
-                  aria-label="End date"
-                />
-              </label>
-            </div>
-          )}
-        </div>
-      </div>
+      <AdminDateFilter
+        startDate={dateRangeStart}
+        endDate={dateRangeEnd}
+        onDateRangeChange={onDateRangeChange}
+        isLoading={isLoading}
+        title="Platform Overview"
+      />
 
       <div
         className="admin-overview-data-container"
@@ -372,523 +242,859 @@ export function AdminOverviewTab({
           pointerEvents: isLoading ? 'none' : 'auto',
         }}
       >
-      {/* 1. Core Platform Statistics Grid */}
-      <div className="admin-stats-grid">
-        {/* Total Users */}
-        <div
-          className="admin-stat-card is-clickable"
-          onClick={onNavigateToUsers}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
-          title="Click to view and manage registered users"
-        >
-          <div className="admin-stat-card-header">
-            <span className="admin-stat-label">Total Registered Users</span>
-            <span className="admin-stat-action-hint" aria-hidden="true">Manage Users &rarr;</span>
-          </div>
-          <div className="admin-stat-value">{stats?.overview?.total_users ?? 0}</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: '#2563EB', fontWeight: 600 }}>{stats?.overview?.total_buyers ?? 0}</span> buyers
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: '#059669', fontWeight: 600 }}>{stats?.overview?.approved_sellers ?? 0}</span> approved sellers
-            </span>
-          </div>
-        </div>
-
-        {/* Seller Submissions */}
-        <div
-          className="admin-stat-card is-clickable"
-          onClick={() => onNavigateToApplications('ALL')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToApplications('ALL')}
-          title="Click to view and review seller applications"
-        >
-          <div className="admin-stat-card-header">
-            <span className="admin-stat-label">Seller Submissions</span>
-            <span className="admin-stat-action-hint" aria-hidden="true">Review &rarr;</span>
-          </div>
-          <div className="admin-stat-value">{stats?.overview?.total_applications ?? 0}</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>{stats?.overview?.pending_applications ?? 0}</span> pending
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.approved_applications ?? 0}</span> approved
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.rejected_applications ?? 0}</span> rejected
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-info-text, #818CF8)', fontWeight: 600 }}>{stats?.overview?.draft_applications ?? 0}</span> drafts
-            </span>
-          </div>
-        </div>
-
-        {/* Seller Products */}
-        <div
-          className={`admin-stat-card ${onNavigateToProducts ? 'is-clickable' : ''}`}
-          onClick={onNavigateToProducts}
-          role={onNavigateToProducts ? 'button' : undefined}
-          tabIndex={onNavigateToProducts ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToProducts && (e.key === 'Enter' || e.key === ' ') && onNavigateToProducts()}
-          title="Click to view seller products catalog"
-        >
-          <div className="admin-stat-card-header">
-            <span className="admin-stat-label">Marketplace Catalog</span>
-            {onNavigateToProducts && (
-              <span className="admin-stat-action-hint" aria-hidden="true">View Catalog &rarr;</span>
-            )}
-          </div>
-          <div className="admin-stat-value">{stats?.overview?.total_products || 0}</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: '#34D399', fontWeight: 600 }}>{stats?.overview?.active_products ?? 0}</span> active
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{stats?.overview?.inactive_products ?? 0}</span> inactive
-            </span>
-          </div>
-        </div>
-
-        {/* Orders */}
-        <div
-          className={`admin-stat-card ${onNavigateToOrders ? 'is-clickable' : ''}`}
-          onClick={onNavigateToOrders}
-          role={onNavigateToOrders ? 'button' : undefined}
-          tabIndex={onNavigateToOrders ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-          title="Click to view orders oversight"
-        >
-          <div className="admin-stat-card-header">
-            <span className="admin-stat-label">Orders &bull; Selected Period</span>
-            {onNavigateToOrders && (
-              <span className="admin-stat-action-hint" aria-hidden="true">Oversight &rarr;</span>
-            )}
-          </div>
-          <div className="admin-stat-value">{stats?.overview?.total_orders ?? 0}</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_orders ?? 0}</span> in progress
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.completed_orders ?? 0}</span> completed
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.cancelled_orders ?? 0}</span> cancelled
-            </span>
-          </div>
-        </div>
-
-        {/* Gross Sales */}
-        <div
-          className={`admin-stat-card ${onNavigateToOrders ? 'is-clickable' : ''}`}
-          onClick={onNavigateToOrders}
-          role={onNavigateToOrders ? 'button' : undefined}
-          tabIndex={onNavigateToOrders ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-          title="Click to view sales and order records"
-        >
-          <div className="admin-stat-card-header">
-            <div
-              className="admin-stat-icon-wrap"
-              style={{ color: '#34D399', backgroundColor: 'rgba(52, 211, 153, 0.12)' }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="12" y1="1" x2="12" y2="23" />
-                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-              </svg>
-            </div>
-            {onNavigateToOrders && (
-              <span className="admin-stat-action-hint" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
+        {/* 1. Core Platform Statistics Grid */}
+        <div className="admin-stats-grid">
+          {/* Total Users */}
+          <div
+            className="admin-stat-card is-clickable"
+            onClick={() => onNavigateToUsers()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
+            title="Click to view and manage all registered users"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Total Users</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                 </svg>
-              </span>
-            )}
-          </div>
-          <div className="admin-stat-label">Gross sales · selected period</div>
-          <div className="admin-stat-value">
-            {formatPrice(stats?.overview?.gross_sales ?? 0)}
-          </div>
-          <div className="admin-stat-sub">Paid, non-cancelled item totals before refunds</div>
-        </div>
-
-        {/* Payments */}
-        <div
-          className={`admin-stat-card ${onNavigateToOrders ? 'is-clickable' : ''}`}
-          onClick={onNavigateToOrders}
-          role={onNavigateToOrders ? 'button' : undefined}
-          tabIndex={onNavigateToOrders ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-          title="Click to view payments & transactions in Orders"
-        >
-          <div className="admin-stat-card-header">
-            <div
-              className="admin-stat-icon-wrap"
-              style={{ color: '#818CF8', backgroundColor: 'rgba(129, 140, 248, 0.12)' }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="1" y="4" width="22" height="16" rx="2" ry="2" />
-                <line x1="1" y1="10" x2="23" y2="10" />
-              </svg>
-            </div>
-            {onNavigateToOrders && (
-              <span className="admin-stat-action-hint" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </span>
-            )}
-          </div>
-          <div className="admin-stat-label">Payments · selected period</div>
-          <div className="admin-stat-value">{stats?.overview?.completed_payments ?? 0} paid</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_payments ?? 0}</span> pending
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.failed_payments ?? 0}</span> failed
-            </span>
-            <span style={{ opacity: 0.4 }}>•</span>
-            <span>
-              <span style={{ color: 'var(--color-purple, #7C3AED)', fontWeight: 600 }}>{stats?.overview?.refunded_payments ?? 0}</span> refunded
-            </span>
-          </div>
-        </div>
-
-        {/* Returns & Refunds */}
-        <div
-          className={`admin-stat-card ${onNavigateToReturns ? 'is-clickable' : ''}`}
-          onClick={onNavigateToReturns}
-          role={onNavigateToReturns ? 'button' : undefined}
-          tabIndex={onNavigateToReturns ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToReturns && (e.key === 'Enter' || e.key === ' ') && onNavigateToReturns()}
-          title="Click to manage customer returns & refunds"
-        >
-          <div className="admin-stat-card-header">
-            <div
-              className="admin-stat-icon-wrap"
-              style={{ color: '#F43F5E', backgroundColor: 'rgba(244, 63, 94, 0.12)' }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-            </div>
-            {onNavigateToReturns && (
-              <span className="admin-stat-action-hint" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </span>
-            )}
-          </div>
-          <div className="admin-stat-label">Returns &amp; refunds · selected period</div>
-          <div className="admin-stat-value">{stats?.overview?.return_requests ?? 0} returns</div>
-          <div className="admin-stat-sub">
-            <span>
-              <span style={{ color: '#F43F5E', fontWeight: 600 }}>{stats?.overview?.refund_requests ?? 0}</span> refund requests
-            </span>
-          </div>
-        </div>
-
-        {/* Customer Queries */}
-        <div
-          className={`admin-stat-card ${onNavigateToQueries ? 'is-clickable' : ''}`}
-          onClick={onNavigateToQueries}
-          role={onNavigateToQueries ? 'button' : undefined}
-          tabIndex={onNavigateToQueries ? 0 : undefined}
-          onKeyDown={(e) => onNavigateToQueries && (e.key === 'Enter' || e.key === ' ') && onNavigateToQueries()}
-          title="Click to resolve customer queries & support tickets"
-        >
-          <div className="admin-stat-card-header">
-            <div
-              className="admin-stat-icon-wrap"
-              style={{ color: '#2DD4BF', backgroundColor: 'rgba(45, 212, 191, 0.12)' }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-            </div>
-            {onNavigateToQueries && (
-              <span className="admin-stat-action-hint" aria-hidden="true">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </span>
-            )}
-          </div>
-          <div className="admin-stat-label">Customer queries · selected period</div>
-          <div className="admin-stat-value">{stats?.overview?.customer_queries ?? 0}</div>
-          <div className="admin-stat-sub">Support records created in this period</div>
-        </div>
-
-        {/* Net Revenue (Static / Non-clickable with clear status) */}
-        <div
-          className="admin-stat-card admin-stat-card-note admin-stat-card-static"
-          title="Commission and settlement ledger are not yet implemented"
-        >
-          <div className="admin-stat-card-header">
-            <div
-              className="admin-stat-icon-wrap"
-              style={{ color: '#94A3B8', backgroundColor: 'rgba(148, 163, 184, 0.12)' }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-              </svg>
-            </div>
-            <span className="admin-stat-badge-static">Not Implemented</span>
-          </div>
-          <div className="admin-stat-label">Net revenue</div>
-          <div className="admin-stat-value" style={{ color: 'var(--text-muted, #8D9088)' }}>
-            Unavailable
-          </div>
-          <div className="admin-stat-sub">
-            Platform commission and settlement ledger are not yet implemented. Gross sales reflect merchant volume, not MarketHub revenue.
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Visual Charts Row: Registration Trends & Application Distribution */}
-      <div className="admin-charts-grid">
-        {/* SVG Registration Trends Bar Chart */}
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <h3 className="admin-card-title">User Registration Trends</h3>
-                <span className="admin-chart-legend-badge">
-                  <span className="admin-chart-legend-dot" style={{ backgroundColor: '#3B82F6' }} />
-                  Registrations
-                </span>
               </div>
-              <p className="admin-card-subtitle">Daily new user registrations</p>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-              <div className="admin-chart-summary-pills">
-                <div className="admin-chart-summary-pill" title="Total registrations in period">
-                  <span className="pill-label">Total</span>
-                  <span className="pill-val">{regMetrics.total}</span>
+            <div className="admin-stat-value">{stats?.overview?.total_users ?? 0}</div>
+            <div className="admin-stat-sub">
+              <span
+                className="is-clickable"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNavigateToUsers({ role: 'BUYER' })
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateToUsers({ role: 'BUYER' })
+                  }
+                }}
+                title="Click to view registered buyers"
+              >
+                <span style={{ color: 'var(--color-purple)', fontWeight: 600 }}>{stats?.overview?.total_buyers ?? 0}</span> buyers
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className="is-clickable"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNavigateToUsers({ role: 'SELLER', approvalStatus: 'APPROVED' })
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateToUsers({ role: 'SELLER', approvalStatus: 'APPROVED' })
+                  }
+                }}
+                title="Click to view approved active sellers"
+              >
+                <span style={{ color: 'var(--status-success-text)', fontWeight: 600 }}>{stats?.overview?.approved_sellers ?? 0}</span> approved sellers
+              </span>
+            </div>
+          </div>
+
+          {/* Seller Submissions */}
+          <div
+            className="admin-stat-card is-clickable"
+            onClick={() => onNavigateToApplications('ALL')}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToApplications('ALL')}
+            title="Click to view and review seller applications"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Seller Submissions</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="16" y1="13" x2="8" y2="13" />
+                  <line x1="16" y1="17" x2="8" y2="17" />
+                  <polyline points="10 9 9 9 8 9" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value">{stats?.overview?.total_applications ?? 0}</div>
+            <div className="admin-stat-sub">
+              <span
+                className="is-clickable"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNavigateToApplications('PENDING')
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateToApplications('PENDING')
+                  }
+                }}
+                title="Click to view pending seller applications"
+              >
+                <span style={{ color: 'var(--status-warning-text, #F59E0B)', fontWeight: 600 }}>{stats?.overview?.pending_applications ?? 0}</span> pending
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className="is-clickable"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNavigateToApplications('APPROVED')
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateToApplications('APPROVED')
+                  }
+                }}
+                title="Click to view approved seller applications"
+              >
+                <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.approved_applications ?? 0}</span> approved
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className="is-clickable"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNavigateToApplications('REJECTED')
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateToApplications('REJECTED')
+                  }
+                }}
+                title="Click to view rejected seller applications"
+              >
+                <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.rejected_applications ?? 0}</span> rejected
+              </span>
+            </div>
+          </div>
+
+          {/* Seller Products */}
+          <div
+            className={`admin-stat-card ${onNavigateToProducts ? 'is-clickable' : ''}`}
+            onClick={() => onNavigateToProducts?.()}
+            role={onNavigateToProducts ? 'button' : undefined}
+            tabIndex={onNavigateToProducts ? 0 : undefined}
+            onKeyDown={(e) => onNavigateToProducts && (e.key === 'Enter' || e.key === ' ') && onNavigateToProducts()}
+            title="Click to view seller products catalog"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Marketplace Catalog</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="m7.5 4.27 9 5.15" />
+                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+                  <path d="m3.3 7 8.7 5 8.7-5" />
+                  <path d="M12 22V12" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value">{stats?.overview?.total_products || 0}</div>
+            <div className="admin-stat-sub">
+              <span
+                className={onNavigateToProducts ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToProducts) {
+                    e.stopPropagation()
+                    onNavigateToProducts({ status: 'active' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToProducts && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToProducts({ status: 'active' })
+                  }
+                }}
+                title="Click to view active products"
+              >
+                <span style={{ color: 'var(--status-success-text)', fontWeight: 600 }}>{stats?.overview?.active_products ?? 0}</span> active
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className={onNavigateToProducts ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToProducts) {
+                    e.stopPropagation()
+                    onNavigateToProducts({ status: 'inactive' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToProducts && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToProducts({ status: 'inactive' })
+                  }
+                }}
+                title="Click to view inactive products"
+              >
+                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{stats?.overview?.inactive_products ?? 0}</span> inactive
+              </span>
+            </div>
+          </div>
+
+          {/* Orders */}
+          <div
+            className={`admin-stat-card ${onNavigateToOrders ? 'is-clickable' : ''}`}
+            onClick={() => onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'ALL' })}
+            role={onNavigateToOrders ? 'button' : undefined}
+            tabIndex={onNavigateToOrders ? 0 : undefined}
+            onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'ALL' })}
+            title="Click to view orders filtered by selected period"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Orders · Period</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="8" cy="21" r="1" />
+                  <circle cx="19" cy="21" r="1" />
+                  <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value">{stats?.overview?.total_orders ?? 0}</div>
+            <div className="admin-stat-sub">
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'IN_PROGRESS' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'IN_PROGRESS' })
+                  }
+                }}
+                title="Click to view in-progress orders"
+              >
+                <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_orders ?? 0}</span> in progress
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'DELIVERED' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'DELIVERED' })
+                  }
+                }}
+                title="Click to view completed orders"
+              >
+                <span style={{ color: 'var(--status-success-text, #059669)', fontWeight: 600 }}>{stats?.overview?.completed_orders ?? 0}</span> completed
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'CANCELLED' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: 'CANCELLED' })
+                  }
+                }}
+                title="Click to view cancelled orders"
+              >
+                <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.cancelled_orders ?? 0}</span> cancelled
+              </span>
+            </div>
+          </div>
+
+          {/* Gross Sales */}
+          <div
+            className={`admin-stat-card ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
+            onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+            role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
+            tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+            title="Click to view sales and revenue analytics"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Gross Sales · Period</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="12" y1="2" x2="12" y2="22" />
+                  <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value" style={{ color: 'var(--status-success-text, #10B981)' }}>
+              {formatPrice(stats?.overview?.gross_sales ?? 0)}
+            </div>
+            <div className="admin-stat-sub">
+              <span
+                className={onNavigateToSalesAnalytics ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToSalesAnalytics) {
+                    e.stopPropagation()
+                    onNavigateToSalesAnalytics()
+                  }
+                }}
+                title="Click to explore sales analytics breakdown"
+              >
+                Paid item totals before refunds →
+              </span>
+            </div>
+          </div>
+
+          {/* Payments */}
+          <div
+            className={`admin-stat-card ${onNavigateToOrders ? 'is-clickable' : ''}`}
+            onClick={() => onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' })}
+            role={onNavigateToOrders ? 'button' : undefined}
+            tabIndex={onNavigateToOrders ? 0 : undefined}
+            onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' })}
+            title="Click to view paid order transactions for selected period"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Payments · Period</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <rect x="1" y="4" width="22" height="16" rx="2" ry="2" />
+                  <line x1="1" y1="10" x2="23" y2="10" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value">{stats?.overview?.completed_payments ?? 0} paid</div>
+            <div className="admin-stat-sub">
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PENDING' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PENDING' })
+                  }
+                }}
+                title="Click to view pending payments"
+              >
+                <span style={{ color: 'var(--status-warning-text, #D97706)', fontWeight: 600 }}>{stats?.overview?.pending_payments ?? 0}</span> pending
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'FAILED' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'FAILED' })
+                  }
+                }}
+                title="Click to view failed payments"
+              >
+                <span style={{ color: 'var(--status-danger-text, #DC2626)', fontWeight: 600 }}>{stats?.overview?.failed_payments ?? 0}</span> failed
+              </span>
+              <span style={{ opacity: 0.4 }}>•</span>
+              <span
+                className={onNavigateToOrders ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToOrders) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'REFUNDED' })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (onNavigateToOrders && (e.key === 'Enter' || e.key === ' ')) {
+                    e.stopPropagation()
+                    onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'REFUNDED' })
+                  }
+                }}
+                title="Click to view refunded payments"
+              >
+                <span style={{ color: 'var(--color-purple, #7C3AED)', fontWeight: 600 }}>{stats?.overview?.refunded_payments ?? 0}</span> refunded
+              </span>
+            </div>
+          </div>
+
+          {/* Returns & Refunds */}
+          <div
+            className={`admin-stat-card ${(onNavigateToReturns || onNavigateToRefunds) ? 'is-clickable' : ''}`}
+            onClick={() => (onNavigateToReturns ? onNavigateToReturns({ view: 'returns', startDate: dateRangeStart, endDate: dateRangeEnd }) : onNavigateToRefunds?.({ startDate: dateRangeStart, endDate: dateRangeEnd }))}
+            role={onNavigateToReturns || onNavigateToRefunds ? 'button' : undefined}
+            tabIndex={onNavigateToReturns || onNavigateToRefunds ? 0 : undefined}
+            onKeyDown={(e) => (onNavigateToReturns || onNavigateToRefunds) && (e.key === 'Enter' || e.key === ' ') && (onNavigateToReturns ? onNavigateToReturns({ view: 'returns', startDate: dateRangeStart, endDate: dateRangeEnd }) : onNavigateToRefunds?.({ startDate: dateRangeStart, endDate: dateRangeEnd }))}
+            title="Click to manage customer returns & refunds"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Returns &amp; Refunds</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+              </div>
+            </div>
+            <div
+              className="admin-stat-value is-clickable"
+              onClick={(e) => {
+                if (onNavigateToReturns) {
+                  e.stopPropagation()
+                  onNavigateToReturns({ view: 'returns', startDate: dateRangeStart, endDate: dateRangeEnd })
+                }
+              }}
+              title="Click to view return records for this period"
+            >
+              {stats?.overview?.return_requests ?? 0} returns
+            </div>
+            <div className="admin-stat-sub">
+              <span
+                className={(onNavigateToRefunds || onNavigateToReturns) ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (onNavigateToRefunds) {
+                    onNavigateToRefunds({ startDate: dateRangeStart, endDate: dateRangeEnd })
+                  } else if (onNavigateToReturns) {
+                    onNavigateToReturns({ view: 'refunds', startDate: dateRangeStart, endDate: dateRangeEnd })
+                  }
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    if (onNavigateToRefunds) {
+                      onNavigateToRefunds({ startDate: dateRangeStart, endDate: dateRangeEnd })
+                    } else if (onNavigateToReturns) {
+                      onNavigateToReturns({ view: 'refunds', startDate: dateRangeStart, endDate: dateRangeEnd })
+                    }
+                  }
+                }}
+                title="Click to view refund requests for this period"
+              >
+                <span style={{ color: 'var(--status-danger-text)', fontWeight: 600 }}>{stats?.overview?.refund_requests ?? 0}</span> refund requests recorded
+              </span>
+            </div>
+          </div>
+
+          {/* Customer Queries */}
+          <div
+            className={`admin-stat-card ${onNavigateToQueries ? 'is-clickable' : ''}`}
+            onClick={() => onNavigateToQueries?.('ALL')}
+            role={onNavigateToQueries ? 'button' : undefined}
+            tabIndex={onNavigateToQueries ? 0 : undefined}
+            onKeyDown={(e) => onNavigateToQueries && (e.key === 'Enter' || e.key === ' ') && onNavigateToQueries('ALL')}
+            title="Click to resolve customer queries & support tickets"
+          >
+            <div className="admin-stat-card-header">
+              <span className="admin-stat-label">Customer Queries</span>
+              <div className="admin-stat-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              </div>
+            </div>
+            <div className="admin-stat-value">{stats?.overview?.customer_queries ?? 0}</div>
+            <div className="admin-stat-sub">
+              <span
+                className={onNavigateToQueries ? 'is-clickable' : undefined}
+                onClick={(e) => {
+                  if (onNavigateToQueries) {
+                    e.stopPropagation()
+                    onNavigateToQueries('OPEN')
+                  }
+                }}
+                title="Click to filter by open support queries"
+              >
+                Support records created in this period →
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 2. Visual Charts Row: Registration Trends & Application Distribution */}
+        <div className="admin-charts-grid">
+          {/* SVG Registration Trends Bar Chart */}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <h3 className="admin-card-title">User Registration Trends</h3>
+                  <span className="admin-chart-legend-badge">
+                    <span className="admin-chart-legend-dot" style={{ backgroundColor: 'var(--color-purple)' }} />
+                    Registrations
+                  </span>
                 </div>
-                <div className="admin-chart-summary-pill" title="Average registrations per day">
-                  <span className="pill-label">Avg/Day</span>
-                  <span className="pill-val">{regMetrics.avg}</span>
+                <p className="admin-card-subtitle">Daily new user registrations</p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                <div className="admin-chart-summary-pills">
+                  <div
+                    className="admin-chart-summary-pill is-clickable"
+                    onClick={() => onNavigateToUsers()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
+                    title="Total registrations in period (Click to view users)"
+                  >
+                    <span className="pill-label">Total</span>
+                    <span className="pill-val">{regMetrics.total}</span>
+                  </div>
+                  <div
+                    className="admin-chart-summary-pill is-clickable"
+                    onClick={() => onNavigateToUsers()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
+                    title="Average registrations per day (Click to view users)"
+                  >
+                    <span className="pill-label">Avg/Day</span>
+                    <span className="pill-val">{regMetrics.avg}</span>
+                  </div>
+                  <div
+                    className="admin-chart-summary-pill is-clickable"
+                    onClick={() => onNavigateToUsers()}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
+                    title="Peak single-day registrations (Click to view users)"
+                  >
+                    <span className="pill-label">Peak</span>
+                    <span className="pill-val">{regMetrics.peak}</span>
+                  </div>
                 </div>
-                <div className="admin-chart-summary-pill" title="Peak single-day registrations">
-                  <span className="pill-label">Peak</span>
-                  <span className="pill-val">{regMetrics.peak}</span>
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={() => onNavigateToUsers()}
+                  title="View registered users"
+                >
+                  <span>Users</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div className="admin-chart-container">
+              {!stats?.registration_trends || stats.registration_trends.length === 0 ? (
+                <div style={{ margin: 'auto', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                  No historical trend records found.
                 </div>
+              ) : (
+                <div className="admin-bar-chart">
+                  {stats.registration_trends.map((item, idx, arr) => {
+                    const barHeight = item.count > 0 ? Math.max(Math.round((item.count / maxTrendCount) * 140), 6) : 0
+                    const isVisibleLabel = visibleRegIndices.has(idx)
+                    const formattedDate = formatChartDate(item.date)
+                    const tooltipDate = formatTooltipDate(item.date)
+                    const isFirst = idx <= 1
+                    const isLast = idx >= arr.length - 2
+
+                    return (
+                      <div
+                        key={item.date}
+                        className="admin-chart-bar-group is-clickable"
+                        onClick={() => onNavigateToUsers({ startDate: item.date, endDate: item.date })}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers({ startDate: item.date, endDate: item.date })}
+                        title={`Click to view users registered on ${tooltipDate} (${item.count} users)`}
+                      >
+                        <div
+                          className="admin-chart-tooltip"
+                          style={{
+                            left: isFirst ? '0' : isLast ? 'auto' : '50%',
+                            right: isLast ? '0' : 'auto',
+                            transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                          }}
+                        >
+                          {tooltipDate}: {item.count} {item.count === 1 ? 'user' : 'users'}
+                        </div>
+                        <div className="admin-chart-bar-wrapper">
+                          <div
+                            className="admin-chart-bar"
+                            style={{ height: `${barHeight}px` }}
+                            aria-label={`${tooltipDate}: ${item.count} users`}
+                          />
+                        </div>
+                        <div className="admin-chart-date-label">
+                          {isVisibleLabel ? formattedDate : '\u00A0'}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Seller Application Distribution Progress Breakdown */}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Seller Applications Status</h3>
+                <p className="admin-card-subtitle">Distribution across review stages</p>
               </div>
               <button
                 type="button"
                 className="admin-section-nav-btn"
-                onClick={onNavigateToUsers}
-                title="View registered users"
+                onClick={() => onNavigateToApplications('ALL')}
+                title="View all seller applications"
               >
-                <span>Users</span>
+                <span>Applications</span>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="7" y1="17" x2="17" y2="7" />
                   <polyline points="7 7 17 7 17 17" />
                 </svg>
               </button>
             </div>
-          </div>
 
-          <div className="admin-chart-container">
-            {!stats?.registration_trends || stats.registration_trends.length === 0 ? (
-              <div style={{ margin: 'auto', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                No historical trend records found.
-              </div>
-            ) : (
-              <div className="admin-bar-chart">
-                {stats.registration_trends.map((item, idx, arr) => {
-                  const barHeight = item.count > 0 ? Math.max(Math.round((item.count / maxTrendCount) * 140), 6) : 0
-                  const isVisibleLabel = visibleRegIndices.has(idx)
-                  const formattedDate = formatChartDate(item.date)
-                  const tooltipDate = formatTooltipDate(item.date)
-                  const isFirst = idx <= 1
-                  const isLast = idx >= arr.length - 2
+            <div className="admin-dist-list">
+              {stats?.application_distribution?.map((item) => {
+                const isApproved = item.status === 'APPROVED'
+                const isPending = item.status === 'PENDING'
+                const isDraft = item.status === 'DRAFT'
+                const color = isApproved
+                  ? 'var(--status-success-text)'
+                  : isPending
+                    ? 'var(--status-warning-text)'
+                    : isDraft
+                      ? 'var(--color-purple)'
+                      : 'var(--status-danger-text)'
 
-                  return (
-                    <div
-                      key={item.date}
-                      className="admin-chart-bar-group is-clickable"
-                      onClick={onNavigateToUsers}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToUsers()}
-                      title={`Click to view users (${tooltipDate}: ${item.count} users)`}
-                    >
-                      <div
-                        className="admin-chart-tooltip"
-                        style={{
-                          left: isFirst ? '0' : isLast ? 'auto' : '50%',
-                          right: isLast ? '0' : 'auto',
-                          transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
-                        }}
-                      >
-                        {tooltipDate}: {item.count} {item.count === 1 ? 'user' : 'users'}
-                      </div>
-                      <div className="admin-chart-bar-wrapper">
-                        <div
-                          className="admin-chart-bar"
-                          style={{ height: `${barHeight}px` }}
-                          aria-label={`${tooltipDate}: ${item.count} users`}
-                        />
-                      </div>
-                      <div className="admin-chart-date-label">
-                        {isVisibleLabel ? formattedDate : '\u00A0'}
-                      </div>
+                return (
+                  <div
+                    key={item.status}
+                    className="admin-dist-item is-clickable"
+                    onClick={() => onNavigateToApplications(item.status)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToApplications(item.status)}
+                    title={`View ${item.status.toLowerCase()} seller applications`}
+                  >
+                    <div className="admin-dist-header">
+                      <span className="admin-dist-label">
+                        <span className="admin-dist-dot" style={{ backgroundColor: color }} />
+                        {item.status.charAt(0) + item.status.slice(1).toLowerCase()}
+                      </span>
+                      <span style={{ fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                        {item.count} ({item.percentage}%)
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ opacity: 0.5 }}>
+                          <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                      </span>
                     </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Seller Application Distribution Progress Breakdown */}
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <h3 className="admin-card-title">Seller Applications Status</h3>
-              <p className="admin-card-subtitle">Distribution across review stages</p>
+                    <div className="admin-dist-bar-track">
+                      <div
+                        className="admin-dist-bar-fill"
+                        style={{
+                          width: `${item.percentage}%`,
+                          backgroundColor: color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )
+              })}
             </div>
-            <button
-              type="button"
-              className="admin-section-nav-btn"
-              onClick={() => onNavigateToApplications('ALL')}
-              title="View all seller applications"
-            >
-              <span>Applications</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="7" y1="17" x2="17" y2="7" />
-                <polyline points="7 7 17 7 17 17" />
-              </svg>
-            </button>
-          </div>
 
-          <div className="admin-dist-list">
-            {stats?.application_distribution?.map((item) => {
-              const isApproved = item.status === 'APPROVED'
-              const isPending = item.status === 'PENDING'
-              const isDraft = item.status === 'DRAFT'
-              const color = isApproved
-                ? '#34D399'
-                : isPending
-                ? '#F59E0B'
-                : isDraft
-                ? '#818CF8'
-                : '#F87171'
-
-              return (
-                <div
-                  key={item.status}
-                  className="admin-dist-item is-clickable"
-                  onClick={() => onNavigateToApplications(item.status)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onNavigateToApplications(item.status)}
-                  title={`View ${item.status.toLowerCase()} seller applications`}
-                >
-                  <div className="admin-dist-header">
-                    <span className="admin-dist-label">
-                      <span className="admin-dist-dot" style={{ backgroundColor: color }} />
-                      {item.status.charAt(0) + item.status.slice(1).toLowerCase()}
-                    </span>
-                    <span style={{ fontWeight: 700, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                      {item.count} ({item.percentage}%)
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ opacity: 0.5 }}>
-                        <polyline points="9 18 15 12 9 6" />
-                      </svg>
-                    </span>
-                  </div>
-                  <div className="admin-dist-bar-track">
-                    <div
-                      className="admin-dist-bar-fill"
-                      style={{
-                        width: `${item.percentage}%`,
-                        backgroundColor: color,
-                      }}
-                    />
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-
-          <div style={{ marginTop: 'auto', paddingTop: '1.25rem' }}>
-            <button
-              type="button"
-              className="admin-btn-retry"
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                borderColor: stats?.overview?.pending_applications ? '#F59E0B' : 'var(--border-medium, rgba(0,0,0,0.15))',
-                color: stats?.overview?.pending_applications ? '#F59E0B' : 'var(--text-primary, #1A1D1F)',
-                backgroundColor: stats?.overview?.pending_applications
-                  ? 'rgba(245, 158, 11, 0.1)'
-                  : 'var(--bg-surface-hover, #F8F9FA)',
-              }}
-              onClick={() => onNavigateToApplications(stats?.overview?.pending_applications ? 'PENDING' : 'ALL')}
-            >
-              Review Pending Applications {stats?.overview?.pending_applications ? `(${stats.overview.pending_applications})` : ''} →
-            </button>
+            <div style={{ marginTop: 'auto', paddingTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="admin-btn-retry"
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  borderColor: stats?.overview?.pending_applications ? 'var(--status-warning-text)' : 'var(--border-medium, rgba(0,0,0,0.15))',
+                  color: stats?.overview?.pending_applications ? 'var(--status-warning-text)' : 'var(--text-primary)',
+                  backgroundColor: stats?.overview?.pending_applications
+                    ? 'rgba(245, 158, 11, 0.1)'
+                    : 'var(--bg-surface-hover)',
+                }}
+                onClick={() => onNavigateToApplications(stats?.overview?.pending_applications ? 'PENDING' : 'ALL')}
+              >
+                Review Pending Applications {stats?.overview?.pending_applications ? `(${stats.overview.pending_applications})` : ''} →
+              </button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div className="admin-charts-grid">
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
+        <div className="admin-charts-grid">
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <h3 className="admin-card-title">Paid Gross Sales Trend</h3>
+                  <span className="admin-chart-legend-badge">
+                    <span className="admin-chart-legend-dot" style={{ backgroundColor: 'var(--status-success-text)' }} />
+                    Paid Sales (₹)
+                  </span>
+                </div>
+                <p className="admin-card-subtitle">Paid, non-cancelled order item value; excludes shipping and refunds</p>
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <h3 className="admin-card-title">Paid Gross Sales Trend</h3>
-                <span className="admin-chart-legend-badge">
-                  <span className="admin-chart-legend-dot" style={{ backgroundColor: '#10B981' }} />
-                  Paid Sales (₹)
-                </span>
+                <div className="admin-chart-summary-pills">
+                  <div
+                    className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
+                    tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    title="Total gross sales in period (Click to view sales)"
+                  >
+                    <span className="pill-label">Total</span>
+                    <span className="pill-val">{formatCurrencyShort(salesMetrics.total)}</span>
+                  </div>
+                  <div
+                    className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
+                    tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    title="Average gross sales per day (Click to view sales)"
+                  >
+                    <span className="pill-label">Avg/Day</span>
+                    <span className="pill-val">{formatCurrencyShort(salesMetrics.avg)}</span>
+                  </div>
+                  <div
+                    className={`admin-chart-summary-pill ${(onNavigateToSalesAnalytics || onNavigateToOrders) ? 'is-clickable' : ''}`}
+                    onClick={() => (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    role={onNavigateToSalesAnalytics || onNavigateToOrders ? 'button' : undefined}
+                    tabIndex={onNavigateToSalesAnalytics || onNavigateToOrders ? 0 : undefined}
+                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (onNavigateToSalesAnalytics ? onNavigateToSalesAnalytics() : onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: 'PAID' }))}
+                    title="Peak single-day gross sales (Click to view sales)"
+                  >
+                    <span className="pill-label">Peak</span>
+                    <span className="pill-val">{formatCurrencyShort(salesMetrics.peak)}</span>
+                  </div>
+                </div>
+                {onNavigateToOrders && (
+                  <button
+                    type="button"
+                    className="admin-section-nav-btn"
+                    onClick={() => onNavigateToOrders()}
+                    title="View orders and sales"
+                  >
+                    <span>Orders</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="7" y1="17" x2="17" y2="7" />
+                      <polyline points="7 7 17 7 17 17" />
+                    </svg>
+                  </button>
+                )}
               </div>
-              <p className="admin-card-subtitle">Paid, non-cancelled order item value; excludes shipping and refunds</p>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-              <div className="admin-chart-summary-pills">
-                <div className="admin-chart-summary-pill" title="Total gross sales in period">
-                  <span className="pill-label">Total</span>
-                  <span className="pill-val">{formatCurrencyShort(salesMetrics.total)}</span>
+            <div className="admin-chart-container">
+              {!stats?.activity_trends?.length ? (
+                <div className="admin-state-msg">No activity for the selected period.</div>
+              ) : (
+                <div className="admin-bar-chart">
+                  {stats.activity_trends.map((item, idx, arr) => {
+                    const barHeight = item.gross_sales > 0 ? Math.max(Math.round((item.gross_sales / maxActivitySales) * 140), 6) : 0
+                    const isVisibleLabel = visibleSalesIndices.has(idx)
+                    const formattedDate = formatChartDate(item.date)
+                    const tooltipDate = formatTooltipDate(item.date)
+                    const isFirst = idx <= 1
+                    const isLast = idx >= arr.length - 2
+
+                    return (
+                      <div
+                        key={item.date}
+                        className={`admin-chart-bar-group ${onNavigateToOrders ? 'is-clickable' : ''}`}
+                        onClick={() => onNavigateToOrders?.({ startDate: item.date, endDate: item.date })}
+                        role={onNavigateToOrders ? 'button' : undefined}
+                        tabIndex={onNavigateToOrders ? 0 : undefined}
+                        onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: item.date, endDate: item.date })}
+                        title={`Click to view orders for ${tooltipDate}`}
+                      >
+                        <div
+                          className="admin-chart-tooltip"
+                          style={{
+                            left: isFirst ? '0' : isLast ? 'auto' : '50%',
+                            right: isLast ? '0' : 'auto',
+                            transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                          }}
+                        >
+                          {tooltipDate}: {formatPrice(item.gross_sales)} · {item.orders} {item.orders === 1 ? 'order' : 'orders'}
+                        </div>
+                        <div className="admin-chart-bar-wrapper">
+                          <div
+                            className="admin-chart-bar admin-chart-bar-sales"
+                            style={{ height: `${barHeight}px` }}
+                            aria-label={`${tooltipDate}: ${item.gross_sales} gross sales`}
+                          />
+                        </div>
+                        <div className="admin-chart-date-label">
+                          {isVisibleLabel ? formattedDate : '\u00A0'}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
-                <div className="admin-chart-summary-pill" title="Average gross sales per day">
-                  <span className="pill-label">Avg/Day</span>
-                  <span className="pill-val">{formatCurrencyShort(salesMetrics.avg)}</span>
-                </div>
-                <div className="admin-chart-summary-pill" title="Peak single-day gross sales">
-                  <span className="pill-label">Peak</span>
-                  <span className="pill-val">{formatCurrencyShort(salesMetrics.peak)}</span>
-                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Order &amp; Payment Status</h3>
+                <p className="admin-card-subtitle">Counts for the selected date range</p>
               </div>
               {onNavigateToOrders && (
                 <button
                   type="button"
                   className="admin-section-nav-btn"
-                  onClick={onNavigateToOrders}
-                  title="View orders and sales"
+                  onClick={() => onNavigateToOrders()}
+                  title="View orders oversight"
                 >
                   <span>Orders</span>
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -898,363 +1104,340 @@ export function AdminOverviewTab({
                 </button>
               )}
             </div>
+            <div className="admin-dashboard-distributions">
+              <section>
+                <h4>Orders</h4>
+                {stats?.order_status_distribution?.length ? stats.order_status_distribution.map((item) => (
+                  <div
+                    className={`admin-dashboard-distribution-row ${onNavigateToOrders ? 'is-clickable' : ''}`}
+                    key={`order-${item.label}`}
+                    onClick={() => onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, status: item.label })}
+                    role={onNavigateToOrders ? 'button' : undefined}
+                    tabIndex={onNavigateToOrders ? 0 : undefined}
+                    onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, status: item.label })}
+                    title={`Click to view ${item.label.replaceAll('_', ' ')} orders`}
+                  >
+                    <span>{item.label.replaceAll('_', ' ')}</span>
+                    <strong>{item.count}</strong>
+                  </div>
+                )) : <p className="admin-state-msg">No orders in this period.</p>}
+              </section>
+              <section>
+                <h4>Payments</h4>
+                {stats?.payment_status_distribution?.length ? stats.payment_status_distribution.map((item) => (
+                  <div
+                    className={`admin-dashboard-distribution-row ${onNavigateToOrders ? 'is-clickable' : ''}`}
+                    key={`payment-${item.label}`}
+                    onClick={() => onNavigateToOrders?.({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: item.label })}
+                    role={onNavigateToOrders ? 'button' : undefined}
+                    tabIndex={onNavigateToOrders ? 0 : undefined}
+                    onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders({ startDate: dateRangeStart, endDate: dateRangeEnd, paymentStatus: item.label })}
+                    title={`Click to view ${item.label.replaceAll('_', ' ')} payment orders`}
+                  >
+                    <span>{item.label.replaceAll('_', ' ')}</span>
+                    <strong>{item.count}</strong>
+                  </div>
+                )) : <p className="admin-state-msg">No payment records in this period.</p>}
+              </section>
+            </div>
           </div>
-          <div className="admin-chart-container">
-            {!stats?.activity_trends?.length ? (
-              <div className="admin-state-msg">No activity for the selected period.</div>
-            ) : (
-              <div className="admin-bar-chart">
-                {stats.activity_trends.map((item, idx, arr) => {
-                  const barHeight = item.gross_sales > 0 ? Math.max(Math.round((item.gross_sales / maxActivitySales) * 140), 6) : 0
-                  const isVisibleLabel = visibleSalesIndices.has(idx)
-                  const formattedDate = formatChartDate(item.date)
-                  const tooltipDate = formatTooltipDate(item.date)
-                  const isFirst = idx <= 1
-                  const isLast = idx >= arr.length - 2
+        </div>
 
-                  return (
-                    <div
-                      key={item.date}
-                      className={`admin-chart-bar-group ${onNavigateToOrders ? 'is-clickable' : ''}`}
-                      onClick={onNavigateToOrders}
-                      role={onNavigateToOrders ? 'button' : undefined}
-                      tabIndex={onNavigateToOrders ? 0 : undefined}
-                      onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-                      title={`Click to view orders for ${tooltipDate}`}
-                    >
-                      <div
-                        className="admin-chart-tooltip"
-                        style={{
-                          left: isFirst ? '0' : isLast ? 'auto' : '50%',
-                          right: isLast ? '0' : 'auto',
-                          transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
-                        }}
-                      >
-                        {tooltipDate}: {formatPrice(item.gross_sales)} · {item.orders} {item.orders === 1 ? 'order' : 'orders'}
-                      </div>
-                      <div className="admin-chart-bar-wrapper">
-                        <div
-                          className="admin-chart-bar admin-chart-bar-sales"
-                          style={{ height: `${barHeight}px` }}
-                          aria-label={`${tooltipDate}: ${item.gross_sales} gross sales`}
-                        />
-                      </div>
-                      <div className="admin-chart-date-label">
-                        {isVisibleLabel ? formattedDate : '\u00A0'}
-                      </div>
-                    </div>
-                  )
-                })}
+        <div className="admin-tables-grid">
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Top Products</h3>
+                <p className="admin-card-subtitle">By paid item value in the selected period</p>
               </div>
-            )}
-          </div>
-        </div>
-
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <h3 className="admin-card-title">Order &amp; Payment Status</h3>
-              <p className="admin-card-subtitle">Counts for the selected date range</p>
-            </div>
-            {onNavigateToOrders && (
-              <button
-                type="button"
-                className="admin-section-nav-btn"
-                onClick={onNavigateToOrders}
-                title="View orders oversight"
-              >
-                <span>Orders</span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </button>
-            )}
-          </div>
-          <div className="admin-dashboard-distributions">
-            <section>
-              <h4>Orders</h4>
-              {stats?.order_status_distribution?.length ? stats.order_status_distribution.map((item) => (
-                <div
-                  className={`admin-dashboard-distribution-row ${onNavigateToOrders ? 'is-clickable' : ''}`}
-                  key={`order-${item.label}`}
-                  onClick={onNavigateToOrders}
-                  role={onNavigateToOrders ? 'button' : undefined}
-                  tabIndex={onNavigateToOrders ? 0 : undefined}
-                  onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-                  title="Click to view orders oversight"
+              {onNavigateToProductAnalytics ? (
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={() => onNavigateToProductAnalytics()}
+                  title="View product analytics"
                 >
-                  <span>{item.label.replaceAll('_', ' ')}</span>
-                  <strong>{item.count}</strong>
-                </div>
-              )) : <p className="admin-state-msg">No orders in this period.</p>}
-            </section>
-            <section>
-              <h4>Payments</h4>
-              {stats?.payment_status_distribution?.length ? stats.payment_status_distribution.map((item) => (
-                <div
-                  className={`admin-dashboard-distribution-row ${onNavigateToOrders ? 'is-clickable' : ''}`}
-                  key={`payment-${item.label}`}
-                  onClick={onNavigateToOrders}
-                  role={onNavigateToOrders ? 'button' : undefined}
-                  tabIndex={onNavigateToOrders ? 0 : undefined}
-                  onKeyDown={(e) => onNavigateToOrders && (e.key === 'Enter' || e.key === ' ') && onNavigateToOrders()}
-                  title="Click to view orders oversight"
+                  <span>Product Analytics</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              ) : onNavigateToProducts && (
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={() => onNavigateToProducts()}
+                  title="View seller products"
                 >
-                  <span>{item.label.replaceAll('_', ' ')}</span>
-                  <strong>{item.count}</strong>
-                </div>
-              )) : <p className="admin-state-msg">No payment records in this period.</p>}
-            </section>
-          </div>
-        </div>
-      </div>
-
-      <div className="admin-tables-grid">
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <h3 className="admin-card-title">Top Products</h3>
-              <p className="admin-card-subtitle">By paid item value in the selected period</p>
+                  <span>Products</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              )}
             </div>
-            {onNavigateToProducts && (
-              <button
-                type="button"
-                className="admin-section-nav-btn"
-                onClick={onNavigateToProducts}
-                title="View seller products"
-              >
-                <span>Products</span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="7" y1="17" x2="17" y2="7" />
-                  <polyline points="7 7 17 7 17 17" />
-                </svg>
-              </button>
-            )}
-          </div>
-          <div className="admin-table-container">
-            <table className="admin-table">
-              <thead><tr><th>Product</th><th>Seller</th><th>Units</th><th>Gross sales</th></tr></thead>
-              <tbody>
-                {stats?.top_products?.length ? stats.top_products.map((item) => (
-                  <tr
-                    key={item.product_id}
-                    className={onNavigateToProducts ? 'is-clickable' : undefined}
-                    onClick={onNavigateToProducts}
-                    title="Click to view seller products"
-                  >
-                    <td><span style={{ fontWeight: 600 }}>{item.product_name}</span></td>
-                    <td>{item.seller_name}</td>
-                    <td>{item.units_sold}</td>
-                    <td><strong>{formatPrice(item.gross_sales)}</strong></td>
-                  </tr>
-                )) : <tr><td colSpan={4}>No paid product sales in this period.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <h3 className="admin-card-title">Top Sellers</h3>
-              <p className="admin-card-subtitle">By paid item value in the selected period</p>
-            </div>
-            <button
-              type="button"
-              className="admin-section-nav-btn"
-              onClick={onNavigateToUsers}
-              title="View registered sellers"
-            >
-              <span>Users</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="7" y1="17" x2="17" y2="7" />
-                <polyline points="7 7 17 7 17 17" />
-              </svg>
-            </button>
-          </div>
-          <div className="admin-table-container">
-            <table className="admin-table">
-              <thead><tr><th>Seller</th><th>Orders</th><th>Gross sales</th></tr></thead>
-              <tbody>
-                {stats?.top_sellers?.length ? stats.top_sellers.map((item) => (
-                  <tr
-                    key={item.seller_id}
-                    className="is-clickable"
-                    onClick={onNavigateToUsers}
-                    title="Click to view seller in users management"
-                  >
-                    <td><div><span style={{ fontWeight: 600 }}>{item.shop_name}</span></div><small style={{ color: 'var(--text-muted)' }}>{item.seller_name}</small></td>
-                    <td>{item.orders}</td>
-                    <td><strong>{formatPrice(item.gross_sales)}</strong></td>
-                  </tr>
-                )) : <tr><td colSpan={3}>No paid seller sales in this period.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <div className="admin-card">
-        <div className="admin-card-header">
-          <div>
-            <h3 className="admin-card-title">Product Category Distribution</h3>
-            <p className="admin-card-subtitle">Current product catalog, independent of date filter</p>
-          </div>
-          {onNavigateToCategories && (
-            <button
-              type="button"
-              className="admin-section-nav-btn"
-              onClick={onNavigateToCategories}
-              title="Manage product categories"
-            >
-              <span>Categories</span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="7" y1="17" x2="17" y2="7" />
-                <polyline points="7 7 17 7 17 17" />
-              </svg>
-            </button>
-          )}
-        </div>
-        <div className="admin-dashboard-category-list">
-          {(stats?.product_category_distribution || []).map((item) => (
-            <div
-              className={`admin-dashboard-distribution-row ${onNavigateToCategories ? 'is-clickable' : ''}`}
-              key={item.label}
-              onClick={onNavigateToCategories}
-              role={onNavigateToCategories ? 'button' : undefined}
-              tabIndex={onNavigateToCategories ? 0 : undefined}
-              onKeyDown={(e) => onNavigateToCategories && (e.key === 'Enter' || e.key === ' ') && onNavigateToCategories()}
-              title="Click to manage categories"
-            >
-              <span>{item.label}</span>
-              <strong>{item.count}</strong>
-            </div>
-          ))}
-          {!stats?.product_category_distribution?.length && <p className="admin-state-msg">No product categories found.</p>}
-        </div>
-      </div>
-
-      {/* 3. Recent Activity Split Tables */}
-      <div className="admin-tables-grid">
-        {/* Recent Users Table */}
-        <div className="admin-card">
-          <div className="admin-card-header">
-            <div>
-              <h3 className="admin-card-title">Recent User Registrations</h3>
-              <p className="admin-card-subtitle">Latest members joined</p>
-            </div>
-            <button type="button" className="admin-tab-btn" onClick={onNavigateToUsers}>
-              View All →
-            </button>
-          </div>
-
-          <div className="admin-table-container">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Role</th>
-                  <th>Joined</th>
-                </tr>
-              </thead>
-              <tbody>
-                {!stats?.recent_users || stats.recent_users.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                      No registered user records found.
-                    </td>
-                  </tr>
-                ) : (
-                  stats.recent_users.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{u.name}</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{u.email}</div>
-                      </td>
-                      <td>
-                        <span className={`admin-role-pill admin-role-${u.role}`}>
-                          {u.role}
-                        </span>
-                      </td>
-                      <td>{formatDate(u.created_at)}</td>
+            <div className="admin-table-container">
+              <table className="admin-table">
+                <thead><tr><th>Product</th><th>Seller</th><th>Units</th><th>Gross sales</th></tr></thead>
+                <tbody>
+                  {stats?.top_products?.length ? stats.top_products.map((item) => (
+                    <tr
+                      key={item.product_id}
+                      className={onNavigateToProductAnalytics || onNavigateToProducts ? 'is-clickable' : undefined}
+                      onClick={() => {
+                        if (onNavigateToProductAnalytics) {
+                          onNavigateToProductAnalytics(item.product_id)
+                        } else {
+                          onNavigateToProducts?.()
+                        }
+                      }}
+                      title={`Click to view product analytics for ${item.product_name}`}
+                    >
+                      <td><span style={{ fontWeight: 600 }}>{item.product_name}</span></td>
+                      <td>{item.seller_name}</td>
+                      <td>{item.units_sold}</td>
+                      <td><strong>{formatPrice(item.gross_sales)}</strong></td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  )) : <tr><td colSpan={4}>No paid product sales in this period.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Top Sellers</h3>
+                <p className="admin-card-subtitle">By paid item value in the selected period</p>
+              </div>
+              {onNavigateToSellerAnalytics ? (
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={() => onNavigateToSellerAnalytics()}
+                  title="View seller analytics"
+                >
+                  <span>Seller Analytics</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="admin-section-nav-btn"
+                  onClick={() => onNavigateToUsers({ role: 'SELLER', approvalStatus: 'APPROVED' })}
+                  title="View registered sellers"
+                >
+                  <span>Users</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="7" y1="17" x2="17" y2="7" />
+                    <polyline points="7 7 17 7 17 17" />
+                  </svg>
+                </button>
+              )}
+            </div>
+            <div className="admin-table-container">
+              <table className="admin-table">
+                <thead><tr><th>Seller</th><th>Orders</th><th>Gross sales</th></tr></thead>
+                <tbody>
+                  {stats?.top_sellers?.length ? stats.top_sellers.map((item) => (
+                    <tr
+                      key={item.seller_id}
+                      className="is-clickable"
+                      onClick={() => {
+                        if (onNavigateToSellerAnalytics) {
+                          onNavigateToSellerAnalytics(item.seller_id)
+                        } else {
+                          onNavigateToUsers({ role: 'SELLER' })
+                        }
+                      }}
+                      title={`Click to view seller analytics for ${item.shop_name}`}
+                    >
+                      <td><div><span style={{ fontWeight: 600 }}>{item.shop_name}</span></div><small style={{ color: 'var(--text-muted)' }}>{item.seller_name}</small></td>
+                      <td>{item.orders}</td>
+                      <td><strong>{formatPrice(item.gross_sales)}</strong></td>
+                    </tr>
+                  )) : <tr><td colSpan={3}>No paid seller sales in this period.</td></tr>}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
-        {/* Recent Seller Applications Table */}
         <div className="admin-card">
           <div className="admin-card-header">
             <div>
-              <h3 className="admin-card-title">Recent Seller Submissions</h3>
-              <p className="admin-card-subtitle">Merchant storefront applications</p>
+              <h3 className="admin-card-title">Product Category Distribution</h3>
+              <p className="admin-card-subtitle">Current product catalog, independent of date filter</p>
             </div>
-            <button
-              type="button"
-              className="admin-tab-btn"
-              onClick={() => onNavigateToApplications('ALL')}
-            >
-              Manage →
-            </button>
+            {onNavigateToCategories && (
+              <button
+                type="button"
+                className="admin-section-nav-btn"
+                onClick={onNavigateToCategories}
+                title="Manage product categories"
+              >
+                <span>Categories</span>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="7" y1="17" x2="17" y2="7" />
+                  <polyline points="7 7 17 7 17 17" />
+                </svg>
+              </button>
+            )}
           </div>
+          <div className="admin-dashboard-category-list">
+            {(stats?.product_category_distribution || []).map((item) => (
+              <div
+                className={`admin-dashboard-distribution-row ${onNavigateToCategories ? 'is-clickable' : ''}`}
+                key={item.label}
+                onClick={onNavigateToCategories}
+                role={onNavigateToCategories ? 'button' : undefined}
+                tabIndex={onNavigateToCategories ? 0 : undefined}
+                onKeyDown={(e) => onNavigateToCategories && (e.key === 'Enter' || e.key === ' ') && onNavigateToCategories()}
+                title="Click to manage categories"
+              >
+                <span>{item.label}</span>
+                <strong>{item.count}</strong>
+              </div>
+            ))}
+            {!stats?.product_category_distribution?.length && <p className="admin-state-msg">No product categories found.</p>}
+          </div>
+        </div>
 
-          <div className="admin-table-container">
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>Storefront</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {!stats?.recent_applications || stats.recent_applications.length === 0 ? (
+        {/* 3. Recent Activity Split Tables */}
+        <div className="admin-tables-grid">
+          {/* Recent Users Table */}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Recent User Registrations</h3>
+                <p className="admin-card-subtitle">Latest members joined</p>
+              </div>
+              <button type="button" className="admin-tab-btn" onClick={() => onNavigateToUsers()}>
+                View All →
+              </button>
+            </div>
+
+            <div className="admin-table-container">
+              <table className="admin-table">
+                <thead>
                   <tr>
-                    <td colSpan={3} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
-                      No merchant applications submitted yet.
-                    </td>
+                    <th>User</th>
+                    <th>Role</th>
+                    <th>Joined</th>
                   </tr>
-                ) : (
-                  stats.recent_applications.map((app) => (
-                    <tr key={app.id}>
-                      <td>
-                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{app.shop_name}</div>
-                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                          {app.applicant_name} ({app.applicant_email})
-                        </div>
+                </thead>
+                <tbody>
+                  {!stats?.recent_users || stats.recent_users.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No registered user records found.
                       </td>
-                      <td>
-                        <span className={`admin-status-pill admin-status-${app.status}`}>
-                          {app.status}
-                        </span>
-                      </td>
-                      <td>
-                        {app.status === 'PENDING' ? (
-                          <button
-                            type="button"
-                            className="admin-action-btn-approve"
-                            onClick={() => onReviewApplication(app.id, 'APPROVED')}
-                            disabled={actionInProgressId === app.id}
-                          >
-                            {actionInProgressId === app.id ? '...' : 'Approve'}
-                          </button>
-                        ) : (
-                          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                            {formatDate(app.created_at)}
+                    </tr>
+                  ) : (
+                    stats.recent_users.map((u) => (
+                      <tr
+                        key={u.id}
+                        className="is-clickable"
+                        onClick={() => onNavigateToUsers({ role: u.role })}
+                        title={`Click to view ${u.role} in user management`}
+                      >
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{u.name}</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{u.email}</div>
+                        </td>
+                        <td>
+                          <span className={`admin-role-pill admin-role-${u.role}`}>
+                            {u.role}
                           </span>
-                        )}
+                        </td>
+                        <td>{formatDate(u.created_at)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Recent Seller Applications Table */}
+          <div className="admin-card">
+            <div className="admin-card-header">
+              <div>
+                <h3 className="admin-card-title">Recent Seller Submissions</h3>
+                <p className="admin-card-subtitle">Merchant storefront applications</p>
+              </div>
+              <button
+                type="button"
+                className="admin-tab-btn"
+                onClick={() => onNavigateToApplications('ALL')}
+              >
+                Manage →
+              </button>
+            </div>
+
+            <div className="admin-table-container">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Storefront</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!stats?.recent_applications || stats.recent_applications.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)' }}>
+                        No merchant applications submitted yet.
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+                  ) : (
+                    stats.recent_applications.map((app) => (
+                      <tr
+                        key={app.id}
+                        className="is-clickable"
+                        onClick={() => onNavigateToApplications(app.status)}
+                        title={`Click to view ${app.status} seller applications`}
+                      >
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{app.shop_name}</div>
+                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                            {app.applicant_name} ({app.applicant_email})
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`admin-status-pill admin-status-${app.status}`}>
+                            {app.status}
+                          </span>
+                        </td>
+                        <td>
+                          {app.status === 'PENDING' ? (
+                            <button
+                              type="button"
+                              className="admin-action-btn-approve"
+                              onClick={() => onReviewApplication(app.id, 'APPROVED')}
+                              disabled={actionInProgressId === app.id}
+                            >
+                              {actionInProgressId === app.id ? '...' : 'Approve'}
+                            </button>
+                          ) : (
+                            <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                              {formatDate(app.created_at)}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
       </div>
     </>
   )

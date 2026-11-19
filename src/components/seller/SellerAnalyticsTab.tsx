@@ -1,12 +1,18 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import type { SellerAnalyticsData } from '../../types/seller'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
+import type { SellerAnalyticsData, SellerActiveTab, SellerNavigateOptions } from '../../types/seller'
 import { getSellerAnalytics } from '../../services/sellerService'
 import { formatPrice, formatCompactCurrency as formatCurrencyShort } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
+import { SellerProfitabilityView } from './analytics/SellerProfitabilityView'
+import { SellerDemandInsightsView } from './analytics/SellerDemandInsightsView'
+import { SellerShippingAnalyticsView } from './analytics/SellerShippingAnalyticsView'
+import { SellerCustomerInsightsView } from './analytics/SellerCustomerInsightsView'
+import { SellerReportsExportModal } from './analytics/SellerReportsExportModal'
 
 interface SellerAnalyticsTabProps {
-  onNavigateTab?: (tab: 'products' | 'orders' | 'inventory' | 'returns') => void
+  onNavigateTab?: (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
 }
 
 type AnalyticsPeriod = 'today' | '7d' | '30d' | '90d' | 'year' | 'all' | 'custom'
@@ -26,38 +32,22 @@ function formatChartDate(isoDate: string): string {
   try {
     const parts = isoDate.split('-')
     if (parts.length === 3) {
-      const year = parseInt(parts[0], 10)
-      const month = parseInt(parts[1], 10) - 1
-      const day = parseInt(parts[2], 10)
-      const d = new Date(year, month, day)
-      return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}`
     }
     const d = new Date(isoDate)
-    return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit' })
+    const day = String(d.getDate()).padStart(2, '0')
+    const month = String(d.getMonth() + 1).padStart(2, '0')
+    return `${day}/${month}`
   } catch {
     return isoDate.slice(5)
   }
 }
 
 /**
- * Format ISO date string (YYYY-MM-DD) to full readable label for tooltip (e.g. "Nov 06, 2026").
+ * Format ISO date string (YYYY-MM-DD) to full DD/MM/YYYY for chart tooltip.
  */
 function formatTooltipDate(isoDate: string): string {
-  if (!isoDate) return ''
-  try {
-    const parts = isoDate.split('-')
-    if (parts.length === 3) {
-      const year = parseInt(parts[0], 10)
-      const month = parseInt(parts[1], 10) - 1
-      const day = parseInt(parts[2], 10)
-      const d = new Date(year, month, day)
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    }
-    const d = new Date(isoDate)
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-  } catch {
-    return isoDate
-  }
+  return formatDate(isoDate)
 }
 
 /**
@@ -82,83 +72,95 @@ function getVisibleLabelIndices(total: number): Set<number> {
   return visible
 }
 
+function formatLocalDateStr(d: Date): string {
+  const year = d.getFullYear()
+  const month = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+/**
+ * Resolves standard start and end date strings for CSV export matching the current global period.
+ */
+function computeDateRange(period: AnalyticsPeriod, customStart?: string, customEnd?: string): { startDate?: string; endDate?: string } {
+  const today = new Date()
+  const todayStr = formatLocalDateStr(today)
+
+  if (period === 'today') {
+    return { startDate: todayStr, endDate: todayStr }
+  } else if (period === '7d') {
+    const start = new Date(today)
+    start.setDate(today.getDate() - 6)
+    return { startDate: formatLocalDateStr(start), endDate: todayStr }
+  } else if (period === '30d') {
+    const start = new Date(today)
+    start.setDate(today.getDate() - 29)
+    return { startDate: formatLocalDateStr(start), endDate: todayStr }
+  } else if (period === '90d') {
+    const start = new Date(today)
+    start.setDate(today.getDate() - 89)
+    return { startDate: formatLocalDateStr(start), endDate: todayStr }
+  } else if (period === 'year') {
+    const start = new Date(today.getFullYear(), 0, 1)
+    return { startDate: formatLocalDateStr(start), endDate: todayStr }
+  } else if (period === 'custom') {
+    return { startDate: customStart || undefined, endDate: customEnd || undefined }
+  }
+  return {}
+}
+
 export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNavigateTab }) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d')
-  const [customStart, setCustomStart] = useState<string>('')
-  const [customEnd, setCustomEnd] = useState<string>('')
-  const [isCustomActive, setIsCustomActive] = useState<boolean>(false)
   const [data, setData] = useState<SellerAnalyticsData | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'>('overview')
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false)
+  const [refreshTrigger, setRefreshTrigger] = useState<number>(0)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
-  const loadAnalytics = useCallback(async (selectedPeriod: AnalyticsPeriod, start?: string, end?: string) => {
-    setIsLoading(true)
-    try {
-      const res = await getSellerAnalytics(selectedPeriod, start, end)
-      setData(res)
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to load merchant analytics'
-      showError(msg)
-    } finally {
-      setIsLoading(false)
-    }
-  }, [showError])
+  const overviewRequestIdRef = useRef<number>(0)
+  const [fetchedOverviewKey, setFetchedOverviewKey] = useState<string>('')
+
+  const effectivePeriod = period
+  const effectiveStartDate: string | undefined = undefined
+  const effectiveEndDate: string | undefined = undefined
+  const overviewFetchKey = `${effectivePeriod}_${refreshTrigger}`
 
   useEffect(() => {
-    let active = true
-    if (period !== 'custom') {
-      getSellerAnalytics(period)
-        .then((res) => {
-          if (active) {
-            setData(res)
-            setIsLoading(false)
-          }
-        })
-        .catch((err: unknown) => {
-          if (active) {
-            const msg = err instanceof Error ? err.message : 'Failed to load merchant analytics'
-            showError(msg)
-            setIsLoading(false)
-          }
-        })
-    }
+    const currentReqId = ++overviewRequestIdRef.current
+    Promise.resolve().then(() => {
+      if (currentReqId === overviewRequestIdRef.current) {
+        setIsLoading(true)
+      }
+    })
 
-    return () => {
-      active = false
-    }
-  }, [period, showError])
+    getSellerAnalytics(effectivePeriod)
+      .then((res) => {
+        if (currentReqId === overviewRequestIdRef.current) {
+          setData(res)
+          setFetchedOverviewKey(overviewFetchKey)
+          setIsLoading(false)
+        }
+      })
+      .catch((err: unknown) => {
+        if (currentReqId === overviewRequestIdRef.current) {
+          const msg = err instanceof Error ? err.message : 'Failed to load merchant analytics'
+          showError(msg)
+          setIsLoading(false)
+        }
+      })
+  }, [effectivePeriod, refreshTrigger, overviewFetchKey, showError])
 
   const handlePeriodChange = (newPeriod: AnalyticsPeriod) => {
-    if (newPeriod === 'custom') {
-      setIsCustomActive(true)
-      setPeriod('custom')
-    } else {
-      setIsCustomActive(false)
-      setPeriod(newPeriod)
-    }
+    setPeriod(newPeriod)
   }
 
-  const handleApplyCustomRange = async () => {
-    if (!customStart || !customEnd) {
-      showError('Please select both start and end dates')
-      return
-    }
-    if (new Date(customStart) > new Date(customEnd)) {
-      showError('Start date cannot be after end date')
-      return
-    }
-    await loadAnalytics('custom', customStart, customEnd)
-    showSuccess(`Filtered from ${customStart} to ${customEnd}`)
-  }
-
-  const handleRefresh = async () => {
-    if (period === 'custom') {
-      await loadAnalytics('custom', customStart, customEnd)
-    } else {
-      await loadAnalytics(period)
-    }
+  const handleRefresh = () => {
+    setRefreshTrigger((prev) => prev + 1)
     showSuccess('Analytics refreshed with latest store metrics.')
   }
+
+  const dateRange = useMemo(() => computeDateRange(effectivePeriod), [effectivePeriod])
 
   // Visual scaling helpers for Sales Trend
   const salesTrend = useMemo(() => data?.sales_trend || [], [data?.sales_trend])
@@ -209,7 +211,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         onClose={clearNotification}
       />
 
-      {/* Header with Title and Period Filter */}
+      {/* Header with Title and Actions */}
       <div className="seller-analytics-header">
         <div>
           <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, color: 'var(--seller-text-primary, #0F172A)' }}>
@@ -221,79 +223,130 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {/* Period selector pills */}
-          <div className="seller-period-pills">
-            {(
-              [
-                { id: 'today', label: 'Today' },
-                { id: '7d', label: '7 Days' },
-                { id: '30d', label: '30 Days' },
-                { id: '90d', label: '90 Days' },
-                { id: 'year', label: 'This Year' },
-                { id: 'all', label: 'All Time' },
-                { id: 'custom', label: 'Custom' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handlePeriodChange(opt.id)}
-                className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
           <button
             type="button"
             className="seller-btn-secondary"
             onClick={handleRefresh}
             title="Refresh analytics data"
             disabled={isLoading}
-            style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
           >
-            {isLoading ? 'Loading...' : 'Refresh'}
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
+            <span>{isLoading ? 'Syncing...' : 'Refresh'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="seller-btn-primary"
+            onClick={() => setIsExportModalOpen(true)}
+            title="Export CSV Reports"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
 
-      {/* Custom Date Range Picker Strip */}
-      {isCustomActive && (
-        <div className="seller-custom-date-box" style={{ marginTop: '-0.5rem', marginBottom: '0.5rem' }}>
-          <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--seller-text-secondary)' }}>
-            Custom Range:
-          </span>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}>
-            <span>From:</span>
-            <input
-              type="date"
-              className="seller-custom-date-input"
-              value={customStart}
-              onChange={(e) => setCustomStart(e.target.value)}
-            />
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}>
-            <span>To:</span>
-            <input
-              type="date"
-              className="seller-custom-date-input"
-              value={customEnd}
-              onChange={(e) => setCustomEnd(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="seller-btn-primary"
-            onClick={handleApplyCustomRange}
-            style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem', borderRadius: '4px' }}
-          >
-            Apply Range
-          </button>
-        </div>
-      )}
+      {/* Analytics Subtab Navigation */}
+      <div
+        className="seller-subtab-nav"
+        style={{
+          display: 'flex',
+          gap: '0.5rem',
+          borderBottom: '1px solid var(--border-subtle, rgba(0, 0, 0, 0.08))',
+          paddingBottom: '0.75rem',
+          marginBottom: '1.25rem',
+          overflowX: 'auto',
+        }}
+      >
+        <button
+          type="button"
+          className={`seller-filter-tab ${analyticsSubTab === 'overview' ? 'is-active' : ''}`}
+          onClick={() => setAnalyticsSubTab('overview')}
+          style={{ fontSize: '0.85rem', padding: '0.45rem 0.9rem' }}
+        >
+          Overview Trends
+        </button>
+        <button
+          type="button"
+          className={`seller-filter-tab ${analyticsSubTab === 'profitability' ? 'is-active' : ''}`}
+          onClick={() => setAnalyticsSubTab('profitability')}
+          style={{ fontSize: '0.85rem', padding: '0.45rem 0.9rem' }}
+        >
+          Profitability &amp; Margins
+        </button>
+        <button
+          type="button"
+          className={`seller-filter-tab ${analyticsSubTab === 'demand' ? 'is-active' : ''}`}
+          onClick={() => setAnalyticsSubTab('demand')}
+          style={{ fontSize: '0.85rem', padding: '0.45rem 0.9rem' }}
+        >
+          Product Demand Insights
+        </button>
+        <button
+          type="button"
+          className={`seller-filter-tab ${analyticsSubTab === 'shipping' ? 'is-active' : ''}`}
+          onClick={() => setAnalyticsSubTab('shipping')}
+          style={{ fontSize: '0.85rem', padding: '0.45rem 0.9rem' }}
+        >
+          Logistics &amp; Shipping
+        </button>
+        <button
+          type="button"
+          className={`seller-filter-tab ${analyticsSubTab === 'customers' ? 'is-active' : ''}`}
+          onClick={() => setAnalyticsSubTab('customers')}
+          style={{ fontSize: '0.85rem', padding: '0.45rem 0.9rem' }}
+        >
+          Customer Insights
+        </button>
+      </div>
 
-      {isLoading && !data ? (
+      <div style={{ display: analyticsSubTab === 'profitability' ? 'block' : 'none' }}>
+        <SellerProfitabilityView
+          period={effectivePeriod}
+          startDate={effectiveStartDate}
+          endDate={effectiveEndDate}
+          refreshTrigger={refreshTrigger}
+          isActive={analyticsSubTab === 'profitability'}
+          onPeriodChange={(newP) => handlePeriodChange(newP as AnalyticsPeriod)}
+        />
+      </div>
+      <div style={{ display: analyticsSubTab === 'demand' ? 'block' : 'none' }}>
+        <SellerDemandInsightsView
+          period={effectivePeriod}
+          startDate={effectiveStartDate}
+          endDate={effectiveEndDate}
+          refreshTrigger={refreshTrigger}
+          isActive={analyticsSubTab === 'demand'}
+        />
+      </div>
+      <div style={{ display: analyticsSubTab === 'shipping' ? 'block' : 'none' }}>
+        <SellerShippingAnalyticsView
+          period={effectivePeriod}
+          startDate={effectiveStartDate}
+          endDate={effectiveEndDate}
+          refreshTrigger={refreshTrigger}
+          isActive={analyticsSubTab === 'shipping'}
+        />
+      </div>
+      <div style={{ display: analyticsSubTab === 'customers' ? 'block' : 'none' }}>
+        <SellerCustomerInsightsView
+          period={effectivePeriod}
+          startDate={effectiveStartDate}
+          endDate={effectiveEndDate}
+          refreshTrigger={refreshTrigger}
+          isActive={analyticsSubTab === 'customers'}
+        />
+      </div>
+
+      <div style={{ display: analyticsSubTab === 'overview' ? 'block' : 'none' }}>
+      {isLoading && (!data || fetchedOverviewKey !== overviewFetchKey) ? (
         <div className="seller-loading-state" style={{ minHeight: '40vh' }}>
           <div className="seller-spinner" />
           <p>Calculating store performance &amp; sales data from database...</p>
@@ -304,7 +357,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           <button
             type="button"
             className="seller-btn-primary"
-            onClick={() => loadAnalytics(period)}
+            onClick={handleRefresh}
             style={{ marginTop: '1rem' }}
           >
             Try Again
@@ -312,6 +365,37 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         </div>
       ) : (
         <>
+          {/* Overview Timeframe Selector Bar */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--seller-text-secondary, #64748B)' }}>
+                Timeframe:
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                {(
+                  [
+                    { id: 'today', label: 'Today' },
+                    { id: '7d', label: '7 Days' },
+                    { id: '30d', label: '30 Days' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handlePeriodChange(opt.id)}
+                    className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
+                    style={{ fontSize: '0.8rem', padding: '0.35rem 0.8rem' }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <span style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted, #94A3B8)' }}>
+              {period === 'today' ? 'Showing live metrics for today' : period === '7d' ? 'Showing metrics for past 7 days' : 'Showing metrics for past 30 days'}
+            </span>
+          </div>
+
           {/* Top KPI Cards */}
           <div className="seller-kpi-grid" style={{ marginBottom: '1.25rem' }}>
             {/* Gross Revenue */}
@@ -458,8 +542,9 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   <p>No sales activity recorded during this period.</p>
                 </div>
               ) : (
-                <div className="seller-chart-container">
-                  <div className="seller-bar-chart">
+                <div className="seller-chart-responsive-wrap">
+                  <div className="seller-chart-container">
+                    <div className="seller-bar-chart">
                     {salesTrend.map((pt, idx, arr) => {
                       const barHeight = pt.sales > 0
                         ? Math.max(Math.round((pt.sales / maxTrendSales) * 140), 6)
@@ -467,8 +552,12 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                       const isVisibleLabel = visibleSalesIndices.has(idx)
                       const formattedDate = formatChartDate(pt.date)
                       const tooltipDate = formatTooltipDate(pt.date)
-                      const isFirst = idx <= 1
-                      const isLast = idx >= arr.length - 2
+                      const isSingle = arr.length <= 1
+                      const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
+                      const isNearLeft = !isSingle && idx < edgeThreshold
+                      const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
+                      const isFirstLabel = !isSingle && idx === 0
+                      const isLastLabel = !isSingle && idx === arr.length - 1
 
                       return (
                         <div
@@ -478,11 +567,11 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                           title={`${tooltipDate}: ${formatCurrency(pt.sales)} (${pt.orders} orders)`}
                         >
                           <div
-                            className="seller-chart-tooltip"
+                            className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
                             style={{
-                              left: isFirst ? '0' : isLast ? 'auto' : '50%',
-                              right: isLast ? '0' : 'auto',
-                              transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                              left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
+                              right: isNearRight ? '0' : 'auto',
+                              transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
                             }}
                           >
                             <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
@@ -496,7 +585,16 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                               aria-label={`${tooltipDate}: ${formatCurrency(pt.sales)}`}
                             />
                           </div>
-                          <div className="seller-chart-date-label">
+                          <div
+                            className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
+                            style={{
+                              transform: isFirstLabel
+                                ? 'translateX(max(0px, calc(50% - 6px)))'
+                                : isLastLabel
+                                ? 'translateX(min(0px, calc(-50% + 6px)))'
+                                : undefined,
+                            }}
+                          >
                             {isVisibleLabel ? formattedDate : '\u00A0'}
                           </div>
                         </div>
@@ -504,39 +602,41 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                     })}
                   </div>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+          </div>
 
-            {/* Orders Volume Chart */}
-            <div className="seller-card" style={{ margin: 0 }}>
-              <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-                <div>
-                  <h3 className="seller-card-title">Orders Trend</h3>
-                  <p className="seller-card-subtitle">Daily order volume &amp; fulfillment progress</p>
+          {/* Orders Volume Chart */}
+          <div className="seller-card" style={{ margin: 0 }}>
+            <div className="seller-card-header" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 className="seller-card-title">Orders Trend</h3>
+                <p className="seller-card-subtitle">Daily order volume &amp; fulfillment progress</p>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <div className="seller-chart-legend-badge">
+                  <span className="seller-chart-legend-dot" style={{ backgroundColor: '#6366F1' }} />
+                  Orders Placed
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-                  <div className="seller-chart-legend-badge">
-                    <span className="seller-chart-legend-dot" style={{ backgroundColor: '#6366F1' }} />
-                    Orders Placed
+                <div className="seller-chart-summary-pills">
+                  <div className="seller-chart-summary-pill">
+                    <span className="pill-label">Total:</span>
+                    <span className="pill-val">{totalPeriodOrders}</span>
                   </div>
-                  <div className="seller-chart-summary-pills">
-                    <div className="seller-chart-summary-pill">
-                      <span className="pill-label">Total:</span>
-                      <span className="pill-val">{totalPeriodOrders}</span>
-                    </div>
-                    <div className="seller-chart-summary-pill">
-                      <span className="pill-label">Delivered:</span>
-                      <span className="pill-val">{data.delivered_orders}</span>
-                    </div>
+                  <div className="seller-chart-summary-pill">
+                    <span className="pill-label">Delivered:</span>
+                    <span className="pill-val">{data.delivered_orders}</span>
                   </div>
                 </div>
               </div>
+            </div>
 
-              {ordersTrend.length === 0 || maxTrendOrders === 0 ? (
-                <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
-                  <p>No order transactions placed during this period.</p>
-                </div>
-              ) : (
+            {ordersTrend.length === 0 || maxTrendOrders === 0 ? (
+              <div className="seller-empty-state" style={{ padding: '3rem 1rem' }}>
+                <p>No order transactions placed during this period.</p>
+              </div>
+            ) : (
+              <div className="seller-chart-responsive-wrap">
                 <div className="seller-chart-container">
                   <div className="seller-bar-chart">
                     {ordersTrend.map((pt, idx, arr) => {
@@ -546,8 +646,12 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                       const isVisibleLabel = visibleOrdersIndices.has(idx)
                       const formattedDate = formatChartDate(pt.date)
                       const tooltipDate = formatTooltipDate(pt.date)
-                      const isFirst = idx <= 1
-                      const isLast = idx >= arr.length - 2
+                      const isSingle = arr.length <= 1
+                      const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
+                      const isNearLeft = !isSingle && idx < edgeThreshold
+                      const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
+                      const isFirstLabel = !isSingle && idx === 0
+                      const isLastLabel = !isSingle && idx === arr.length - 1
 
                       const deliveredCount = pt.delivered ?? pt.delivered_orders ?? 0
                       const inProgressCount = pt.in_progress ?? pt.in_progress_orders ?? 0
@@ -560,11 +664,11 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                           title={`${tooltipDate}: ${pt.orders} orders (${deliveredCount} delivered)`}
                         >
                           <div
-                            className="seller-chart-tooltip"
+                            className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
                             style={{
-                              left: isFirst ? '0' : isLast ? 'auto' : '50%',
-                              right: isLast ? '0' : 'auto',
-                              transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                              left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
+                              right: isNearRight ? '0' : 'auto',
+                              transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
                             }}
                           >
                             <div style={{ fontWeight: 700, marginBottom: '2px' }}>{tooltipDate}</div>
@@ -581,7 +685,16 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                               aria-label={`${tooltipDate}: ${pt.orders} orders`}
                             />
                           </div>
-                          <div className="seller-chart-date-label">
+                          <div
+                            className={`seller-chart-date-label ${isFirstLabel ? 'is-first-label' : isLastLabel ? 'is-last-label' : ''}`}
+                            style={{
+                              transform: isFirstLabel
+                                ? 'translateX(max(0px, calc(50% - 6px)))'
+                                : isLastLabel
+                                ? 'translateX(min(0px, calc(-50% + 6px)))'
+                                : undefined,
+                            }}
+                          >
                             {isVisibleLabel ? formattedDate : '\u00A0'}
                           </div>
                         </div>
@@ -589,9 +702,12 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                     })}
                   </div>
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
+        </div>
+
+
 
           {/* Two-Column Grid: Fulfillment Breakdown & Top Products */}
           <div className="seller-two-col-grid">
@@ -612,36 +728,140 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })
+                    }
+                  }}
+                  title="Filter: Pending Dispatch Orders"
+                >
                   <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Pending Dispatch</span>
-                  <span className="status-pill warning">{data.pending_orders} orders</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span className="status-pill warning">{data.pending_orders} orders</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('orders', { orderStatus: 'PROCESSING' })
+                    }
+                  }}
+                  title="Filter: Processing Orders"
+                >
                   <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Processing / Packing</span>
-                  <span className="status-pill info">{data.processing_orders} orders</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span className="status-pill info">{data.processing_orders} orders</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('orders', { orderStatus: 'READY_TO_SHIP' })
+                    }
+                  }}
+                  title="Filter: Ready to Ship Orders"
+                >
                   <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Ready To Ship</span>
-                  <span className="status-pill info">{data.ready_to_ship_orders} orders</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span className="status-pill info">{data.ready_to_ship_orders} orders</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('orders', { orderStatus: 'SHIPPED' })
+                    }
+                  }}
+                  title="Filter: In Transit (Shipped) Orders"
+                >
                   <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>In Transit (Shipped)</span>
-                  <span className="status-pill info">{data.shipped_orders} orders</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span className="status-pill info">{data.shipped_orders} orders</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                  onClick={() => onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })
+                    }
+                  }}
+                  title="Filter: Delivered Orders"
+                >
                   <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Delivered Successfully</span>
-                  <span className="status-pill success">{data.delivered_orders} orders</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <span className="status-pill success">{data.delivered_orders} orders</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                      <polyline points="9 18 15 12 9 6" />
+                    </svg>
+                  </div>
                 </div>
                 {data.cancelled_orders > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })
+                      }
+                    }}
+                    title="Filter: Cancelled Orders"
+                  >
                     <span style={{ fontSize: '0.85rem', color: 'var(--seller-text-primary)' }}>Cancelled Orders</span>
-                    <span className="status-pill danger">{data.cancelled_orders} orders</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="status-pill danger">{data.cancelled_orders} orders</span>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" style={{ color: 'var(--text-muted)' }}>
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </div>
                   </div>
                 )}
               </div>
 
               {/* Return Claims Mini Box */}
               <div
+                role="button"
+                tabIndex={0}
                 style={{
                   marginTop: '1rem',
                   padding: '0.85rem',
@@ -653,7 +873,14 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   justifyContent: 'space-between',
                   cursor: 'pointer',
                 }}
-                onClick={() => onNavigateTab?.('returns')}
+                onClick={() => onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onNavigateTab?.('returns', { subTab: 'returns', returnStatus: 'PENDING' })
+                  }
+                }}
+                title="View: Pending Returns & Refunds"
               >
                 <div>
                   <div style={{ fontWeight: 600, fontSize: '0.85rem', color: data.pending_returns > 0 ? '#EF4444' : 'var(--seller-text-primary)' }}>
@@ -781,6 +1008,14 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           </div>
         </>
       )}
+      </div>
+
+      <SellerReportsExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        initialStartDate={dateRange.startDate}
+        initialEndDate={dateRange.endDate}
+      />
     </div>
   )
 }

@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { AdminAuditLogItem, AdminAuditLogStats } from '../../types/admin'
 import { getAdminAuditLogs } from '../../services/adminService'
+import { formatDateTime } from '../../utils/date'
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 10
 
 const SENSITIVE_KEY_PATTERN = /(password|hash|token|secret|credential|key|auth)/i
 
@@ -32,19 +33,7 @@ function sanitizeAuditPayload(data: unknown): unknown {
 
 function formatDate(iso?: string | null): string {
   if (!iso) return '—'
-  try {
-    const d = new Date(iso)
-    if (Number.isNaN(d.getTime())) return iso
-    return d.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  } catch {
-    return iso
-  }
+  return formatDateTime(iso)
 }
 
 function formatReadableAction(action: string): { label: string; isSecurity: boolean } {
@@ -243,9 +232,9 @@ function computeFieldDiffs(
  * Builds a dynamic, human-readable summary of the administrative action.
  */
 function generateWhatHappenedSummary(entry: AdminAuditLogItem): string {
-  const admin = entry.admin_name || `Admin #${entry.admin_user_id || 'System'}`
+  const admin = entry.admin_name || `Admin ${entry.admin_user_id || 'System'}`
   const entityType = formatEntityType(entry.entity_type)
-  const entityId = entry.entity_id ? `#${entry.entity_id}` : ''
+  const entityId = entry.entity_id ? `${entry.entity_id}` : ''
   const prev = (entry.previous_value || {}) as Record<string, unknown>
   const curr = (entry.new_value || {}) as Record<string, unknown>
 
@@ -376,7 +365,7 @@ function FormattedValueView({ value, fieldKey }: { value: unknown; fieldKey: str
         <div className="admin-audit-nested-dict">
           {entries.map(([prodId, isActive]) => (
             <div key={prodId} className="admin-audit-subitem">
-              <span className="admin-audit-subitem-key">Product #{prodId}</span>
+              <span className="admin-audit-subitem-key">Product {prodId}</span>
               <span className={`admin-audit-status-badge ${isActive ? 'success' : 'neutral'}`}>
                 {isActive ? 'Active' : 'Archived'}
               </span>
@@ -606,7 +595,7 @@ export function AdminAuditLogsTab() {
                 <input
                   type="text"
                   className="admin-audit-search-input"
-                  placeholder="Search by admin, entity, reason, IP…"
+                  placeholder="Search by ID, admin, entity, reason, IP…"
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
@@ -738,96 +727,164 @@ export function AdminAuditLogsTab() {
               )}
             </div>
           ) : (
-            <table className="admin-audit-table">
-              <thead>
-                <tr>
-                  <th style={{ width: '22%' }}>Event</th>
-                  <th style={{ width: '16%' }}>Target Entity</th>
-                  <th style={{ width: '16%' }}>Administrator</th>
-                  <th style={{ width: '26%' }}>Summary / Reason</th>
-                  <th style={{ width: '14%' }}>Date &amp; Time</th>
-                  <th style={{ width: '6%', textAlign: 'right' }}><span className="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
+            <>
+              {/* Desktop View */}
+              <div className="admin-audit-desktop-table">
+                <table className="admin-audit-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '22%' }}>Event</th>
+                      <th style={{ width: '16%' }}>Target Entity</th>
+                      <th style={{ width: '16%' }}>Administrator</th>
+                      <th style={{ width: '26%' }}>Summary / Reason</th>
+                      <th style={{ width: '14%' }}>Date &amp; Time</th>
+                      <th style={{ width: '6%', textAlign: 'right' }}><span className="sr-only">Actions</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logs.map((entry) => {
+                      const { label, isSecurity } = formatReadableAction(entry.action)
+                      const entityLabel = formatEntityType(entry.entity_type)
+                      const entityRef = entry.entity_id ? `${entry.entity_id}` : ''
+                      const fallbackSummary = generateWhatHappenedSummary(entry)
+
+                      return (
+                        <tr
+                          key={entry.id}
+                          className="admin-audit-row"
+                          onClick={() => setSelectedLog(entry)}
+                        >
+                          {/* Event Column */}
+                          <td>
+                            <div className="admin-audit-action-wrap">
+                              <span className={`admin-audit-dot ${isSecurity ? 'security' : 'standard'}`} />
+                              <div className="admin-audit-action-text">
+                                <span className="admin-audit-action-name">{label}</span>
+                                <span className="admin-audit-event-id">{entry.id}</span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Entity Column */}
+                          <td>
+                            <div className="admin-audit-entity-wrap">
+                              <span className="admin-audit-entity-name">{entityLabel}</span>
+                              {entityRef && <span className="admin-audit-entity-ref">{entityRef}</span>}
+                            </div>
+                          </td>
+
+                          {/* Administrator Column */}
+                          <td>
+                            <div className="admin-audit-admin-wrap">
+                              <span className="admin-audit-admin-name">{entry.admin_name}</span>
+                              {entry.admin_user_id && (
+                                <span className="admin-audit-admin-id">ID {entry.admin_user_id}</span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Summary / Reason Column */}
+                          <td>
+                            <div
+                              className="admin-audit-summary-cell"
+                              title={entry.reason || fallbackSummary}
+                            >
+                              {entry.reason ? (
+                                <span className="admin-audit-reason-text">{entry.reason}</span>
+                              ) : (
+                                <span className="admin-audit-fallback-summary">{fallbackSummary}</span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* Date & Time Column */}
+                          <td>
+                            <span className="admin-audit-date-text">
+                              {formatDate(entry.created_at)}
+                            </span>
+                          </td>
+
+                          {/* Action Column */}
+                          <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="admin-audit-inspect-btn"
+                              onClick={() => setSelectedLog(entry)}
+                              aria-label={`Inspect audit log event ${entry.id}`}
+                            >
+                              Inspect
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Card List (<= 768px) */}
+              <div className="admin-audit-mobile-list">
                 {logs.map((entry) => {
                   const { label, isSecurity } = formatReadableAction(entry.action)
                   const entityLabel = formatEntityType(entry.entity_type)
-                  const entityRef = entry.entity_id ? `#${entry.entity_id}` : ''
+                  const entityRef = entry.entity_id ? `${entry.entity_id}` : ''
                   const fallbackSummary = generateWhatHappenedSummary(entry)
 
                   return (
-                    <tr
+                    <div
                       key={entry.id}
-                      className="admin-audit-row"
+                      className="admin-audit-mobile-card"
                       onClick={() => setSelectedLog(entry)}
+                      role="button"
+                      tabIndex={0}
                     >
-                      {/* Event Column */}
-                      <td>
+                      <div className="admin-audit-mobile-header">
                         <div className="admin-audit-action-wrap">
                           <span className={`admin-audit-dot ${isSecurity ? 'security' : 'standard'}`} />
-                          <div className="admin-audit-action-text">
-                            <span className="admin-audit-action-name">{label}</span>
-                            <span className="admin-audit-event-id">#{entry.id}</span>
-                          </div>
+                          <span className="admin-audit-action-name">{label}</span>
+                          <span className="admin-audit-event-id">{entry.id}</span>
                         </div>
-                      </td>
+                        <span className="admin-audit-date-text">
+                          {formatDate(entry.created_at)}
+                        </span>
+                      </div>
 
-                      {/* Entity Column */}
-                      <td>
+                      <div className="admin-audit-mobile-meta">
                         <div className="admin-audit-entity-wrap">
                           <span className="admin-audit-entity-name">{entityLabel}</span>
                           {entityRef && <span className="admin-audit-entity-ref">{entityRef}</span>}
                         </div>
-                      </td>
-
-                      {/* Administrator Column */}
-                      <td>
                         <div className="admin-audit-admin-wrap">
                           <span className="admin-audit-admin-name">{entry.admin_name}</span>
                           {entry.admin_user_id && (
-                            <span className="admin-audit-admin-id">ID #{entry.admin_user_id}</span>
+                            <span className="admin-audit-admin-id">ID {entry.admin_user_id}</span>
                           )}
                         </div>
-                      </td>
+                      </div>
 
-                      {/* Summary / Reason Column */}
-                      <td>
-                        <div
-                          className="admin-audit-summary-cell"
-                          title={entry.reason || fallbackSummary}
-                        >
-                          {entry.reason ? (
-                            <span className="admin-audit-reason-text">{entry.reason}</span>
-                          ) : (
-                            <span className="admin-audit-fallback-summary">{fallbackSummary}</span>
-                          )}
-                        </div>
-                      </td>
+                      <div className="admin-audit-mobile-summary">
+                        {entry.reason ? (
+                          <span className="admin-audit-reason-text">{entry.reason}</span>
+                        ) : (
+                          <span className="admin-audit-fallback-summary">{fallbackSummary}</span>
+                        )}
+                      </div>
 
-                      {/* Date & Time Column */}
-                      <td>
-                        <span className="admin-audit-date-text">
-                          {formatDate(entry.created_at)}
-                        </span>
-                      </td>
-
-                      {/* Action Column */}
-                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                      <div className="admin-audit-mobile-actions" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className="admin-audit-inspect-btn"
                           onClick={() => setSelectedLog(entry)}
-                          aria-label={`Inspect audit log event #${entry.id}`}
+                          aria-label={`Inspect audit log event ${entry.id}`}
                         >
-                          Inspect
+                          Inspect Details
                         </button>
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   )
                 })}
-              </tbody>
-            </table>
+              </div>
+            </>
           )}
         </div>
 
@@ -881,7 +938,7 @@ export function AdminAuditLogsTab() {
             <div className="admin-audit-drawer-header">
               <div>
                 <div className="admin-audit-drawer-eyebrow">
-                  <span>Event #{selectedLog.id}</span>
+                  <span>Event {selectedLog.id}</span>
                   <span
                     className={`admin-audit-status-badge ${
                       formatReadableAction(selectedLog.action).isSecurity ? 'security' : 'success'
@@ -923,13 +980,13 @@ export function AdminAuditLogsTab() {
                 <div className="admin-audit-meta-item">
                   <span className="admin-audit-meta-label">Administrator</span>
                   <span className="admin-audit-meta-value">
-                    {selectedLog.admin_name} {selectedLog.admin_user_id ? `(ID #${selectedLog.admin_user_id})` : ''}
+                    {selectedLog.admin_name} {selectedLog.admin_user_id ? `(ID ${selectedLog.admin_user_id})` : ''}
                   </span>
                 </div>
                 <div className="admin-audit-meta-item">
                   <span className="admin-audit-meta-label">Target Entity</span>
                   <span className="admin-audit-meta-value">
-                    {formatEntityType(selectedLog.entity_type)} {selectedLog.entity_id ? `#${selectedLog.entity_id}` : ''}
+                    {formatEntityType(selectedLog.entity_type)} {selectedLog.entity_id ? `${selectedLog.entity_id}` : ''}
                   </span>
                 </div>
                 <div className="admin-audit-meta-item">

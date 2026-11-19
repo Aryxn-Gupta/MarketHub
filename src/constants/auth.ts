@@ -1,15 +1,68 @@
 export const AUTH_TOKEN_KEY = 'markethub_auth_token'
 
-const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim()
-export const API_BASE_URL = (
-  configuredApiBase || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
-).replace(/\/+$/, '')
+/**
+ * Resolves the API base URL dynamically:
+ * - When accessed locally (localhost or 127.0.0.1), preserves standard localhost development pointing to http://127.0.0.1:8000.
+ * - When accessed across the LAN (e.g. http://192.168.0.101:5173), dynamically routes API requests
+ *   to the backend on the same host machine (http://192.168.0.101:8000) or configured LAN URL.
+ */
+export function getApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL)?.trim()
+
+  if (typeof window !== 'undefined' && window.location) {
+    const { hostname, protocol } = window.location
+    const isLoopback = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
+
+    if (isLoopback) {
+      if (configured && (configured.includes('localhost') || configured.includes('127.0.0.1'))) {
+        return configured.replace(/\/+$/, '')
+      }
+      return 'http://127.0.0.1:8000'
+    }
+
+    // Accessed via LAN IP / network host
+    // If configured with an explicit matching host or external non-IP domain, use configured value
+    if (configured && !configured.includes('localhost') && !configured.includes('127.0.0.1')) {
+      try {
+        const parsed = new URL(configured)
+        if (parsed.hostname === hostname || !/^\d+\.\d+\.\d+\.\d+$/.test(parsed.hostname)) {
+          return configured.replace(/\/+$/, '')
+        }
+      } catch {
+        // Fallback to dynamic host
+      }
+    }
+
+    // If configured URL is empty or points to localhost, rewrite host to match the accessed LAN hostname
+    return `${protocol}//${hostname}:8000`
+  }
+
+  // Non-browser fallback (SSR, tests, build)
+  return (configured || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')).replace(/\/+$/, '')
+}
+
+export const API_BASE_URL = getApiBaseUrl().replace(/\/+$/, '')
 
 export const AUTH_ENDPOINTS = {
   SIGNUP: `${API_BASE_URL}/api/auth/signup`,
   LOGIN: `${API_BASE_URL}/api/auth/login`,
+  GOOGLE: `${API_BASE_URL}/api/auth/google`,
   ME: `${API_BASE_URL}/api/auth/me`,
   LOGOUT: `${API_BASE_URL}/api/auth/logout`,
+} as const
+
+export const USER_ENDPOINTS = {
+  PROFILE: `${API_BASE_URL}/api/user/profile`,
+  PICTURE: `${API_BASE_URL}/api/user/profile-picture`,
+  EMAIL_REQUEST: `${API_BASE_URL}/api/user/email/request-update`,
+  EMAIL_VERIFY: `${API_BASE_URL}/api/user/email/verify-update`,
+  PHONE_REQUEST: `${API_BASE_URL}/api/user/phone/request-update`,
+  PHONE_VERIFY: `${API_BASE_URL}/api/user/phone/verify-update`,
+  CHANGE_PASSWORD: `${API_BASE_URL}/api/user/change-password`,
+  LOGOUT_ALL: `${API_BASE_URL}/api/user/logout-all-devices`,
+  PREFERENCES: `${API_BASE_URL}/api/user/notification-preferences`,
+  DELETE_PRECHECK: `${API_BASE_URL}/api/user/delete-account/precheck`,
+  DELETE_ACCOUNT: `${API_BASE_URL}/api/user/delete-account`,
 } as const
 
 export const SUPPORT_ENDPOINTS = {
@@ -93,6 +146,7 @@ export const SELLER_ENDPOINTS = {
     return `${API_BASE_URL}/api/seller/products?${params.toString()}`
   },
   PRODUCT_ITEM: (id: number) => `${API_BASE_URL}/api/seller/products/${id}`,
+  BULK_PRICE_UPDATE: `${API_BASE_URL}/api/seller/products/bulk-price-update`,
   PRODUCT_VARIANTS: (productId: number) => `${API_BASE_URL}/api/seller/products/${productId}/variants`,
   VARIANT_ITEM: (variantId: number) => `${API_BASE_URL}/api/seller/variants/${variantId}`,
 
@@ -106,7 +160,12 @@ export const SELLER_ENDPOINTS = {
   },
 
   // Inventory & Stock
-  INVENTORY: `${API_BASE_URL}/api/seller/inventory`,
+  INVENTORY: (page = 1, limit = 20, search?: string, stockStatus?: string) => {
+    const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+    if (search?.trim()) params.append('search', search.trim())
+    if (stockStatus && stockStatus !== 'ALL') params.append('stock_status', stockStatus)
+    return `${API_BASE_URL}/api/seller/inventory?${params.toString()}`
+  },
   INVENTORY_ADJUST: (id: number) => `${API_BASE_URL}/api/seller/inventory/${id}/adjust`,
   INVENTORY_LOGS: (limit = 50, offset = 0) => `${API_BASE_URL}/api/seller/inventory/adjustments?limit=${limit}&offset=${offset}`,
 
@@ -154,14 +213,95 @@ export const SELLER_ENDPOINTS = {
     return `${API_BASE_URL}/api/seller/reviews?${params.toString()}`
   },
   REVIEW_REPLY: (reviewId: number) => `${API_BASE_URL}/api/seller/reviews/${reviewId}/reply`,
-  INQUIRIES: (status?: string, limit = 25, offset = 0) => {
+  INQUIRIES: (status?: string, limit = 25, offset = 0, search?: string) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
+    if (search && search.trim()) params.append('search', search.trim())
     params.append('limit', String(limit))
     params.append('offset', String(offset))
     return `${API_BASE_URL}/api/seller/inquiries?${params.toString()}`
   },
   INQUIRY_REPLY: (id: number) => `${API_BASE_URL}/api/seller/inquiries/${id}/replies`,
+
+  // Discounts & Coupons
+  COUPONS: `${API_BASE_URL}/api/seller/coupons`,
+  COUPON_ITEM: (id: number) => `${API_BASE_URL}/api/seller/coupons/${id}`,
+  COUPON_TOGGLE: (id: number) => `${API_BASE_URL}/api/seller/coupons/${id}/toggle`,
+
+  // Notifications
+  NOTIFICATIONS: (category?: string, unreadOnly = false, page = 1, limit = 20) => {
+    const params = new URLSearchParams()
+    if (category && category !== 'ALL') params.append('category', category)
+    if (unreadOnly) params.append('unread_only', 'true')
+    params.append('page', String(page))
+    params.append('limit', String(limit))
+    return `${API_BASE_URL}/api/seller/notifications?${params.toString()}`
+  },
+  NOTIFICATION_READ: (id: number) => `${API_BASE_URL}/api/seller/notifications/${id}/read`,
+  NOTIFICATION_MARK_ALL: `${API_BASE_URL}/api/seller/notifications/mark-all-read`,
+
+  // Inventory & Analytics
+  FORECAST: (statusFilter?: string, search?: string) => {
+    const params = new URLSearchParams()
+    if (statusFilter && statusFilter !== 'ALL') params.append('status_filter', statusFilter)
+    if (search && search.trim()) params.append('search', search.trim())
+    return `${API_BASE_URL}/api/seller/inventory/forecast?${params.toString()}`
+  },
+  PROFITABILITY: (period = '30d', startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (period) params.append('period', period)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/analytics/profitability?${params.toString()}`
+  },
+  DEMAND: (period = '30d', startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (period) params.append('period', period)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/analytics/demand?${params.toString()}`
+  },
+  SHIPPING: (period = '30d', startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (period) params.append('period', period)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/analytics/shipping?${params.toString()}`
+  },
+  CUSTOMERS: (period = '30d', startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (period) params.append('period', period)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/analytics/customers?${params.toString()}`
+  },
+
+  // Reports Export
+  EXPORT_ORDERS: (startDate?: string, endDate?: string, status?: string) => {
+    const params = new URLSearchParams()
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    if (status && status !== 'ALL') params.append('status_filter', status)
+    return `${API_BASE_URL}/api/seller/reports/orders/export?${params.toString()}`
+  },
+  EXPORT_INVENTORY: `${API_BASE_URL}/api/seller/reports/inventory/export`,
+  EXPORT_SALES: (startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    return `${API_BASE_URL}/api/seller/reports/sales/export?${params.toString()}`
+  },
+
+  // Store Activity History
+  AUDIT_LOGS: (category?: string, action?: string, search?: string, page = 1, limit = 20) => {
+    const params = new URLSearchParams()
+    if (category && category !== 'ALL') params.append('category', category)
+    if (action && action !== 'ALL') params.append('action', action)
+    if (search && search.trim()) params.append('search', search.trim())
+    params.append('page', String(page))
+    params.append('limit', String(limit))
+    return `${API_BASE_URL}/api/seller/audit-logs?${params.toString()}`
+  },
 } as const
 
 
@@ -184,10 +324,12 @@ export const ADMIN_ENDPOINTS = {
   USERS: (
     role?: string,
     search?: string,
-    limit = 100,
+    limit = 10,
     offset = 0,
     applicationStatus?: string,
-    sortBy = 'registered_desc'
+    sortBy = 'registered_desc',
+    startDate?: string,
+    endDate?: string
   ) => {
     const params = new URLSearchParams()
     if (role && role !== 'ALL') params.append('role', role)
@@ -196,15 +338,20 @@ export const ADMIN_ENDPOINTS = {
       params.append('application_status', applicationStatus)
     }
     if (sortBy) params.append('sort_by', sortBy)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
     params.append('limit', String(limit))
     params.append('offset', String(offset))
     return `${API_BASE_URL}/api/admin/users?${params.toString()}`
   },
 
-  // Seller applications list with status filter
-  APPLICATIONS: (status = 'ALL', limit = 20, offset = 0) => {
+  // Seller applications list with status filter, search, and date range
+  APPLICATIONS: (status = 'ALL', limit = 10, offset = 0, search?: string, startDate?: string, endDate?: string) => {
     const params = new URLSearchParams()
     params.append('status', status)
+    if (search && search.trim()) params.append('search', search.trim())
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
     params.append('limit', String(limit))
     params.append('offset', String(offset))
     return `${API_BASE_URL}/api/admin/seller-applications?${params.toString()}`
@@ -218,7 +365,7 @@ export const ADMIN_ENDPOINTS = {
   CATEGORIES: `${API_BASE_URL}/api/admin/categories`,
   CATEGORY_ITEM: (id: number) => `${API_BASE_URL}/api/admin/categories/${id}`,
   ACCOUNT_STATUS: (userId: number) => `${API_BASE_URL}/api/admin/users/${userId}/account-status`,
-  AUDIT_LOGS: (action?: string, entityType?: string, search?: string, limit = 50, offset = 0, status?: string) => {
+  AUDIT_LOGS: (action?: string, entityType?: string, search?: string, limit = 10, offset = 0, status?: string) => {
     const params = new URLSearchParams()
     if (action && action.trim()) params.append('action', action.trim())
     if (entityType && entityType.trim()) params.append('entity_type', entityType.trim())
@@ -232,20 +379,26 @@ export const ADMIN_ENDPOINTS = {
   SETTING_ITEM: (key: string) => `${API_BASE_URL}/api/admin/settings/${key}`,
 
   // Platform support queries management (Contact Support tickets)
-  SUPPORT_QUERIES: (status?: string, search?: string, sort = 'newest', limit = 50, offset = 0) => {
+  SUPPORT_QUERIES: (status?: string, search?: string, sort = 'newest', limit = 10, offset = 0, startDate?: string, endDate?: string) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
     if (search && search.trim()) params.append('search', search.trim())
     if (sort) params.append('sort', sort)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
     params.append('limit', String(limit))
     params.append('offset', String(offset))
     return `${API_BASE_URL}/api/admin/support/queries?${params.toString()}`
   },
   SUPPORT_QUERY_ITEM: (id: number) => `${API_BASE_URL}/api/admin/support/queries/${id}`,
   SUPPORT_QUERY_REPLIES: (id: number) => `${API_BASE_URL}/api/admin/support/queries/${id}/replies`,
+  RETRY_SUPPORT_QUERY_REPLY: (queryId: number, replyId: number) =>
+    `${API_BASE_URL}/api/admin/support/queries/${queryId}/replies/${replyId}/retry`,
+  FAILED_NOTIFICATIONS: (status = 'ALL', limit = 10, offset = 0) =>
+    `${API_BASE_URL}/api/admin/notifications/failed?status_filter=${encodeURIComponent(status)}&limit=${limit}&offset=${offset}`,
 
   // Platform-wide merchant products and administrative moderation
-  PRODUCTS: (categoryId?: number, status?: string, moderationStatus?: string, search?: string, limit = 20, offset = 0, page?: number, sellerId?: number) => {
+  PRODUCTS: (categoryId?: number, status?: string, moderationStatus?: string, search?: string, limit = 10, offset = 0, page?: number, sellerId?: number) => {
     const params = new URLSearchParams()
     if (categoryId) params.append('category_id', String(categoryId))
     if (status && status !== 'ALL') params.append('status', status)
@@ -263,7 +416,7 @@ export const ADMIN_ENDPOINTS = {
   ORDERS: (
     status?: string,
     search?: string,
-    limit = 50,
+    limit = 10,
     offset = 0,
     sellerId?: number,
     paymentStatus?: string,
@@ -282,6 +435,53 @@ export const ADMIN_ENDPOINTS = {
     return `${API_BASE_URL}/api/admin/orders?${params.toString()}`
   },
   ORDER_ITEM: (id: number) => `${API_BASE_URL}/api/admin/orders/${id}`,
+
+  // Platform reverse logistics and refund management
+  RETURNS: (status = 'ALL', search?: string, limit = 10, offset = 0, startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (status && status !== 'ALL') params.append('status', status)
+    if (search && search.trim()) params.append('search', search.trim())
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/admin/returns?${params.toString()}`
+  },
+  RETURN_ITEM: (id: number) => `${API_BASE_URL}/api/admin/returns/${id}`,
+  REFUNDS: (status = 'ALL', search?: string, limit = 10, offset = 0, startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams()
+    if (status && status !== 'ALL') params.append('status', status)
+    if (search && search.trim()) params.append('search', search.trim())
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/admin/refunds?${params.toString()}`
+  },
+  REFUND_ITEM: (id: number) => `${API_BASE_URL}/api/admin/refunds/${id}`,
+
+  // Platform inventory controls and adjustment audit history
+  INVENTORY_ADJUST: (productId: number) => `${API_BASE_URL}/api/admin/products/${productId}/inventory`,
+  INVENTORY_ADJUSTMENTS: (productId?: number, sellerId?: number, limit = 10, offset = 0) => {
+    const params = new URLSearchParams()
+    if (productId !== undefined) params.append('product_id', String(productId))
+    if (sellerId !== undefined) params.append('seller_id', String(sellerId))
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/admin/inventory/adjustments?${params.toString()}`
+  },
+
+  // Customer reviews moderation
+  REVIEWS: (productId?: number, rating?: number, search?: string, page = 1, limit = 10) => {
+    const params = new URLSearchParams()
+    if (productId !== undefined) params.append('product_id', String(productId))
+    if (rating !== undefined) params.append('rating', String(rating))
+    if (search && search.trim()) params.append('search', search.trim())
+    params.append('page', String(page))
+    params.append('limit', String(limit))
+    return `${API_BASE_URL}/api/admin/reviews?${params.toString()}`
+  },
+  REVIEW_MODERATE: (reviewId: number) => `${API_BASE_URL}/api/admin/reviews/${reviewId}/moderate`,
 } as const
 
 export const ADDRESS_ENDPOINTS = {
@@ -310,7 +510,7 @@ export const WISHLIST_ENDPOINTS = {
 export const ORDER_ENDPOINTS = {
   CHECKOUT_SUMMARY: `${API_BASE_URL}/api/checkout/summary`,
   CREATE: `${API_BASE_URL}/api/orders`,
-  LIST: `${API_BASE_URL}/api/orders`,
+  LIST: (page = 1, limit = 20) => `${API_BASE_URL}/api/orders?page=${page}&limit=${limit}`,
   ITEM: (id: number) => `${API_BASE_URL}/api/orders/${id}`,
   CANCEL: (id: number) => `${API_BASE_URL}/api/orders/${id}/cancel`,
   RETURN_ITEM: (itemId: number) => `${API_BASE_URL}/api/orders/items/${itemId}/return`,
@@ -318,6 +518,7 @@ export const ORDER_ENDPOINTS = {
   RETURN_EVIDENCE: `${API_BASE_URL}/api/orders/returns/evidence`,
   RETURNS: `${API_BASE_URL}/api/orders/returns`,
   RETURN_DETAIL: (id: number) => `${API_BASE_URL}/api/orders/returns/${id}`,
+  APPLY_COUPON: `${API_BASE_URL}/api/checkout/apply-coupon`,
 } as const
 
 export const STORE_ENDPOINTS = {
@@ -338,7 +539,7 @@ export const HOMEPAGE_ENDPOINTS = {
   ADMIN_REORDER: `${API_BASE_URL}/api/admin/homepage/reorder`,
   ADMIN_PUBLISH: `${API_BASE_URL}/api/admin/homepage/publish`,
   ADMIN_DISCARD: `${API_BASE_URL}/api/admin/homepage/discard-draft`,
-  ADMIN_CATALOG_PRODUCTS: (search?: string, categoryId?: number, limit = 20, offset = 0) => {
+  ADMIN_CATALOG_PRODUCTS: (search?: string, categoryId?: number, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
     if (search && search.trim()) params.append('search', search.trim())
     if (categoryId) params.append('category_id', String(categoryId))

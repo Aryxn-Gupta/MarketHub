@@ -117,8 +117,8 @@ export function ContactSupportModal({
       setTicketId(res.query.id)
       setSuccess(
         productId
-          ? `Your question has been submitted to the merchant and support team (Reference #SQ-${res.query.id}).`
-          : `Thank you! Your support ticket #SQ-${res.query.id} has been submitted. Our support team will review it shortly.`
+          ? `Your question has been submitted to the merchant and support team (Reference ID ${res.query.id}).`
+          : `Thank you! Your support ticket ${res.query.id} has been submitted. Our support team will review it shortly.`
       )
       onSubmitted?.()
     } catch (err) {
@@ -225,7 +225,7 @@ export function ContactSupportModal({
         {success ? (
           <div style={{ marginTop: '1.25rem', textAlign: 'center' }}>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1.25rem' }}>
-              Reference ID: <strong>#SQ-{ticketId}</strong>. We sent confirmation to <strong>{email}</strong>.
+              Reference ID: <strong>{ticketId}</strong>. We sent confirmation to <strong>{email}</strong>.
             </p>
             <button
               type="button"

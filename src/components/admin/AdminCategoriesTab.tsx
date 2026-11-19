@@ -33,6 +33,10 @@ export function AdminCategoriesTab() {
   const [successToast, setSuccessToast] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
+  // In-app Confirmation Modal State for Deletion
+  const [categoryToDelete, setCategoryToDelete] = useState<SellerCategory | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
+
   const fetchCategories = useCallback(async () => {
     setIsLoading(true)
     setError(null)
@@ -46,23 +50,46 @@ export function AdminCategoriesTab() {
     }
   }, [])
 
+  // Initial loading effect
   useEffect(() => {
     let active = true
     getAdminCategories()
       .then((data) => {
-        if (!active) return
-        setCategories(data)
-        setIsLoading(false)
+        if (active) {
+          setCategories(data)
+          setIsLoading(false)
+          setError(null)
+        }
       })
       .catch((err) => {
-        if (!active) return
-        setError(err instanceof Error ? err.message : 'Failed to retrieve categories.')
-        setIsLoading(false)
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Failed to retrieve categories.')
+          setIsLoading(false)
+        }
       })
     return () => {
       active = false
     }
   }, [])
+
+  // Universal Escape key listener for modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (categoryToDelete && !isDeleting) {
+          setCategoryToDelete(null)
+        } else if (isCreateModalOpen && !isSubmitting) {
+          setIsCreateModalOpen(false)
+          setEditingCategory(null)
+          setModalError(null)
+        }
+      }
+    }
+    if (isCreateModalOpen || categoryToDelete) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isCreateModalOpen, categoryToDelete, isSubmitting, isDeleting])
 
   const openCreateModal = () => {
     setEditingCategory(null)
@@ -176,7 +203,7 @@ export function AdminCategoriesTab() {
     }
   }
 
-  const handleDeleteCategory = async (cat: SellerCategory) => {
+  const handleDeleteCategory = (cat: SellerCategory) => {
     // If category has associated products, immediately block deletion and inform user
     if ((cat.product_count ?? 0) > 0) {
       const count = cat.product_count!
@@ -187,25 +214,34 @@ export function AdminCategoriesTab() {
       return
     }
 
-    if (!window.confirm(`Are you sure you want to delete category "${cat.name}"? This action cannot be undone.`)) {
-      return
-    }
+    // Open accessible in-app confirmation dialog instead of native browser popup
+    setCategoryToDelete(cat)
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!categoryToDelete) return
+    setIsDeleting(true)
     setActionError(null)
     try {
-      await deleteAdminCategory(cat.id)
-      setSuccessToast(`Category "${cat.name}" deleted successfully.`)
+      await deleteAdminCategory(categoryToDelete.id)
+      setSuccessToast(`Category "${categoryToDelete.name}" deleted successfully.`)
+      setCategoryToDelete(null)
       await fetchCategories()
       window.dispatchEvent(new CustomEvent('markethub:categories-updated'))
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to delete category.')
+    } finally {
+      setIsDeleting(false)
     }
   }
 
   const filteredCategories = useMemo(() => {
     if (!searchTerm.trim()) return categories
     const term = searchTerm.toLowerCase().trim()
+    const cleanId = term.replace(/^#/, '')
     return categories.filter(
       (cat) =>
+        String(cat.id).includes(cleanId) ||
         cat.name.toLowerCase().includes(term) ||
         cat.slug.toLowerCase().includes(term) ||
         (cat.description && cat.description.toLowerCase().includes(term))
@@ -252,7 +288,7 @@ export function AdminCategoriesTab() {
             <input
               type="text"
               className="admin-search-input"
-              placeholder="Search by category name or slug…"
+              placeholder="Search by ID, category name, or slug…"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -278,7 +314,7 @@ export function AdminCategoriesTab() {
             <div className="admin-state-box">
               <div
                 className="admin-state-icon"
-                style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #EF4444)' }}
+                style={{ backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text)' }}
               >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10" />
@@ -298,8 +334,8 @@ export function AdminCategoriesTab() {
                 style={{
                   width: '36px',
                   height: '36px',
-                  border: '3px solid rgba(200, 241, 105, 0.2)',
-                  borderTopColor: '#C8F169',
+                  border: '3px solid var(--border-color)',
+                  borderTopColor: 'var(--color-purple, var(--brand-primary, #6366F1))',
                   borderRadius: '50%',
                   animation: 'spin 0.8s linear infinite',
                   marginBottom: '0.5rem',
@@ -345,7 +381,7 @@ export function AdminCategoriesTab() {
               <tbody>
                 {filteredCategories.map((cat) => (
                   <tr key={cat.id}>
-                    <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>#{cat.id}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>{cat.id}</td>
                     <td>
                       {cat.image_url ? (
                         <img
@@ -390,7 +426,7 @@ export function AdminCategoriesTab() {
                           padding: '0.2rem 0.45rem',
                           borderRadius: '4px',
                           fontSize: '0.8rem',
-                          color: '#C8F169',
+                          color: 'var(--color-purple, var(--text-primary))',
                         }}
                       >
                         {cat.slug}
@@ -407,13 +443,13 @@ export function AdminCategoriesTab() {
                           fontWeight: 700,
                           backgroundColor:
                             (cat.product_count ?? 0) > 0
-                              ? 'rgba(52, 211, 153, 0.12)'
-                              : 'rgba(156, 163, 175, 0.15)',
-                          color: (cat.product_count ?? 0) > 0 ? '#34D399' : 'var(--text-muted)',
+                              ? 'var(--status-success-bg, rgba(52, 211, 153, 0.12))'
+                              : 'var(--bg-muted, rgba(156, 163, 175, 0.15))',
+                          color: (cat.product_count ?? 0) > 0 ? 'var(--status-success-text)' : 'var(--text-muted)',
                           border: `1px solid ${
                             (cat.product_count ?? 0) > 0
-                              ? 'rgba(52, 211, 153, 0.25)'
-                              : 'rgba(156, 163, 175, 0.2)'
+                              ? 'var(--status-success-border, rgba(52, 211, 153, 0.25))'
+                              : 'var(--border-subtle, rgba(156, 163, 175, 0.2))'
                           }`,
                         }}
                       >
@@ -445,11 +481,11 @@ export function AdminCategoriesTab() {
                           }
                           style={{
                             padding: '0.35rem 0.85rem',
-                            color: (cat.product_count ?? 0) > 0 ? 'var(--text-muted)' : '#F87171',
+                            color: (cat.product_count ?? 0) > 0 ? 'var(--text-muted)' : 'var(--status-danger-text)',
                             borderColor:
                               (cat.product_count ?? 0) > 0
                                 ? 'var(--border-color)'
-                                : 'rgba(248, 113, 113, 0.25)',
+                                : 'var(--status-danger-border, rgba(239, 68, 68, 0.4))',
                           }}
                         >
                           Delete
@@ -463,6 +499,70 @@ export function AdminCategoriesTab() {
           )}
         </div>
       </div>
+
+      {/* Confirmation Modal for Category Deletion */}
+      {categoryToDelete && (
+        <div
+          className="admin-seller-modal-backdrop"
+          role="presentation"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !isDeleting) setCategoryToDelete(null)
+          }}
+        >
+          <div
+            className="admin-card"
+            style={{
+              maxWidth: '460px',
+              width: '92%',
+              margin: 'auto',
+              padding: '1.5rem',
+              boxShadow: 'var(--admin-shadow-lg, 0 20px 25px -5px rgba(0, 0, 0, 0.2))',
+              borderRadius: '12px',
+              border: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-surface, var(--bg-secondary))',
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-category-modal-title"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+              <h3 id="delete-category-modal-title" style={{ margin: 0, fontSize: '1.15rem', color: 'var(--status-danger-text)' }}>
+                Delete Category
+              </h3>
+              <button
+                type="button"
+                className="admin-seller-modal-close"
+                onClick={() => setCategoryToDelete(null)}
+                disabled={isDeleting}
+                aria-label="Close dialog"
+              >
+                ×
+              </button>
+            </div>
+            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 1.25rem 0' }}>
+              Are you sure you want to permanently delete category <strong>"{categoryToDelete.name}"</strong>? This action cannot be undone.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="admin-btn-secondary"
+                onClick={() => setCategoryToDelete(null)}
+                disabled={isDeleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="admin-action-btn-reject"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+              >
+                {isDeleting ? 'Deleting…' : 'Delete Category'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create / Edit Category Modal */}
       {isCreateModalOpen && (
@@ -480,8 +580,9 @@ export function AdminCategoriesTab() {
               width: '92%',
               margin: 'auto',
               padding: '1.75rem',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+              boxShadow: 'var(--admin-shadow-lg, 0 25px 50px -12px rgba(0, 0, 0, 0.5))',
               borderRadius: '12px',
+              border: '1px solid var(--border-color)',
             }}
             role="dialog"
             aria-modal="true"
@@ -511,10 +612,11 @@ export function AdminCategoriesTab() {
 
             <form onSubmit={handleSubmit}>
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  Category Name <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>*</span>
+                <label htmlFor="category-form-name" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                  Category Name <span style={{ color: 'var(--status-danger-text)' }}>*</span>
                 </label>
                 <input
+                  id="category-form-name"
                   type="text"
                   value={formName}
                   onChange={(e) => handleNameChange(e.target.value)}
@@ -534,13 +636,14 @@ export function AdminCategoriesTab() {
               </div>
 
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
-                  URL Slug <span style={{ color: 'var(--status-danger-text, #EF4444)' }}>*</span>
+                <label htmlFor="category-form-slug" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                  URL Slug <span style={{ color: 'var(--status-danger-text)' }}>*</span>
                   <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '0.5rem', fontSize: '0.78rem' }}>
                     (lowercase alphanumeric and hyphens only)
                   </span>
                 </label>
                 <input
+                  id="category-form-slug"
                   type="text"
                   value={formSlug}
                   onChange={(e) => handleSlugChange(e.target.value)}
@@ -561,10 +664,11 @@ export function AdminCategoriesTab() {
               </div>
 
               <div style={{ marginBottom: '1rem' }}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                <label htmlFor="category-form-desc" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
                   Description <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
                 </label>
                 <textarea
+                  id="category-form-desc"
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
                   placeholder="Short merchandising description for storefront navigation"
@@ -585,10 +689,11 @@ export function AdminCategoriesTab() {
               </div>
 
               <div style={{ marginBottom: '1.5rem' }}>
-                <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
+                <label htmlFor="category-form-image" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}>
                   Image URL <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>(Optional)</span>
                 </label>
                 <input
+                  id="category-form-image"
                   type="url"
                   value={formImageUrl}
                   onChange={(e) => setFormImageUrl(e.target.value)}

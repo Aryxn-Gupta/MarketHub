@@ -1,13 +1,6 @@
-import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react'
-import { Navbar } from './components/Navbar'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { AuthModal } from './components/AuthModal'
 import { SellerAuthModal } from './components/SellerAuthModal'
-import { ProfileNotice } from './components/ProfileNotice'
-import { ContactSupportModal } from './components/ContactSupportModal'
-import { CartDrawer } from './components/cart/CartDrawer'
-import { CheckoutModal } from './components/checkout/CheckoutModal'
-import { BuyerOrdersModal } from './components/buyer/BuyerOrdersModal'
-import { AddressManagementModal } from './components/buyer/AddressManagementModal'
 import * as authService from './services/authService'
 import * as sellerService from './services/sellerService'
 import { cartService } from './services/cartService'
@@ -20,55 +13,13 @@ import {
 import type { AuthUser, ProfileNoticeState } from './types/auth'
 import type { PublicProduct, StorefrontCategory } from './types/product'
 import type { DirectBuyItem } from './types/order'
-import { HeroSection } from './components/home/HeroSection'
-import { CategoryShowcase } from './components/home/CategoryShowcase'
-import { TrendingSection } from './components/home/TrendingSection'
-import { DealsSection } from './components/home/DealsSection'
-import { FeaturedProductsSection } from './components/home/FeaturedProductsSection'
-import { NewArrivalsSection } from './components/home/NewArrivalsSection'
-import { CollectionsSection } from './components/home/CollectionsSection'
-import { PopularPicksSection } from './components/home/PopularPicksSection'
-import { SellerDiscoverySection } from './components/home/SellerDiscoverySection'
-import { NewsletterSection } from './components/home/NewsletterSection'
-import { Footer } from './components/home/Footer'
 import { getPublicHomepage } from './services/homepageService'
 import type { HomepageConfig, HomepageSection } from './types/homepage'
 import './styles/components/Homepage.css'
-
-const AdminDashboard = lazy(() =>
-  import('./pages/admin/AdminDashboardPage').then((module) => ({ default: module.AdminDashboardPage }))
-)
-const SellerDashboard = lazy(() =>
-  import('./pages/seller/SellerDashboardPage').then((module) => ({ default: module.SellerDashboardPage }))
-)
-const SellerRegistrationPage = lazy(() =>
-  import('./pages/seller/SellerRegistrationPage').then((module) => ({
-    default: module.SellerRegistrationPage,
-  }))
-)
-const SearchResultsPage = lazy(() =>
-  import('./pages/buyer/SearchResultsPage').then((module) => ({ default: module.SearchResultsPage }))
-)
-const CategoryPage = lazy(() =>
-  import('./pages/buyer/CategoryPage').then((module) => ({ default: module.CategoryPage }))
-)
-const ProductDetailPage = lazy(() =>
-  import('./pages/buyer/ProductDetailPage').then((module) => ({ default: module.ProductDetailPage }))
-)
-const SellerStorePage = lazy(() =>
-  import('./pages/store/SellerStorePage').then((module) => ({ default: module.SellerStorePage }))
-)
-const WishlistPage = lazy(() =>
-  import('./pages/buyer/WishlistPage').then((module) => ({ default: module.WishlistPage }))
-)
-
-function RouteLoadingFallback() {
-  return (
-    <div role="status" style={{ minHeight: '50vh', display: 'grid', placeItems: 'center' }}>
-      Loading MarketHub…
-    </div>
-  )
-}
+import { AdminRoutes } from './modules/admin/routes/AdminRoutes'
+import { SellerRoutes } from './modules/seller/routes/SellerRoutes'
+import { StorefrontLayout } from './modules/storefront/layouts/StorefrontLayout'
+import { StorefrontRoutes } from './modules/storefront/routes/StorefrontRoutes'
 
 const SELLER_APPLICATION_STATUS_PATH = '/seller/application-status'
 const RESTRICTED_SELLER_STATUSES = ['DRAFT', 'PENDING', 'REJECTED']
@@ -91,6 +42,8 @@ function App() {
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false)
   const [isOrdersModalOpen, setIsOrdersModalOpen] = useState(false)
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false)
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false)
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false)
   const [directBuyItem, setDirectBuyItem] = useState<DirectBuyItem | null>(null)
 
   // Top flash notification toast state
@@ -497,7 +450,6 @@ function App() {
     }
   }, [])
 
-  const [isViewingProfile, setIsViewingProfile] = useState(false)
 
   // Version counter incremented whenever an application is submitted in SellerModal to trigger re-check
   const [sellerAppCheckVersion, setSellerAppCheckVersion] = useState(0)
@@ -949,30 +901,24 @@ function App() {
     }
   }
 
-  const handleViewProfile = async () => {
-    if (isViewingProfile) return
-    if (!currentUser) return
-
-    setIsViewingProfile(true)
-    try {
-      const user = await authService.getCurrentUser()
-      setCurrentUser(user)
-    } catch (err) {
-      if (err instanceof authService.AuthError && (err.status === 401 || err.status === 403)) {
-        // Handled centrally via onSessionExpired
-        return
-      }
-
-      const message =
-        err instanceof Error ? err.message : 'Could not connect to authentication server.'
-      setProfileNotice({ type: 'error', message })
-    } finally {
-      setIsViewingProfile(false)
+  const handleViewProfile = () => {
+    if (!currentUser) {
+      openAuthModal()
+      return
     }
+    setIsProfileModalOpen(true)
+  }
+
+  const handleOpenSettings = () => {
+    if (!currentUser) {
+      openAuthModal()
+      return
+    }
+    setIsSettingsModalOpen(true)
   }
 
   const handleAuthSuccess = useCallback(
-    (user: AuthUser, welcomeMessage: string) => {
+    (user: AuthUser, welcomeMessage?: string) => {
       setCurrentUser(user)
       setIsAuthModalOpen(false)
       void cartService.activateUser(user.id)
@@ -998,7 +944,7 @@ function App() {
         navigate('/', user)
         setProfileNotice({
           type: 'success',
-          message: welcomeMessage,
+          message: welcomeMessage || 'Welcome back to MarketHub!',
         })
       }
     },
@@ -1009,166 +955,44 @@ function App() {
   // View 1: Separate Admin Dashboard View (/admin)
   // ---------------------------------------------------------------------------
   if (currentPath === '/admin') {
-    if (isAuthChecking) {
-      return (
-        <div
-          style={{
-            minHeight: '100vh',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'var(--bg-primary, #F8F9FA)',
-            color: 'var(--text-primary, #1A1D1F)',
-          }}
-        >
-          <div
-            style={{
-              width: '40px',
-              height: '40px',
-              border: '3px solid rgba(200, 241, 105, 0.2)',
-              borderTopColor: '#C8F169',
-              borderRadius: '50%',
-              animation: 'spin 0.8s linear infinite',
-            }}
-          />
-          <p style={{ marginTop: '1.25rem', fontSize: '0.92rem', color: 'var(--text-muted, #6C727A)' }}>
-            Verifying admin authorization...
-          </p>
-        </div>
-      )
-    }
-
-    if (currentUser?.role?.toUpperCase() === 'ADMIN') {
-      return (
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <>
-          <AdminDashboard
-            currentUser={currentUser}
-            onLogout={handleLogout}
-          />
-          <ProfileNotice notice={profileNotice} onClose={() => setProfileNotice(null)} />
-          </>
-        </Suspense>
-      )
-    }
-
-    // Safety fallback while redirecting
-    return null
-  }
-
-  // ---------------------------------------------------------------------------
-  // View 2: Separate Seller Dashboard View (/seller)
-  // ---------------------------------------------------------------------------
-  if (currentPath === '/seller') {
-    if (isAuthChecking) {
-      return (
-        <div
-          style={{
-            minHeight: '100vh',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'var(--bg-primary, #F8F9FA)',
-            color: 'var(--text-primary, #1A1D1F)',
-          }}
-        >
-          <div
-            style={{
-              width: '40px',
-              height: '40px',
-              border: '3px solid rgba(200, 241, 105, 0.2)',
-              borderTopColor: '#C8F169',
-              borderRadius: '50%',
-              animation: 'spin 0.8s linear infinite',
-            }}
-          />
-          <p style={{ marginTop: '1.25rem', fontSize: '0.92rem', color: 'var(--text-muted, #6C727A)' }}>
-            Verifying seller merchant authorization...
-          </p>
-        </div>
-      )
-    }
-
-    const role = currentUser?.role?.toUpperCase()
-    if (role === 'SELLER' && currentUser?.seller_application_status?.toUpperCase() === 'APPROVED') {
-      return (
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <>
-          <SellerDashboard
-            currentUser={currentUser!}
-            onLogout={handleLogout}
-            onResumeApplication={() => navigate('/become-a-seller')}
-            onReapply={() => navigate('/become-a-seller')}
-          />
-          <ProfileNotice notice={profileNotice} onClose={() => setProfileNotice(null)} />
-          </>
-        </Suspense>
-      )
-    }
-
-    // Safety fallback while redirecting
-    return null
-  }
-
-  if (currentPath === SELLER_APPLICATION_STATUS_PATH) {
-    if (isAuthChecking) {
-      return <RouteLoadingFallback />
-    }
-
-    if (hasRestrictedSellerApplication(currentUser)) {
-      return (
-        <Suspense fallback={<RouteLoadingFallback />}>
-          <>
-          <SellerDashboard
-            currentUser={currentUser!}
-            applicationStatusOnly
-            onApproved={() => navigate('/seller', currentUser!)}
-            onLogout={handleLogout}
-            onResumeApplication={() => navigate('/become-a-seller')}
-            onReapply={() => navigate('/become-a-seller')}
-          />
-          <ProfileNotice notice={profileNotice} onClose={() => setProfileNotice(null)} />
-          </>
-        </Suspense>
-      )
-    }
-
-    return null
-  }
-
-  // ---------------------------------------------------------------------------
-  // View 2.5: Dedicated Seller Registration Page (/become-a-seller)
-  // ---------------------------------------------------------------------------
-  if (currentPath === '/become-a-seller' || currentPath === '/seller/register') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <>
-        <SellerRegistrationPage
+      <AdminRoutes
+        currentPath={currentPath}
+        currentUser={currentUser}
+        isAuthChecking={isAuthChecking}
+        onLogout={handleLogout}
+        profileNotice={profileNotice}
+        onCloseProfileNotice={() => setProfileNotice(null)}
+      />
+    )
+  }
+
+  // ---------------------------------------------------------------------------
+  // View 2: Separate Seller Dashboard View (/seller, /seller/application-status, /become-a-seller, /seller/register)
+  // ---------------------------------------------------------------------------
+  if (
+    currentPath === '/seller' ||
+    currentPath === SELLER_APPLICATION_STATUS_PATH ||
+    currentPath === '/become-a-seller' ||
+    currentPath === '/seller/register'
+  ) {
+    return (
+      <>
+        <SellerRoutes
+          currentPath={currentPath}
           currentUser={currentUser}
-          onNavigateHome={() => navigate('/')}
-          onOpenLogin={openSellerAuthModal}
-          onGoToDashboard={() => navigate('/seller', currentUser)}
-          onSaveAndExit={(updatedUser) => {
-            if (updatedUser) {
-              setCurrentUser(updatedUser)
-            }
-            navigate('/seller', updatedUser || currentUser)
-            setProfileNotice({
-              type: 'success',
-              message: 'Application draft saved! You can resume at any time.',
-            })
-          }}
+          isAuthChecking={isAuthChecking}
+          profileNotice={profileNotice}
+          onCloseProfileNotice={() => setProfileNotice(null)}
+          onNavigate={navigate}
+          onLogout={handleLogout}
+          onOpenSellerLogin={openSellerAuthModal}
+          onUserUpdated={setCurrentUser}
           onApplicationSubmitted={(submittedUser) => {
-            if (submittedUser) {
-              setCurrentUser(submittedUser)
-            }
             setSellerAppCheckVersion((v) => v + 1)
-            navigate('/seller', submittedUser || currentUser)
+            if (submittedUser) setCurrentUser(submittedUser)
           }}
         />
-        <ProfileNotice notice={profileNotice} onClose={() => setProfileNotice(null)} />
         <AuthModal
           isOpen={isAuthModalOpen}
           onClose={() => setIsAuthModalOpen(false)}
@@ -1182,8 +1006,7 @@ function App() {
             handleAuthSuccess(user, message)
           }}
         />
-        </>
-      </Suspense>
+      </>
     )
   }
 
@@ -1191,291 +1014,96 @@ function App() {
   // View 3: Buyer & Merchant Marketplace Storefront (/)
   // ---------------------------------------------------------------------------
   return (
-    <>
-      {/* 1. Navigation Header */}
-      <Navbar
+    <StorefrontLayout
+      currentUser={currentUser}
+      isAuthChecking={isAuthChecking}
+      profileNotice={profileNotice}
+      onCloseProfileNotice={() => setProfileNotice(null)}
+      navbarSearchQuery={navbarSearchQuery}
+      onNavbarSearchChange={setNavbarSearchQuery}
+      onSearchSubmit={handleSearchSubmit}
+      onNavigateHome={handleNavigateHome}
+      onNavigateToAdmin={() => navigate('/admin', currentUser)}
+      onNavigateToSeller={() => navigate('/seller', currentUser)}
+      onOpenSellerModal={() => navigate('/become-a-seller')}
+      onNavigateWishlist={() => navigate('/wishlist')}
+      onSelectProduct={handleSelectProduct}
+      onNavigateProduct={(productId) => navigate(`/products/${productId}`)}
+      onSelectCategory={handleCategoryClick}
+      onViewProfile={handleViewProfile}
+      onOpenSettings={handleOpenSettings}
+      onLogout={handleLogout}
+      products={storefrontProducts}
+      categories={categories}
+      isLoadingProducts={isLoadingProducts}
+      productsError={productsError}
+      isCartDrawerOpen={isCartDrawerOpen}
+      setIsCartDrawerOpen={setIsCartDrawerOpen}
+      isCheckoutModalOpen={isCheckoutModalOpen}
+      setIsCheckoutModalOpen={setIsCheckoutModalOpen}
+      isOrdersModalOpen={isOrdersModalOpen}
+      setIsOrdersModalOpen={setIsOrdersModalOpen}
+      isAddressModalOpen={isAddressModalOpen}
+      setIsAddressModalOpen={setIsAddressModalOpen}
+      isProfileModalOpen={isProfileModalOpen}
+      setIsProfileModalOpen={setIsProfileModalOpen}
+      isSettingsModalOpen={isSettingsModalOpen}
+      setIsSettingsModalOpen={setIsSettingsModalOpen}
+      onUpdateUser={(updated) => setCurrentUser((prev) => (prev ? { ...prev, ...updated } : updated))}
+      onNotice={setProfileNotice}
+      isContactSupportModalOpen={isContactSupportModalOpen}
+      setIsContactSupportModalOpen={setIsContactSupportModalOpen}
+      isAuthModalOpen={isAuthModalOpen}
+      setIsAuthModalOpen={setIsAuthModalOpen}
+      isSellerAuthModalOpen={isSellerAuthModalOpen}
+      setIsSellerAuthModalOpen={setIsSellerAuthModalOpen}
+      directBuyItem={directBuyItem}
+      setDirectBuyItem={setDirectBuyItem}
+      onAuthSuccess={handleAuthSuccess}
+      onAddToCartNotice={(message) => {
+        setProfileNotice({
+          type: 'success',
+          message,
+        })
+      }}
+    >
+      <StorefrontRoutes
+        currentPath={currentPath}
         currentUser={currentUser}
-        isAuthChecking={isAuthChecking}
-        onOpenAuthModal={openAuthModal}
-        onViewProfile={handleViewProfile}
-        onLogout={handleLogout}
-        onOpenSellerModal={() => navigate('/become-a-seller')}
-        onNavigateToAdmin={() => navigate('/admin', currentUser)}
-        onNavigateToSeller={() => navigate('/seller', currentUser)}
-        searchQuery={navbarSearchQuery}
-        onSearchChange={setNavbarSearchQuery}
-        onSearchSubmit={handleSearchSubmit}
-        onNavigateHome={handleNavigateHome}
-        products={storefrontProducts}
-        isLoadingProducts={isLoadingProducts}
-        productsError={productsError}
-        onSelectProduct={handleSelectProduct}
-        onOpenCart={() => setIsCartDrawerOpen(true)}
-        onOpenOrders={() => {
-          if (!currentUser) openAuthModal()
-          else setIsOrdersModalOpen(true)
-        }}
-        onOpenAddresses={() => {
-          if (!currentUser) openAuthModal()
-          else setIsAddressModalOpen(true)
-        }}
-        onNavigateWishlist={() => navigate('/wishlist')}
-      />
-
-      <Suspense fallback={<RouteLoadingFallback />}>
-      {currentPath === '/wishlist' ? (
-        <WishlistPage
-          onSelectProduct={handleSelectProduct}
-          onNavigateHome={handleNavigateHome}
-          onOpenAuthModal={openAuthModal}
-          currentUser={currentUser}
-        />
-      ) : currentPath === '/search' ? (
-        <SearchResultsPage
-          query={activeSearchQuery}
-          categories={categories}
-          onClearSearch={handleClearSearch}
-          onSelectProduct={handleSelectProduct}
-          onSearchSubmit={handleSearchSubmit}
-        />
-      ) : activeCategorySlug ? (
-        <CategoryPage
-          categorySlug={activeCategorySlug}
-          category={activeCategoryObject}
-          allCategories={categories}
-          onNavigateHome={handleNavigateHome}
-          onSelectCategory={handleCategoryClick}
-          onSelectProduct={handleSelectProduct}
-        />
-      ) : activeStoreIdentifier ? (
-        <SellerStorePage
-          sellerId={activeStoreIdentifier}
-          onSelectProduct={handleSelectProduct}
-          onNavigateHome={() => navigate('/')}
-        />
-      ) : isProductRoute ? (
-        <ProductDetailPage
-          key={activeProductId ?? 'invalid-product'}
-          productId={activeProductId ?? NaN}
-          initialProduct={storefrontProducts.find((p) => p.id === activeProductId) || null}
-          allProducts={storefrontProducts}
-          categories={categories}
-          currentUser={currentUser}
-          onNavigateHome={handleNavigateHome}
-          onSelectCategory={handleCategoryClick}
-          onSelectProduct={handleSelectProduct}
-          onOpenCheckout={(item) => {
-            setDirectBuyItem(item || null)
-            setIsCheckoutModalOpen(true)
-          }}
-          onNavigateToStore={(sellerId) => navigate(`/store/${sellerId}`)}
-        />
-      ) : (
-        <main className="storefront-main">
-          {/* 1. Hero Campaign Section */}
-          <HeroSection
-            categories={categories}
-            heroProduct={heroProduct}
-            onSelectCategory={handleCategoryClick}
-            onNavigateSection={handleNavigateHome}
-          />
-
-          {/* Dynamic Admin-Controlled Homepage Sections (Ordered according to live database configuration) */}
-          {homepageSections.map((sec) => {
-            if (!sec.is_enabled) return null
-
-            switch (sec.section_key) {
-              case 'categories': {
-                const catsToUse = sec.categories && sec.categories.length > 0 ? sec.categories : categories
-                return (
-                  <CategoryShowcase
-                    key={sec.section_key}
-                    categories={catsToUse}
-                    products={storefrontProducts}
-                    onSelectCategory={handleCategoryClick}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
-              case 'trending': {
-                const prodsToUse = sec.products && sec.products.length > 0 ? sec.products : storefrontProducts
-                return (
-                  <TrendingSection
-                    key={sec.section_key}
-                    products={prodsToUse}
-                    onSelectProduct={handleSelectProduct}
-                    onAddToCart={handleProductCardAddToCart}
-                    onViewAll={() => handleNavigateHome('#products')}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
-              case 'deals': {
-                const prodsToUse = sec.products && sec.products.length > 0 ? sec.products : storefrontProducts
-                return (
-                  <DealsSection
-                    key={sec.section_key}
-                    products={prodsToUse}
-                    onSelectProduct={handleSelectProduct}
-                    onAddToCart={handleProductCardAddToCart}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
-              case 'featured': {
-                return (
-                  <FeaturedProductsSection
-                    key={sec.section_key}
-                    products={storefrontProducts}
-                    categories={categories}
-                    selectedCategoryId={selectedCategoryId}
-                    totalMatchingCount={totalStorefrontProducts}
-                    totalCatalogCount={totalCatalogCount}
-                    isLoading={isLoadingProducts}
-                    isLoadingMore={isLoadingMoreProducts}
-                    hasMore={storefrontProducts.length < totalStorefrontProducts}
-                    error={productsError}
-                    activeCategory={activeCategory}
-                    onFilterCategory={handleFilterPillClick}
-                    onLoadMore={handleLoadMore}
-                    onSelectProduct={handleSelectProduct}
-                    onSelectCategory={handleCategoryClick}
-                    onRetry={handleRetryProducts}
-                    onAddToCart={handleProductCardAddToCart}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
-              case 'new_arrivals': {
-                const prodsToUse = sec.products && sec.products.length > 0 ? sec.products : storefrontProducts
-                return (
-                  <NewArrivalsSection
-                    key={sec.section_key}
-                    products={prodsToUse}
-                    onSelectProduct={handleSelectProduct}
-                    onAddToCart={handleProductCardAddToCart}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
-              default:
-                return null
-            }
-          })}
-
-          {/* 7. Explore Collections Asymmetric Layout */}
-          <CollectionsSection
-            categories={categories}
-            onSelectCategory={handleCategoryClick}
-          />
-
-          {/* 8. Popular Picks / Fast Selling */}
-          <PopularPicksSection
-            products={storefrontProducts}
-            onSelectProduct={handleSelectProduct}
-            onAddToCart={handleProductCardAddToCart}
-          />
-
-          {/* 9. Brand & Boutique Discovery */}
-          <SellerDiscoverySection
-            products={storefrontProducts}
-            onNavigateToStore={(sellerId) => navigate(`/store/${sellerId}`)}
-          />
-
-          {/* 10. Newsletter & Community Collective */}
-          <NewsletterSection />
-        </main>
-      )}
-      </Suspense>
-
-      {/* Reusable Comprehensive Editorial Footer */}
-      <Footer
+        activeSearchQuery={activeSearchQuery}
         categories={categories}
-        onSelectCategory={handleCategoryClick}
-        onOpenContactSupport={() => setIsContactSupportModalOpen(true)}
-        onBecomeSeller={() => navigate('/become-a-seller')}
+        activeCategorySlug={activeCategorySlug}
+        activeCategoryObject={activeCategoryObject}
+        activeProductId={activeProductId}
+        isProductRoute={isProductRoute}
+        activeStoreIdentifier={activeStoreIdentifier}
+        storefrontProducts={storefrontProducts}
+        totalStorefrontProducts={totalStorefrontProducts}
+        totalCatalogCount={totalCatalogCount}
+        selectedCategoryId={selectedCategoryId}
+        isLoadingProducts={isLoadingProducts}
+        isLoadingMoreProducts={isLoadingMoreProducts}
+        productsError={productsError}
+        heroProduct={heroProduct}
+        activeCategory={activeCategory}
+        homepageSections={homepageSections}
+        onSelectProduct={handleSelectProduct}
         onNavigateHome={handleNavigateHome}
-      />
-
-      {/* Status Toast Notification */}
-      <ProfileNotice notice={profileNotice} onClose={() => setProfileNotice(null)} />
-
-      {/* Authentication Modal */}
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-      />
-      <SellerAuthModal
-        isOpen={isSellerAuthModalOpen}
-        onClose={() => setIsSellerAuthModalOpen(false)}
-        onSuccess={(user, message) => {
-          setIsSellerAuthModalOpen(false)
-          handleAuthSuccess(user, message)
-        }}
-      />
-
-      {/* Contact Support Modal */}
-      <ContactSupportModal
-        key={isContactSupportModalOpen ? 'contact-modal-open' : 'contact-modal-closed'}
-        isOpen={isContactSupportModalOpen}
-        onClose={() => setIsContactSupportModalOpen(false)}
-        currentUser={currentUser}
-      />
-
-      {/* Shopping Bag Drawer */}
-      <CartDrawer
-        isOpen={isCartDrawerOpen}
-        onClose={() => setIsCartDrawerOpen(false)}
-        onOpenCheckout={() => {
-          setDirectBuyItem(null)
+        onOpenAuthModal={openAuthModal}
+        onClearSearch={handleClearSearch}
+        onSearchSubmit={handleSearchSubmit}
+        onSelectCategory={handleCategoryClick}
+        onOpenCheckout={(item) => {
+          setDirectBuyItem(item || null)
           setIsCheckoutModalOpen(true)
         }}
-        onNavigateHome={() => handleNavigateHome('#products')}
+        onNavigateToStore={(sellerId) => navigate(`/store/${sellerId}`)}
+        onFilterCategory={handleFilterPillClick}
+        onLoadMore={handleLoadMore}
+        onRetryProducts={handleRetryProducts}
+        onAddToCart={handleProductCardAddToCart}
       />
-
-      {/* Express Multi-Seller Checkout Modal */}
-      <CheckoutModal
-        isOpen={isCheckoutModalOpen}
-        onClose={() => {
-          setIsCheckoutModalOpen(false)
-          setDirectBuyItem(null)
-        }}
-        directBuyItem={directBuyItem}
-        currentUser={currentUser}
-        onOpenAuthModal={openAuthModal}
-        onOpenOrders={() => setIsOrdersModalOpen(true)}
-      />
-
-      {/* Buyer Purchase History & Orders Modal */}
-      <BuyerOrdersModal
-        isOpen={isOrdersModalOpen}
-        onClose={() => setIsOrdersModalOpen(false)}
-        currentUser={currentUser}
-        onOpenAuthModal={openAuthModal}
-        onNavigateProduct={(productId) => {
-          setIsOrdersModalOpen(false)
-          navigate(`/products/${productId}`)
-        }}
-        onAddToCartNotice={(message) => {
-          setProfileNotice({
-            type: 'success',
-            message,
-          })
-        }}
-      />
-
-      {/* Buyer Delivery Address Management Modal */}
-      <AddressManagementModal
-        isOpen={isAddressModalOpen}
-        onClose={() => setIsAddressModalOpen(false)}
-      />
-    </>
+    </StorefrontLayout>
   )
 }
 

@@ -15,8 +15,9 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 from fastapi.testclient import TestClient
+from unittest.mock import patch
 from database import SessionLocal
-from models import User, SupportQuery
+from models import User, SupportQuery, SupportQueryReply
 from auth import hash_password, create_access_token
 from main import app
 
@@ -275,50 +276,116 @@ def run_tests():
     # -------------------------------------------------------------------------
     # TEST 8: Customer Reply Functionality & Conversation History
     # -------------------------------------------------------------------------
-    print("\n[TEST 8] Customer Support Replies & Conversation History...")
-    # 1. Admin sends reply to customer
+    print("\n[TEST 8] Customer Support Replies & Conversation History (Mocked SMTP)...")
+    
+    # 1. Admin sends reply when SMTP is unconfigured (SAVED_TO_HISTORY)
     reply_payload = {
         "message": "Hello, thank you for reaching out. We have received your tracking request and our logistics carrier is investigating.",
         "status": "IN_PROGRESS"
     }
-    status, reply_data = http_request(
-        f"/api/admin/support/queries/{query_id}/replies",
-        method="POST",
-        body=reply_payload,
-        token=admin_token
-    )
+    unconfigured_smtp = {
+        "is_configured": False,
+        "configured": False,
+        "host": "",
+        "port": 587,
+        "user": "",
+        "password": "",
+        "from_email": "",
+        "sender_name": "",
+        "use_tls": True
+    }
+    with patch("main.get_smtp_config", return_value=unconfigured_smtp), \
+         patch("notifications.get_smtp_config", return_value=unconfigured_smtp):
+        status, reply_data = http_request(
+            f"/api/admin/support/queries/{query_id}/replies",
+            method="POST",
+            body=reply_payload,
+            token=admin_token
+        )
     assert status == 201, f"Expected 201 Created for reply, got {status}: {reply_data}"
     assert reply_data["query_id"] == query_id
     assert reply_data["admin_id"] == admin_user.id
     assert reply_data["message"] == reply_payload["message"]
-    # Check email delivery distinction
-    assert reply_data["delivery_status"] == "SAVED_TO_HISTORY", f"Expected SAVED_TO_HISTORY when SMTP unconfigured, got {reply_data['delivery_status']}"
+    assert reply_data["delivery_status"] == "SAVED_TO_HISTORY", f"Expected SAVED_TO_HISTORY when unconfigured, got {reply_data['delivery_status']}"
     assert reply_data["email_sent"] is False
-    print(f"[PASS] Admin reply created (ID #{reply_data['id']}) linked to query #{query_id} and admin #{admin_user.id}")
-    print(f"[PASS] Outbound email status verified: delivery_status={reply_data['delivery_status']}, email_sent={reply_data['email_sent']}")
+    # Verify DB persistence of SAVED_TO_HISTORY
+    db.expire_all()
+    db_reply1 = db.query(SupportQueryReply).filter(SupportQueryReply.id == reply_data["id"]).first()
+    assert db_reply1.delivery_status == "SAVED_TO_HISTORY"
+    assert db_reply1.email_sent is False
+    assert db_reply1.delivery_error is not None
+    assert "Outbound email delivery was skipped because SMTP is not configured" in db_reply1.delivery_error
+    print(f"[PASS] Reply #1 (Unconfigured SMTP): response and DB delivery_status=SAVED_TO_HISTORY, email_sent=False")
 
-    # 2. Admin sends a second follow-up reply
+    # 2. Admin sends reply when SMTP is configured and delivery succeeds (PENDING at response -> SENT in DB)
     reply2_payload = {
         "message": "Update: Package #MH-TRK9921 is out for delivery today via BlueDart Express.",
         "status": "RESOLVED"
     }
-    status, reply2_data = http_request(
-        f"/api/admin/support/queries/{query_id}/replies",
-        method="POST",
-        body=reply2_payload,
-        token=admin_token
-    )
+    mock_smtp_conf = {
+        "is_configured": True,
+        "configured": True,
+        "host": "smtp-relay.brevo.com",
+        "port": 587,
+        "user": "smtp-user",
+        "password": "smtp-password",
+        "from_email": "notifications@markethub.internal",
+        "sender_name": "MarketHub Support",
+        "use_tls": True
+    }
+    with patch("main.get_smtp_config", return_value=mock_smtp_conf), \
+         patch("notifications.get_smtp_config", return_value=mock_smtp_conf), \
+         patch("notifications.send_email", return_value=(True, "Dispatched successfully")):
+        status, reply2_data = http_request(
+            f"/api/admin/support/queries/{query_id}/replies",
+            method="POST",
+            body=reply2_payload,
+            token=admin_token
+        )
     assert status == 201
+    assert reply2_data["delivery_status"] == "PENDING", f"Expected PENDING in response, got {reply2_data['delivery_status']}"
+    assert reply2_data["email_sent"] is False
+    # Verify background execution transitioned to SENT
+    db.expire_all()
+    db_reply2 = db.query(SupportQueryReply).filter(SupportQueryReply.id == reply2_data["id"]).first()
+    assert db_reply2.delivery_status == "SENT", f"Expected SENT in DB after background delivery, got {db_reply2.delivery_status}"
+    assert db_reply2.email_sent is True
+    assert db_reply2.delivery_error is None
+    print(f"[PASS] Reply #2 (Configured SMTP - Success): response=PENDING -> DB delivery_status=SENT, email_sent=True")
 
-    # 3. Fetch query detail to verify conversation history
+    # 3. Admin sends reply when SMTP is configured and delivery fails (PENDING at response -> FAILED in DB)
+    reply3_payload = {
+        "message": "Closing ticket confirmation message.",
+        "status": "CLOSED"
+    }
+    with patch("main.get_smtp_config", return_value=mock_smtp_conf), \
+         patch("notifications.get_smtp_config", return_value=mock_smtp_conf), \
+         patch("notifications.send_email", return_value=(False, "SMTP connection refused")):
+        status, reply3_data = http_request(
+            f"/api/admin/support/queries/{query_id}/replies",
+            method="POST",
+            body=reply3_payload,
+            token=admin_token
+        )
+    assert status == 201
+    assert reply3_data["delivery_status"] == "PENDING", f"Expected PENDING in response, got {reply3_data['delivery_status']}"
+    # Verify background execution transitioned to FAILED
+    db.expire_all()
+    db_reply3 = db.query(SupportQueryReply).filter(SupportQueryReply.id == reply3_data["id"]).first()
+    assert db_reply3.delivery_status == "FAILED", f"Expected FAILED in DB after background failure, got {db_reply3.delivery_status}"
+    assert db_reply3.email_sent is False
+    assert "[Attempt 1] SMTP connection refused" in (db_reply3.delivery_error or "")
+    print(f"[PASS] Reply #3 (Configured SMTP - Failure): response=PENDING -> DB delivery_status=FAILED, error contains [Attempt 1]")
+
+    # 4. Fetch query detail to verify conversation history
     status, detail_with_replies = http_request(f"/api/admin/support/queries/{query_id}", token=admin_token)
     assert status == 200
     assert "replies" in detail_with_replies, "Expected replies array in query detail response"
-    assert len(detail_with_replies["replies"]) >= 2, f"Expected at least 2 replies in history, got {len(detail_with_replies['replies'])}"
-    assert detail_with_replies["status"] == "RESOLVED"
+    assert len(detail_with_replies["replies"]) >= 3, f"Expected at least 3 replies in history, got {len(detail_with_replies['replies'])}"
+    assert detail_with_replies["status"] == "CLOSED"
     print(f"[PASS] Conversation history verified: {len(detail_with_replies['replies'])} replies present in chronological order")
 
-    # 4. Non-admin cannot send replies
+    # 5. Non-admin cannot send replies
     status, _ = http_request(
         f"/api/admin/support/queries/{query_id}/replies",
         method="POST",

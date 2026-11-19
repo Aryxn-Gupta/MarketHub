@@ -225,16 +225,16 @@ class TestHybridSearch(unittest.TestCase):
     def test_06_filter_builder_meilisearch(self) -> None:
         """Verify build_meilisearch_filter generates clean Meilisearch filter expressions."""
         f1 = build_meilisearch_filter(category_id=1)
-        self.assertEqual(f1, "category_id = 1")
+        self.assertEqual(f1, "is_in_stock = true AND category_id = 1")
 
         f2 = build_meilisearch_filter(min_price=50.0, max_price=200.0)
-        self.assertEqual(f2, "price >= 50.0 AND price <= 200.0")
+        self.assertEqual(f2, "is_in_stock = true AND price >= 50.0 AND price <= 200.0")
 
         f3 = build_meilisearch_filter(category_id=2, min_price=10.0, in_stock=True, seller_id=105)
         self.assertIn("category_id = 2", f3)
         self.assertIn("price >= 10.0", f3)
-        self.assertIn("stock_quantity > 0", f3)
         self.assertIn("seller_id = 105", f3)
+        self.assertIn("is_in_stock = true", f3)
 
     def test_07_sort_builder_meilisearch(self) -> None:
         """Verify build_meilisearch_sort generates valid sort arrays."""

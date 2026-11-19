@@ -14,6 +14,13 @@ import type {
   AdminProductModerationPayload,
   AdminAuditLogsResponse,
   AdminPlatformSettingItem,
+  AdminInventoryAdjustmentsResponse,
+  AdminInventoryAdjustPayload,
+  AdminReviewItem,
+  AdminReviewsListResponse,
+  AdminReviewModerationPayload,
+  AdminReturnStatusUpdatePayload,
+  AdminRefundStatusUpdatePayload,
 } from '../types/admin'
 import type { OrderListResponse, OrderResponse } from '../types/order'
 import type { SellerCategory } from '../types/seller'
@@ -165,29 +172,34 @@ export async function getAdminCategories(): Promise<SellerCategory[]> {
 export async function getAdminUsers(
   role?: string,
   search?: string,
-  limit = 100,
+  limit = 10,
   offset = 0,
   applicationStatus?: string,
-  sortBy = 'registered_desc'
+  sortBy = 'registered_desc',
+  startDate?: string,
+  endDate?: string
 ): Promise<AdminUsersListResponse> {
   return authFetch<AdminUsersListResponse>(
-    ADMIN_ENDPOINTS.USERS(role, search, limit, offset, applicationStatus, sortBy)
+    ADMIN_ENDPOINTS.USERS(role, search, limit, offset, applicationStatus, sortBy, startDate, endDate)
   )
 }
 
 /**
- * Fetch seller applications with optional status filter.
+ * Fetch seller applications with optional status filter, search, and date range.
  * Used by the Seller Applications review tab.
  *
  * @param status - Filter by 'ALL', 'PENDING', 'APPROVED', or 'REJECTED'
  */
 export async function getAdminApplications(
   status = 'ALL',
-  limit = 20,
-  offset = 0
+  limit = 10,
+  offset = 0,
+  search?: string,
+  startDate?: string,
+  endDate?: string
 ): Promise<AdminApplicationsListResponse> {
   return authFetch<AdminApplicationsListResponse>(
-    ADMIN_ENDPOINTS.APPLICATIONS(status, limit, offset)
+    ADMIN_ENDPOINTS.APPLICATIONS(status, limit, offset, search, startDate, endDate)
   )
 }
 
@@ -230,17 +242,19 @@ export async function retryApplicationNotification(
 
 /**
  * Fetch platform support queries for Admin Queries tab with optional status filter,
- * search term, and pagination.
+ * search term, sorting, pagination, and date range.
  */
 export async function getAdminSupportQueries(
   status?: string,
   search?: string,
   sort = 'newest',
-  limit = 50,
-  offset = 0
+  limit = 10,
+  offset = 0,
+  startDate?: string,
+  endDate?: string
 ): Promise<AdminSupportQueriesResponse> {
   return authFetch<AdminSupportQueriesResponse>(
-    ADMIN_ENDPOINTS.SUPPORT_QUERIES(status, search, sort, limit, offset)
+    ADMIN_ENDPOINTS.SUPPORT_QUERIES(status, search, sort, limit, offset, startDate, endDate)
   )
 }
 
@@ -298,6 +312,69 @@ export async function getAdminSupportQueryReplies(
 }
 
 /**
+ * Retry email delivery for a failed or saved support query reply.
+ */
+export async function retrySupportReplyNotification(
+  queryId: number,
+  replyId: number
+): Promise<{
+  success: boolean
+  message: string
+  delivery_status: string
+  email_sent: boolean
+  delivery_error?: string | null
+}> {
+  return authFetch(ADMIN_ENDPOINTS.RETRY_SUPPORT_QUERY_REPLY(queryId, replyId), {
+    method: 'POST',
+  })
+}
+
+/**
+ * Fetch failed and in-progress notifications across seller applications and support replies.
+ */
+export async function getFailedNotifications(
+  status = 'ALL',
+  limit = 10,
+  offset = 0
+): Promise<{
+  summary: {
+    total_failed_seller: number
+    total_pending_seller: number
+    total_failed_support: number
+    total_pending_support: number
+    total_issues: number
+  }
+  seller_notifications: Array<{
+    application_id: number
+    user_id: number
+    applicant_name: string
+    applicant_email: string
+    shop_name: string | null
+    notification_type: string
+    delivery_status: string
+    delivery_error: string | null
+    last_attempt_at: string | null
+    attempt_count: number
+    can_retry: boolean
+  }>
+  support_notifications: Array<{
+    reply_id: number
+    query_id: number
+    recipient_name: string
+    recipient_email: string
+    ticket_subject: string
+    message_snippet: string
+    delivery_status: string
+    delivery_error: string | null
+    last_attempt_at: string | null
+    attempt_count: number
+    can_retry: boolean
+  }>
+}> {
+  return authFetch(ADMIN_ENDPOINTS.FAILED_NOTIFICATIONS(status, limit, offset))
+}
+
+/**
  * Fetch platform-wide merchant products for admin inspection.
  */
 export async function getAdminProducts(
@@ -305,7 +382,7 @@ export async function getAdminProducts(
   status?: string,
   moderationStatus?: string,
   search?: string,
-  limit = 20,
+  limit = 10,
   offset = 0,
   page?: number,
   sellerId?: number
@@ -348,8 +425,8 @@ export async function moderateProduct(
 }
 
 /**
- * Update a seller's account status (ACTIVE or SUSPENDED) with a mandatory reason.
- * Only SELLER accounts can be suspended; only ADMIN can call this.
+ * Update a user's account status (ACTIVE or SUSPENDED) with a mandatory reason.
+ * Administrative account suspension and reactivation endpoint.
  */
 export async function updateSellerAccountStatus(
   userId: number,
@@ -361,6 +438,8 @@ export async function updateSellerAccountStatus(
     body: JSON.stringify({ account_status: accountStatus, reason }),
   })
 }
+
+export const updateUserAccountStatus = updateSellerAccountStatus
 
 /**
  * Create a new category.
@@ -411,7 +490,7 @@ export async function getAdminAuditLogs(
   action?: string,
   entityType?: string,
   search?: string,
-  limit = 50,
+  limit = 10,
   offset = 0,
   status?: string
 ): Promise<AdminAuditLogsResponse> {
@@ -439,3 +518,97 @@ export async function updateAdminPlatformSetting(
     body: JSON.stringify({ value }),
   })
 }
+
+/**
+ * Admin reviews and sets status on a customer return request (ACCEPTED | REJECTED).
+ */
+export async function updateAdminReturnStatus(
+  returnId: number,
+  payload: AdminReturnStatusUpdatePayload
+): Promise<{ message: string; id: number; status: string }> {
+  return authFetch<{ message: string; id: number; status: string }>(
+    ADMIN_ENDPOINTS.RETURN_ITEM(returnId),
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  )
+}
+
+/**
+ * Admin reviews and updates status on a customer refund request (APPROVED | PROCESSED | REJECTED).
+ */
+export async function updateAdminRefundStatus(
+  refundId: number,
+  payload: AdminRefundStatusUpdatePayload
+): Promise<{ message: string; id: number; status: string; notes?: string }> {
+  return authFetch<{ message: string; id: number; status: string; notes?: string }>(
+    ADMIN_ENDPOINTS.REFUND_ITEM(refundId),
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  )
+}
+
+/**
+ * Manually adjust or set inventory stock level for a product.
+ */
+export async function adjustAdminInventory(
+  productId: number,
+  payload: AdminInventoryAdjustPayload
+): Promise<{
+  message: string
+  product_id: number
+  previous_stock: number
+  new_stock: number
+  change: number
+}> {
+  return authFetch(ADMIN_ENDPOINTS.INVENTORY_ADJUST(productId), {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+/**
+ * Retrieve paginated audit history of inventory adjustments across the marketplace.
+ */
+export async function getAdminInventoryAdjustments(
+  productId?: number,
+  sellerId?: number,
+  limit = 10,
+  offset = 0
+): Promise<AdminInventoryAdjustmentsResponse> {
+  return authFetch<AdminInventoryAdjustmentsResponse>(
+    ADMIN_ENDPOINTS.INVENTORY_ADJUSTMENTS(productId, sellerId, limit, offset)
+  )
+}
+
+/**
+ * Retrieve paginated list of product reviews for administrative content moderation.
+ */
+export async function getAdminReviews(
+  productId?: number,
+  rating?: number,
+  search?: string,
+  page = 1,
+  limit = 10
+): Promise<AdminReviewsListResponse> {
+  return authFetch<AdminReviewsListResponse>(
+    ADMIN_ENDPOINTS.REVIEWS(productId, rating, search, page, limit)
+  )
+}
+
+/**
+ * Moderate a product review (APPROVE, HIDE, or DELETE).
+ */
+export async function moderateAdminReview(
+  reviewId: number,
+  payload: AdminReviewModerationPayload
+): Promise<AdminReviewItem | { message: string }> {
+  return authFetch(ADMIN_ENDPOINTS.REVIEW_MODERATE(reviewId), {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+

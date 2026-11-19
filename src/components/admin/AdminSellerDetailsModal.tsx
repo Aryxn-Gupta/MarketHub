@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import type { AdminUserItem } from '../../types/admin'
 import type { OrderResponse } from '../../types/order'
 import { getAdminOrders, updateSellerAccountStatus } from '../../services/adminService'
 import { formatPrice } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 import { AdminNotification } from './AdminNotification'
 
 interface AdminSellerDetailsModalProps {
@@ -12,15 +13,7 @@ interface AdminSellerDetailsModalProps {
   onStatusChanged?: () => void
 }
 
-const ORDER_PAGE_SIZE = 5
-
-function formatDate(value?: string | null): string {
-  if (!value) return '—'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-}
+const ORDER_PAGE_SIZE = 10
 
 function Detail({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -51,6 +44,23 @@ export function AdminSellerDetailsModal({
   const [isSubmittingStatus, setIsSubmittingStatus] = useState(false)
   const [statusActionError, setStatusActionError] = useState<string | null>(null)
   const [statusSuccessMessage, setStatusSuccessMessage] = useState<string | null>(null)
+
+  // Escape key support for confirmation modal or details modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (showConfirmModal && !isSubmittingStatus) {
+          setShowConfirmModal(null)
+          setActionReason('')
+          setStatusActionError(null)
+        } else if (!showConfirmModal) {
+          onClose()
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showConfirmModal, isSubmittingStatus, onClose])
 
   const loadOrders = async (page: number) => {
     setShowOrders(true)
@@ -167,7 +177,7 @@ export function AdminSellerDetailsModal({
                 className="admin-pagination-btn"
                 style={{
                   backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                  color: '#34D399',
+                  color: 'var(--status-success-text)',
                   border: '1px solid rgba(16, 185, 129, 0.4)',
                   fontWeight: 600,
                   marginLeft: 'auto',
@@ -186,7 +196,7 @@ export function AdminSellerDetailsModal({
                 className="admin-pagination-btn"
                 style={{
                   backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                  color: '#F87171',
+                  color: 'var(--status-danger-text)',
                   border: '1px solid rgba(239, 68, 68, 0.4)',
                   fontWeight: 600,
                   marginLeft: 'auto',
@@ -223,8 +233,8 @@ export function AdminSellerDetailsModal({
                 <p className="admin-seller-inline-state">No orders are associated with this seller.</p>
               ) : (
                 <>
-                  <div className="admin-table-container">
-                    <table className="admin-table">
+                  <div className="admin-table-container admin-seller-modal-orders-container">
+                    <table className="admin-table admin-seller-modal-orders-table">
                       <thead>
                         <tr><th>Order</th><th>Date</th><th>Status</th><th>Total</th></tr>
                       </thead>
@@ -326,7 +336,7 @@ export function AdminSellerDetailsModal({
               style={{
                 margin: '0 0 0.5rem',
                 fontSize: '1.15rem',
-                color: showConfirmModal === 'SUSPEND' ? 'var(--status-danger-text, #F87171)' : 'var(--status-success-text, #34D399)',
+                color: showConfirmModal === 'SUSPEND' ? 'var(--status-danger-text)' : 'var(--status-success-text)',
               }}
             >
               {showConfirmModal === 'SUSPEND' ? 'Suspend Seller Account' : 'Reactivate Seller Account'}
@@ -343,7 +353,7 @@ export function AdminSellerDetailsModal({
               style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '0.35rem', color: 'var(--text-primary)' }}
             >
               {showConfirmModal === 'SUSPEND' ? 'Suspension Reason' : 'Reactivation Reason'}
-              <span style={{ color: 'var(--status-danger-text, #EF4444)' }}> *</span>
+              <span style={{ color: 'var(--status-danger-text)' }}> *</span>
               <span style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: '0.5rem' }}>
                 (minimum 5 characters)
               </span>
@@ -399,12 +409,9 @@ export function AdminSellerDetailsModal({
               </button>
               <button
                 type="button"
-                className="admin-pagination-btn"
+                className={showConfirmModal === 'SUSPEND' ? 'admin-action-btn-reject' : 'admin-action-btn-approve'}
                 style={{
-                  backgroundColor: showConfirmModal === 'SUSPEND' ? '#DC2626' : '#059669',
-                  color: '#FFFFFF',
                   fontWeight: 600,
-                  border: 'none',
                   opacity: actionReason.trim().length < 5 || isSubmittingStatus ? 0.6 : 1,
                   cursor: actionReason.trim().length < 5 || isSubmittingStatus ? 'not-allowed' : 'pointer',
                 }}

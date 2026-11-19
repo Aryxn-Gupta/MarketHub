@@ -5,6 +5,7 @@ import type {
   AuthUser,
   UserCreatePayload,
   UserLoginPayload,
+  GoogleAuthPayload,
   AuthResponse,
 } from '../types/auth'
 
@@ -192,6 +193,35 @@ export function login(payload: UserLoginPayload): Promise<AuthResponse> {
 /** Authenticate through either entry point and return the backend-verified profile. */
 export async function loginAndGetCurrentUser(payload: UserLoginPayload): Promise<AuthUser> {
   await login(payload)
+  return getCurrentUser()
+}
+
+/**
+ * Authenticate with Google OpenID Connect ID token credential.
+ * Supports both 'home' and 'seller' context, and optional reauthentication password for account linking.
+ */
+export function loginWithGoogle(
+  idToken: string,
+  context: string = 'home',
+  password?: string
+): Promise<AuthResponse> {
+  const normalizedContext = (context || 'home').toLowerCase()
+  const url = `${AUTH_ENDPOINTS.GOOGLE}?context=${encodeURIComponent(normalizedContext)}`
+  const payload: GoogleAuthPayload = {
+    id_token: idToken,
+    context: normalizedContext,
+    ...(password ? { password } : {}),
+  }
+  return sendAuthRequest(url, payload)
+}
+
+/** Authenticate with Google and return the backend-verified profile. */
+export async function loginWithGoogleAndGetCurrentUser(
+  idToken: string,
+  context: string = 'home',
+  password?: string
+): Promise<AuthUser> {
+  await loginWithGoogle(idToken, context, password)
   return getCurrentUser()
 }
 

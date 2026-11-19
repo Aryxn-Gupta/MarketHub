@@ -415,18 +415,32 @@ def test_return_pickup_inspection_restock_and_refund_are_idempotent(return_workf
     assert refund.amount == Decimal("20.00")
     db.close()
 
-    approved_refund = client.patch(
+    # Verify seller CANNOT authorize financial refund (403 Forbidden)
+    seller_attempt = client.patch(
         f"/api/seller/refunds/{refund.id}",
-        json={"status": "APPROVED", "notes": "Approved for settlement"},
+        json={"status": "APPROVED", "notes": "Seller cannot approve financial refund"},
         headers={"Authorization": f"Bearer {data['seller_token']}"},
+    )
+    assert seller_attempt.status_code == 403
+
+    # Only Admin can approve or reject financial refund
+    db = SessionLocal()
+    admin = db.query(models.User).filter(models.User.role == "ADMIN").first()
+    if not admin:
+        admin = models.User(name="Admin", email="admin_workflow@example.com", hashed_password=hash_password("pass"), role="ADMIN")
+        db.add(admin)
+        db.commit()
+        db.refresh(admin)
+    admin_token = create_access_token(admin.id)
+    db.close()
+
+    approved_refund = client.patch(
+        f"/api/admin/refunds/{refund.id}",
+        json={"status": "APPROVED", "notes": "Approved by platform finance"},
+        headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert approved_refund.status_code == 200
     assert approved_refund.json()["status"] == "APPROVED"
-    assert client.patch(
-        f"/api/seller/refunds/{refund.id}",
-        json={"status": "PROCESSED"},
-        headers={"Authorization": f"Bearer {data['seller_token']}"},
-    ).status_code == 409
 
     buyer_detail = client.get(
         f"/api/orders/returns/{request_id}",

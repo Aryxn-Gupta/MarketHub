@@ -32,6 +32,7 @@ import {
 import { cartService } from '../../services/cartService'
 import { wishlistService } from '../../services/wishlistService'
 import { formatPrice } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 import { recentlyViewedService } from '../../services/recentlyViewedService'
 import { getToken } from '../../services/authService'
 import {
@@ -248,7 +249,7 @@ export function ProductDetailPage({
       })
       .catch((err) => {
         if (!isSubscribed) return
-        setError(err.message || `Product #${productId} could not be loaded.`)
+        setError(err.message || `Product ${productId} could not be loaded.`)
         setIsLoading(false)
       })
 
@@ -750,7 +751,7 @@ export function ProductDetailPage({
             </div>
             <h1 className="product-detail-state-title">Listing Unavailable</h1>
             <p className="product-detail-state-desc">
-              {error || `Product #${productId} is inactive, unapproved, or has been removed from our catalog.`}
+              {error || `Product ${productId} is inactive, unapproved, or has been removed from our catalog.`}
             </p>
             <div className="product-detail-state-actions">
               <button
@@ -1440,7 +1441,7 @@ export function ProductDetailPage({
                       <h4 className="pdp-review-title">{rev.title}</h4>
                     </div>
                     <span className="pdp-review-date">
-                      {rev.created_at ? new Date(rev.created_at).toLocaleDateString() : 'Verified Buyer'}
+                      {rev.created_at ? formatDate(rev.created_at) : 'Verified Buyer'}
                     </span>
                   </div>
 
@@ -1515,7 +1516,7 @@ export function ProductDetailPage({
                     <div>
                       <p className="pdp-inquiry-q-text">{inq.question || inq.subject}</p>
                       <div className="pdp-inquiry-asker">
-                        Asked by {inq.name} • {inq.created_at ? new Date(inq.created_at).toLocaleDateString() : 'Customer'}
+                        Asked by {inq.name} • {inq.created_at ? formatDate(inq.created_at) : 'Customer'}
                       </div>
                     </div>
                   </div>
@@ -1529,7 +1530,7 @@ export function ProductDetailPage({
                               {rep.sender_name || 'Seller Response'}
                             </span>
                             <span className="pdp-reply-date">
-                              {rep.created_at ? new Date(rep.created_at).toLocaleDateString() : 'Recently'}
+                              {rep.created_at ? formatDate(rep.created_at) : 'Recently'}
                             </span>
                           </div>
                           <p className="pdp-reply-body">{rep.message}</p>

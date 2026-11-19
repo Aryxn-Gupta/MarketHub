@@ -11,13 +11,14 @@ interface AdminSidebarProps {
   isMobileOpen: boolean
   setIsMobileOpen: (open: boolean) => void
   currentUser: AuthUser | null
-  onLogout: () => void
+  onLogout?: () => void
 }
 
 /**
  * Navigation sidebar for the MarketHub Admin Portal.
  * Includes brand identity, core administrative navigation links,
- * admin user profile card, and a one-click Sign Out action.
+ * and admin user profile card.
+ * Streamlined to 7 organized operational groups with zero dead placeholder links.
  */
 export function AdminSidebar({
   activeTab,
@@ -25,13 +26,20 @@ export function AdminSidebar({
   isMobileOpen,
   setIsMobileOpen,
   currentUser,
-  onLogout,
 }: AdminSidebarProps) {
   // Helper to change tab and close mobile drawer
   const handleNavClick = (tab: AdminActiveTab) => {
     setActiveTab(tab)
     setIsMobileOpen(false)
   }
+
+  const isUsersActive = activeTab === 'users' || activeTab === 'sellers'
+  const isReturnsActive = activeTab === 'returns' || activeTab === 'refunds'
+  const isAnalyticsActive =
+    activeTab === 'analytics' ||
+    activeTab === 'analytics-sales' ||
+    activeTab === 'analytics-sellers' ||
+    activeTab === 'analytics-products'
 
   return (
     <>
@@ -56,6 +64,7 @@ export function AdminSidebar({
             }}
           >
             <span className="admin-brand-logo">MarketHub</span>
+            <span className="admin-badge">Admin</span>
           </a>
           <button
             type="button"
@@ -73,9 +82,9 @@ export function AdminSidebar({
 
         {/* Navigation Items */}
         <nav className="admin-sidebar-nav" aria-label="Admin Navigation">
-          <div className="admin-nav-group-title">Core Management</div>
+          {/* GROUP 1: Overview */}
+          <div className="admin-nav-group-title">Overview</div>
 
-          {/* 1. Dashboard Overview */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'overview' ? 'is-active' : ''}`}
@@ -96,10 +105,12 @@ export function AdminSidebar({
             <span>Dashboard Overview</span>
           </button>
 
-          {/* 2. Users Management */}
+          {/* GROUP 2: Marketplace */}
+          <div className="admin-nav-group-title">Marketplace</div>
+
           <button
             type="button"
-            className={`admin-nav-item ${activeTab === 'users' ? 'is-active' : ''}`}
+            className={`admin-nav-item ${isUsersActive ? 'is-active' : ''}`}
             onClick={() => handleNavClick('users')}
           >
             <svg
@@ -114,10 +125,9 @@ export function AdminSidebar({
               <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
               <path d="M16 3.13a4 4 0 0 1 0 7.75" />
             </svg>
-            <span>Users Management</span>
+            <span>Users &amp; Sellers</span>
           </button>
 
-          {/* 3. Seller Applications */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'applications' ? 'is-active' : ''}`}
@@ -138,6 +148,9 @@ export function AdminSidebar({
             <span>Seller Applications</span>
           </button>
 
+          {/* GROUP 3: Commerce */}
+          <div className="admin-nav-group-title">Commerce</div>
+
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'orders' ? 'is-active' : ''}`}
@@ -153,7 +166,7 @@ export function AdminSidebar({
 
           <button
             type="button"
-            className={`admin-nav-item ${activeTab === 'returns' ? 'is-active' : ''}`}
+            className={`admin-nav-item ${isReturnsActive ? 'is-active' : ''}`}
             onClick={() => handleNavClick('returns')}
           >
             <svg className="admin-nav-item-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -165,7 +178,6 @@ export function AdminSidebar({
             <span>Returns &amp; Refunds</span>
           </button>
 
-          {/* 4. Support Queries */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'queries' ? 'is-active' : ''}`}
@@ -180,12 +192,12 @@ export function AdminSidebar({
             >
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
-            <span>Queries</span>
+            <span>Customer Support</span>
           </button>
 
-          <div className="admin-nav-group-title">Platform Management</div>
+          {/* GROUP 4: Catalog */}
+          <div className="admin-nav-group-title">Catalog</div>
 
-          {/* 4. Seller Products */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'products' ? 'is-active' : ''}`}
@@ -202,10 +214,9 @@ export function AdminSidebar({
               <path d="m3.3 7 8.7 5 8.7-5" />
               <path d="M12 22V12" />
             </svg>
-            <span>Seller Products</span>
+            <span>Products</span>
           </button>
 
-          {/* 5. Categories */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'categories' ? 'is-active' : ''}`}
@@ -223,11 +234,10 @@ export function AdminSidebar({
             <span>Categories</span>
           </button>
 
-          {/* 6. Homepage Storefront Management */}
           <button
             type="button"
-            className={`admin-nav-item ${activeTab === 'homepage' ? 'is-active' : ''}`}
-            onClick={() => handleNavClick('homepage')}
+            className={`admin-nav-item ${activeTab === 'reviews' ? 'is-active' : ''}`}
+            onClick={() => handleNavClick('reviews')}
           >
             <svg
               className="admin-nav-item-icon"
@@ -236,15 +246,53 @@ export function AdminSidebar({
               stroke="currentColor"
               strokeWidth="2"
             >
-              <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
             </svg>
-            <span>Homepage Storefront</span>
+            <span>Reviews</span>
           </button>
 
-          <div className="admin-nav-group-title">Analytics &amp; System</div>
+          {/* GROUP 5: Analytics */}
+          <div className="admin-nav-group-title">Analytics</div>
 
-          {/* Audit Logs */}
+          <button
+            type="button"
+            className={`admin-nav-item ${isAnalyticsActive ? 'is-active' : ''}`}
+            onClick={() => handleNavClick('analytics')}
+          >
+            <svg
+              className="admin-nav-item-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M3 3v18h18" />
+              <path d="m19 9-5 5-4-4-3 3" />
+            </svg>
+            <span>Analytics</span>
+          </button>
+
+          {/* GROUP 6: System & Security */}
+          <div className="admin-nav-group-title">System &amp; Security</div>
+
+          <button
+            type="button"
+            className={`admin-nav-item ${activeTab === 'notifications' ? 'is-active' : ''}`}
+            onClick={() => handleNavClick('notifications')}
+          >
+            <svg
+              className="admin-nav-item-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span>Notifications</span>
+          </button>
+
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'audit-logs' ? 'is-active' : ''}`}
@@ -263,27 +311,6 @@ export function AdminSidebar({
             <span>Audit Logs</span>
           </button>
 
-          {/* 7. Reports & Analytics */}
-          <button
-            type="button"
-            className={`admin-nav-item ${activeTab === 'analytics' ? 'is-active' : ''}`}
-            onClick={() => handleNavClick('analytics')}
-          >
-            <svg
-              className="admin-nav-item-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M3 3v18h18" />
-              <path d="m19 9-5 5-4-4-3 3" />
-            </svg>
-            <span>Reports &amp; Analytics</span>
-            <span className="admin-nav-badge-pill">Soon</span>
-          </button>
-
-          {/* 8. Settings */}
           <button
             type="button"
             className={`admin-nav-item ${activeTab === 'settings' ? 'is-active' : ''}`}
@@ -303,7 +330,7 @@ export function AdminSidebar({
           </button>
         </nav>
 
-        {/* Sidebar Footer: Admin User Identity Card & Sign Out */}
+        {/* Sidebar Footer: Admin User Identity Card */}
         <div className="admin-sidebar-footer">
           <div className="admin-user-card">
             <div className="admin-user-avatar">
@@ -313,22 +340,6 @@ export function AdminSidebar({
               <div className="admin-user-name">{currentUser?.name || 'Administrator'}</div>
               <div className="admin-user-role">Administrator</div>
             </div>
-          </div>
-
-          <div className="admin-sidebar-actions">
-            <button
-              type="button"
-              className="admin-btn-logout"
-              onClick={onLogout}
-              title="Sign out of administrator session"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                <polyline points="16 17 21 12 16 7" />
-                <line x1="21" y1="12" x2="9" y2="12" />
-              </svg>
-              <span>Logout</span>
-            </button>
           </div>
         </div>
       </aside>

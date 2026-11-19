@@ -22,6 +22,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session, Query
 
 from models import Product, ProductVariant, Category, User, SellerApplication
+from product_visibility import public_product_filters
 
 logger = logging.getLogger("markethub.product_document")
 
@@ -150,6 +151,7 @@ def get_eligible_products_query(
             Product.price > 0,
             Product.name.isnot(None),
             func.length(func.trim(Product.name)) > 0,
+            *public_product_filters(),
         )
     )
 

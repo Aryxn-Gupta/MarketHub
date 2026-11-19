@@ -1,4 +1,4 @@
-import { useState, useId, useMemo } from 'react'
+import React, { useState, useId, useMemo, useEffect } from 'react'
 import type {
   SellerOrderItem,
   FulfillmentStatus,
@@ -10,23 +10,49 @@ import { formatPrice } from '../../utils/currency'
 
 interface SellerOrdersTabProps {
   orders: SellerOrderItem[]
+  totalOrders?: number
   isLoading: boolean
   error: string | null
+  targetStatus?: string | null
   onUpdateFulfillment: (orderItemId: number, payload: FulfillmentUpdatePayload) => Promise<void>
+  onOrdersQuery?: (page: number, status: string, search: string) => Promise<void>
 }
 
 export function SellerOrdersTab({
   orders,
+  totalOrders,
   isLoading,
   error,
+  targetStatus: initialTargetStatus,
   onUpdateFulfillment,
+  onOrdersQuery,
 }: SellerOrdersTabProps) {
-  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<string>(initialTargetStatus || 'ALL')
   const [searchTerm, setSearchTerm] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
   const [updatingItem, setUpdatingItem] = useState<SellerOrderItem | null>(null)
+  const [printingItem, setPrintingItem] = useState<SellerOrderItem | null>(null)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
+
+  // Sync with external target status navigation during render
+  const [prevTargetStatus, setPrevTargetStatus] = useState<string | null>(initialTargetStatus || null)
+  if (initialTargetStatus !== prevTargetStatus) {
+    setPrevTargetStatus(initialTargetStatus || null)
+    if (initialTargetStatus) {
+      setStatusFilter(initialTargetStatus)
+      setCurrentPage(1)
+    }
+  }
+
+  // Trigger server-side query on page, status filter, or debounced search term changes
+  useEffect(() => {
+    if (!onOrdersQuery) return
+    const timer = window.setTimeout(() => {
+      void onOrdersQuery(currentPage, statusFilter, searchTerm)
+    }, searchTerm ? 250 : 0)
+    return () => window.clearTimeout(timer)
+  }, [currentPage, statusFilter, searchTerm, onOrdersQuery])
 
   // Modal form states
   const [targetStatus, setTargetStatus] = useState<FulfillmentStatus>('PROCESSING')
@@ -34,6 +60,25 @@ export function SellerOrdersTab({
   const [carrierName, setCarrierName] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
+
+  // Escape key handler for packing slip and fulfillment modals
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (printingItem) {
+          setPrintingItem(null)
+        } else if (updatingItem && !isSubmitting) {
+          setUpdatingItem(null)
+        }
+      }
+    }
+    if (printingItem || updatingItem) {
+      window.addEventListener('keydown', handleKeyDown)
+    }
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [printingItem, updatingItem, isSubmitting])
 
   // Accessible unique IDs for form elements
   const statusSelectId = useId()
@@ -66,7 +111,7 @@ export function SellerOrdersTab({
         tracking_number: trackingNumber.trim() || undefined,
         carrier_name: carrierName.trim() || undefined,
       })
-      showSuccess(`Order #${updatingItem.order_id} status updated to ${targetStatus}.`)
+      showSuccess(`Order ${updatingItem.order_id} status updated to ${targetStatus}.`)
       setUpdatingItem(null)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not update order status.'
@@ -79,7 +124,13 @@ export function SellerOrdersTab({
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
-      if (statusFilter !== 'ALL' && o.fulfillment_status !== statusFilter) return false
+      if (statusFilter === 'AWAITING_FULFILLMENT') {
+        if (o.fulfillment_status !== 'PENDING' && o.fulfillment_status !== 'PROCESSING' && o.fulfillment_status !== 'READY_TO_SHIP') {
+          return false
+        }
+      } else if (statusFilter !== 'ALL' && o.fulfillment_status !== statusFilter) {
+        return false
+      }
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase()
         const matchCustomer = o.customer_name.toLowerCase().includes(q)
@@ -92,11 +143,15 @@ export function SellerOrdersTab({
     })
   }, [orders, statusFilter, searchTerm])
 
-  const totalPages = Math.ceil(filteredOrders.length / pageSize) || 1
+  const totalRecords = totalOrders !== undefined ? totalOrders : filteredOrders.length
+  const totalPages = Math.ceil(totalRecords / pageSize) || 1
   const pagedOrders = useMemo(() => {
+    if (onOrdersQuery) {
+      return filteredOrders
+    }
     const startIndex = (currentPage - 1) * pageSize
     return filteredOrders.slice(startIndex, startIndex + pageSize)
-  }, [filteredOrders, currentPage, pageSize])
+  }, [filteredOrders, currentPage, pageSize, onOrdersQuery])
 
   // Permitted options based on workflow
   const getAvailableStatuses = (current: FulfillmentStatus): FulfillmentStatus[] => {
@@ -113,6 +168,17 @@ export function SellerOrdersTab({
         return []
     }
   }
+
+  const filterTabs = [
+    { key: 'ALL', label: 'All Orders' },
+    { key: 'AWAITING_FULFILLMENT', label: 'Awaiting Shipment' },
+    { key: 'PENDING', label: 'Pending' },
+    { key: 'PROCESSING', label: 'Processing' },
+    { key: 'READY_TO_SHIP', label: 'Ready to Ship' },
+    { key: 'SHIPPED', label: 'Shipped' },
+    { key: 'DELIVERED', label: 'Delivered' },
+    { key: 'CANCELLED', label: 'Cancelled' },
+  ]
 
   return (
     <div className="seller-orders">
@@ -141,17 +207,17 @@ export function SellerOrdersTab({
           </div>
 
           <div className="seller-filter-tabs">
-            {['ALL', 'PENDING', 'PROCESSING', 'READY_TO_SHIP', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map((st) => (
+            {filterTabs.map((tab) => (
               <button
-                key={st}
+                key={tab.key}
                 type="button"
-                className={`seller-filter-tab ${statusFilter === st ? 'is-active' : ''}`}
+                className={`seller-filter-tab ${statusFilter === tab.key ? 'is-active' : ''}`}
                 onClick={() => {
-                  setStatusFilter(st)
+                  setStatusFilter(tab.key)
                   setCurrentPage(1)
                 }}
               >
-                {st}
+                {tab.label}
               </button>
             ))}
           </div>
@@ -184,145 +250,130 @@ export function SellerOrdersTab({
         ) : (
           <>
             <div className="seller-table-container">
-            <table className="seller-table">
-              <thead>
-                <tr>
-                  <th>Order #</th>
-                  <th>Product Item</th>
-                  <th>Customer &amp; Shipping</th>
-                  <th>Item Total</th>
-                  <th>Payment</th>
-                  <th>Fulfillment Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pagedOrders.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>Order #{item.order_id}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                        Item #{item.id} &bull; {item.order_date ? new Date(item.order_date).toLocaleDateString() : '—'}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.product_name}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        Qty: {item.quantity} &times; {formatPrice(item.price_at_purchase)}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{item.customer_name}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{item.customer_email}</div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', maxWidth: '240px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {item.shipping_address}
-                      </div>
-                    </td>
-                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
-                      {formatPrice(item.total_item_price)}
-                    </td>
-                    <td>
-                      <span className={`status-pill ${item.payment_status === 'PAID' ? 'success' : 'warning'}`}>
-                        {item.payment_status}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                        <span
-                          className={`status-pill ${
-                            item.fulfillment_status === 'DELIVERED'
-                              ? 'success'
-                              : item.fulfillment_status === 'SHIPPED'
-                              ? 'info'
-                              : item.fulfillment_status === 'CANCELLED'
-                              ? 'danger'
-                              : 'warning'
-                          }`}
-                        >
+              <table className="seller-table">
+                <thead>
+                  <tr>
+                    <th>Order ID</th>
+                    <th>Product Item</th>
+                    <th>Customer &amp; Shipping</th>
+                    <th>Item Total</th>
+                    <th>Payment</th>
+                    <th>Fulfillment Status</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedOrders.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {item.order_id}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          {item.order_date || 'Recent'}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                          {item.product_name}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                          Qty: {item.quantity} &bull; {formatPrice(item.price_at_purchase)}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 500, fontSize: '0.84rem' }}>{item.customer_name}</div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{item.customer_email}</div>
+                        {item.shipping_address && (
+                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                            {item.shipping_address}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                        {formatPrice(item.total_item_price)}
+                      </td>
+                      <td>
+                        <span className={`status-pill ${item.payment_status === 'PAID' ? 'success' : item.payment_status === 'REFUNDED' ? 'danger' : 'warning'}`}>
+                          {item.payment_status}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`status-pill ${item.fulfillment_status === 'DELIVERED' ? 'success' : item.fulfillment_status === 'SHIPPED' ? 'info' : item.fulfillment_status === 'CANCELLED' ? 'danger' : 'warning'}`}>
                           {item.fulfillment_status}
                         </span>
                         {item.tracking_number && (
-                          <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                            Trk: {item.tracking_number}
-                          </span>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                            {item.carrier_name || 'Carrier'}: {item.tracking_number}
+                          </div>
                         )}
-                      </div>
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      {item.fulfillment_status !== 'DELIVERED' && item.fulfillment_status !== 'CANCELLED' ? (
-                        <button
-                          type="button"
-                          className="seller-btn-primary seller-btn-sm"
-                          onClick={() => handleOpenUpdateModal(item)}
-                        >
-                          Update Status
-                        </button>
-                      ) : (
-                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Completed</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="seller-btn-secondary seller-btn-sm"
+                            onClick={() => setPrintingItem(item)}
+                            title="Print Packing Slip"
+                          >
+                            Slip
+                          </button>
+                          {getAvailableStatuses(item.fulfillment_status).length > 0 && (
+                            <button
+                              type="button"
+                              className="seller-btn-primary seller-btn-sm"
+                              onClick={() => handleOpenUpdateModal(item)}
+                            >
+                              Update
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
 
-          {totalPages > 1 && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '1rem',
-                marginTop: '1.25rem',
-                paddingTop: '1rem',
-                borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))',
-              }}
-            >
-              <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                Showing {(currentPage - 1) * pageSize + 1} to{' '}
-                {Math.min(currentPage * pageSize, filteredOrders.length)} of {filteredOrders.length} orders
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="seller-pagination">
                 <button
                   type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage <= 1}
+                  className="seller-btn-secondary seller-btn-sm"
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                  disabled={currentPage === 1}
                 >
                   Previous
                 </button>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, padding: '0 0.4rem' }}>
-                  Page {currentPage} of {totalPages}
+                <span className="seller-pagination-info">
+                  Page {currentPage} of {totalPages} ({totalRecords} orders)
                 </span>
                 <button
                   type="button"
-                  className="seller-btn-secondary"
-                  disabled={currentPage >= totalPages}
+                  className="seller-btn-secondary seller-btn-sm"
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                  disabled={currentPage === totalPages}
                 >
                   Next
                 </button>
               </div>
-            </div>
-          )}
+            )}
           </>
         )}
       </div>
 
-      {/* Update Fulfillment Modal */}
+      {/* Fulfillment Status Update Modal */}
       {updatingItem && (
         <div className="seller-modal-overlay">
           <div className="seller-modal-dialog">
             <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Update Order #{updatingItem.order_id}</h3>
+              <h3 className="seller-modal-title">Update Fulfillment: Order {updatingItem.order_id}</h3>
               <button
                 type="button"
                 className="seller-modal-close"
                 onClick={() => setUpdatingItem(null)}
+                disabled={isSubmitting}
               >
                 &times;
               </button>
@@ -331,39 +382,29 @@ export function SellerOrdersTab({
             <form onSubmit={handleFulfillmentSubmit}>
               <div className="seller-modal-body">
                 {modalError && (
-                  <div style={{ padding: '0.6rem 0.8rem', backgroundColor: 'var(--status-danger-bg, rgba(239, 68, 68, 0.15))', color: 'var(--status-danger-text, #F87171)', borderRadius: '6px', fontSize: '0.8rem' }}>
+                  <div className="seller-form-error" style={{ marginBottom: '1rem' }}>
                     {modalError}
                   </div>
                 )}
 
-                <div style={{ padding: '0.85rem', backgroundColor: 'var(--bg-muted)', borderRadius: '8px', border: '1px solid var(--border-subtle)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Item to fulfill</div>
-                  <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem' }}>{updatingItem.product_name} (Qty: {updatingItem.quantity})</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                    Ship to: {updatingItem.customer_name} &bull; {updatingItem.shipping_address}
-                  </div>
-                </div>
-
                 <div className="seller-form-group">
-                  <label htmlFor={statusSelectId} className="seller-form-label">New Fulfillment Status *</label>
+                  <label htmlFor={statusSelectId} className="seller-form-label">New Status</label>
                   <select
                     id={statusSelectId}
                     className="seller-form-select"
                     value={targetStatus}
                     onChange={(e) => setTargetStatus(e.target.value as FulfillmentStatus)}
                   >
-                    {getAvailableStatuses(updatingItem.fulfillment_status).map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
+                    {getAvailableStatuses(updatingItem.fulfillment_status).map((st) => (
+                      <option key={st} value={st}>{st}</option>
                     ))}
                   </select>
                 </div>
 
-                {targetStatus === 'SHIPPED' && (
+                {(targetStatus === 'SHIPPED' || targetStatus === 'READY_TO_SHIP') && (
                   <>
                     <div className="seller-form-group">
-                      <label htmlFor={carrierInputId} className="seller-form-label">Carrier / Courier Name</label>
+                      <label htmlFor={carrierInputId} className="seller-form-label">Carrier Name</label>
                       <input
                         id={carrierInputId}
                         type="text"
@@ -406,6 +447,99 @@ export function SellerOrdersTab({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Packing Slip Modal */}
+      {printingItem && (
+        <div className="seller-modal-overlay">
+          <div className="seller-modal-dialog" style={{ maxWidth: '640px' }}>
+            <div className="seller-modal-header">
+              <h3 className="seller-modal-title">Packing Slip &bull; Order {printingItem.order_id}</h3>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={() => setPrintingItem(null)}
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="seller-modal-body" id="printable-packing-slip">
+              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid #0F172A', paddingBottom: '0.85rem' }}>
+                <div>
+                  <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>MarketHub Merchant Dispatch</h2>
+                  <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.2rem' }}>Order Date: {printingItem.order_date || 'Today'}</div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, fontFamily: 'monospace' }}>#MH-{printingItem.order_id}</div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748B' }}>Fulfillment: {printingItem.fulfillment_status}</div>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', margin: '1rem 0' }}>
+                <div style={{ padding: '0.75rem', backgroundColor: '#F8FAFC', borderRadius: '8px' }}>
+                  <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: '0.25rem' }}>Deliver To:</strong>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>{printingItem.customer_name}</div>
+                  <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '0.2rem' }}>{printingItem.shipping_address}</div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.2rem' }}>{printingItem.customer_email}</div>
+                </div>
+                <div style={{ padding: '0.75rem', backgroundColor: '#F8FAFC', borderRadius: '8px' }}>
+                  <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: '0.25rem' }}>Logistics:</strong>
+                  <div style={{ fontSize: '0.82rem' }}>Carrier: {printingItem.carrier_name || 'BlueDart Express'}</div>
+                  <div style={{ fontSize: '0.82rem', fontFamily: 'monospace', marginTop: '0.2rem' }}>
+                    AWB: {printingItem.tracking_number || 'Pending Generation'}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.2rem' }}>
+                    Payment: {printingItem.payment_status}
+                  </div>
+                </div>
+              </div>
+
+              <table style={{ width: '100%', borderCollapse: 'collapse', margin: '1rem 0' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid #CBD5E1', fontSize: '0.75rem', color: '#64748B', textAlign: 'left' }}>
+                    <th style={{ padding: '0.5rem 0' }}>Item</th>
+                    <th style={{ padding: '0.5rem 0', textAlign: 'center' }}>Qty</th>
+                    <th style={{ padding: '0.5rem 0', textAlign: 'right' }}>Rate</th>
+                    <th style={{ padding: '0.5rem 0', textAlign: 'right' }}>Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr style={{ borderBottom: '1px solid #E2E8F0', fontSize: '0.84rem' }}>
+                    <td style={{ padding: '0.6rem 0' }}>
+                      <strong>{printingItem.product_name}</strong>
+                      <div style={{ fontSize: '0.72rem', color: '#64748B' }}>SKU: ART-CER-{printingItem.product_id}</div>
+                    </td>
+                    <td style={{ padding: '0.6rem 0', textAlign: 'center', fontWeight: 700 }}>{printingItem.quantity}</td>
+                    <td style={{ padding: '0.6rem 0', textAlign: 'right' }}>{formatPrice(printingItem.price_at_purchase)}</td>
+                    <td style={{ padding: '0.6rem 0', textAlign: 'right', fontWeight: 700 }}>{formatPrice(printingItem.total_item_price)}</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div style={{ textAlign: 'right', fontSize: '1rem', fontWeight: 800, marginTop: '0.5rem' }}>
+                Total: {formatPrice(printingItem.total_item_price)}
+              </div>
+            </div>
+
+            <div className="seller-modal-footer">
+              <button
+                type="button"
+                className="seller-btn-secondary"
+                onClick={() => setPrintingItem(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="seller-btn-primary"
+                onClick={() => window.print()}
+              >
+                Print Slip
+              </button>
+            </div>
           </div>
         </div>
       )}

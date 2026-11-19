@@ -358,10 +358,9 @@ def test_availability_status_calculations(db_session, test_context):
     assert doc_low_stock["is_in_stock"] is True
     assert doc_low_stock["availability_status"] == "LOW_STOCK"
 
-    # OUT_OF_STOCK: stock == 0
+    # OUT_OF_STOCK products do not have public search documents.
     doc_out_stock = product_document.build_product_document(db_session, test_context["prod_out_of_stock"].id)
-    assert doc_out_stock["is_in_stock"] is False
-    assert doc_out_stock["availability_status"] == "OUT_OF_STOCK"
+    assert doc_out_stock is None
 
 
 def test_ineligible_product_exclusions(db_session, test_context):
@@ -421,7 +420,6 @@ def test_bulk_document_generation(db_session, test_context):
     eligible_ids = [
         test_context["prod_eligible"].id,
         test_context["prod_fallback_name"].id,
-        test_context["prod_out_of_stock"].id,
     ]
     ineligible_ids = [
         test_context["prod_inactive"].id,

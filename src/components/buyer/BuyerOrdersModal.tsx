@@ -10,6 +10,7 @@ import { getToken } from '../../services/authService'
 import { resolveProductImageUrl } from '../../services/productService'
 import { cartService } from '../../services/cartService'
 import { formatPrice } from '../../utils/currency'
+import { formatDate, formatDateTime } from '../../utils/date'
 import '../../styles/components/BuyerModals.css'
 
 interface BuyerOrdersModalProps {
@@ -35,6 +36,10 @@ export function BuyerOrdersModal({
   const modalBodyRef = useRef<HTMLDivElement>(null)
 
   const [orders, setOrders] = useState<OrderResponse[]>([])
+  const [totalOrders, setTotalOrders] = useState(0)
+  const [ordersPage, setOrdersPage] = useState(1)
+  const [isLoadingMoreOrders, setIsLoadingMoreOrders] = useState(false)
+  const ordersPageSize = 20
   const [returnRequests, setReturnRequests] = useState<BuyerReturnRequest[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -78,12 +83,14 @@ export function BuyerOrdersModal({
 
     try {
       const [ordersRes, returnsRes] = await Promise.allSettled([
-        orderService.getMyOrders(),
+        orderService.getMyOrders(1, ordersPageSize),
         orderService.fetchBuyerReturnRequests(),
       ])
 
       if (ordersRes.status === 'fulfilled') {
         setOrders(ordersRes.value.orders || [])
+        setTotalOrders(ordersRes.value.total || 0)
+        setOrdersPage(1)
       } else {
         const reason = ordersRes.reason
         const errMsg = reason instanceof Error ? reason.message : 'Could not retrieve your purchase history.'
@@ -105,7 +112,7 @@ export function BuyerOrdersModal({
       setIsLoading(false)
       setIsRefreshing(false)
     }
-  }, [])
+  }, [ordersPageSize])
 
   useEffect(() => {
     if (!isOpen) return
@@ -129,7 +136,7 @@ export function BuyerOrdersModal({
 
       try {
         const [ordersRes, returnsRes] = await Promise.allSettled([
-          orderService.getMyOrders(),
+          orderService.getMyOrders(1, ordersPageSize),
           orderService.fetchBuyerReturnRequests(),
         ])
 
@@ -137,6 +144,8 @@ export function BuyerOrdersModal({
 
         if (ordersRes.status === 'fulfilled') {
           setOrders(ordersRes.value.orders || [])
+          setTotalOrders(ordersRes.value.total || 0)
+          setOrdersPage(1)
         } else {
           const reason = ordersRes.reason
           const errMsg = reason instanceof Error ? reason.message : 'Could not retrieve your purchase history.'
@@ -163,7 +172,26 @@ export function BuyerOrdersModal({
     return () => {
       active = false
     }
-  }, [isOpen, currentUser?.id])
+  }, [isOpen, currentUser?.id, ordersPageSize])
+
+  const handleLoadMoreOrders = async () => {
+    if (isLoadingMoreOrders || orders.length >= totalOrders) return
+    setIsLoadingMoreOrders(true)
+    try {
+      const nextPage = ordersPage + 1
+      const result = await orderService.getMyOrders(nextPage, ordersPageSize)
+      setOrders((previous) => {
+        const knownIds = new Set(previous.map((order) => order.id))
+        return [...previous, ...result.orders.filter((order) => !knownIds.has(order.id))]
+      })
+      setTotalOrders(result.total || 0)
+      setOrdersPage(nextPage)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load more orders.')
+    } finally {
+      setIsLoadingMoreOrders(false)
+    }
+  }
 
   const handleManualRefresh = async () => {
     setIsRefreshing(true)
@@ -577,7 +605,7 @@ export function BuyerOrdersModal({
 
           <div className="buyer-modal-header-actions">
             <span className="buyer-modal-count-pill">
-              {orders.length} {orders.length === 1 ? 'Order' : 'Orders'}
+              {orders.length < totalOrders ? `${orders.length} of ${totalOrders}` : totalOrders} {totalOrders === 1 ? 'Order' : 'Orders'}
             </span>
             <button
               type="button"
@@ -678,7 +706,7 @@ export function BuyerOrdersModal({
             </span>
             <input
               type="search"
-              placeholder="Search by order #, item, store…"
+              placeholder="Search by order ID, item, store…"
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               className="buyer-search-input"
@@ -832,11 +860,7 @@ export function BuyerOrdersModal({
 
               // Formatted date
               const placedDateStr = order.created_at
-                ? new Date(order.created_at).toLocaleDateString('en-US', {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                })
+                ? formatDate(order.created_at)
                 : 'Recent'
 
               // Carrier & Tracking from first shipped item if present
@@ -867,7 +891,7 @@ export function BuyerOrdersModal({
                       </div>
 
                       <div className="order-meta-col">
-                        <span className="order-meta-label">ORDER #</span>
+                        <span className="order-meta-label">ORDER ID</span>
                         <div className="order-number-row">
                           <span className="order-number-tag">{order.order_number || `MH-${order.id}`}</span>
                           <button
@@ -1051,7 +1075,7 @@ export function BuyerOrdersModal({
                                 onClick={() => handleViewProduct(it.product_id)}
                                 title={it.product_name}
                               >
-                                {it.product_name || `Product #${it.product_id}`}
+                                {it.product_name || `Product ${it.product_id}`}
                               </h4>
 
                               <div className="order-item-badges">
@@ -1061,7 +1085,7 @@ export function BuyerOrdersModal({
                                   </span>
                                 )}
                                 <span className="order-item-merchant">
-                                  Boutique: <strong>{it.store_name || `Merchant Studio #${it.seller_id}`}</strong>
+                                  Boutique: <strong>{it.store_name || `Merchant Studio ${it.seller_id}`}</strong>
                                 </span>
                               </div>
 
@@ -1141,14 +1165,7 @@ export function BuyerOrdersModal({
                                           <div className="order-return-pickup-col">
                                             <span className="order-return-pickup-label">Pickup Time</span>
                                             <span className="order-return-pickup-val">
-                                              {new Date(relatedReturn.pickup.scheduled_at).toLocaleDateString('en-US', {
-                                                weekday: 'short',
-                                                month: 'short',
-                                                day: 'numeric',
-                                                year: 'numeric',
-                                                hour: '2-digit',
-                                                minute: '2-digit',
-                                              })}
+                                              {formatDateTime(relatedReturn.pickup.scheduled_at)}
                                             </span>
                                           </div>
                                         )}
@@ -1181,7 +1198,7 @@ export function BuyerOrdersModal({
                                           <div className="order-return-pickup-col">
                                             <span className="order-return-pickup-label">Courier Agent</span>
                                             <span className="order-return-pickup-val">
-                                              {relatedReturn.pickup.courier_name} {relatedReturn.pickup.tracking_number ? `(#${relatedReturn.pickup.tracking_number})` : ''}
+                                              {relatedReturn.pickup.courier_name} {relatedReturn.pickup.tracking_number ? `(${relatedReturn.pickup.tracking_number})` : ''}
                                             </span>
                                           </div>
                                         )}
@@ -1215,11 +1232,7 @@ export function BuyerOrdersModal({
                                           <div className="order-return-pickup-col">
                                             <span className="order-return-pickup-label">Dispatched Date</span>
                                             <span className="order-return-pickup-val">
-                                              {new Date(relatedReturn.replacement_dispatched_at).toLocaleDateString('en-US', {
-                                                year: 'numeric',
-                                                month: 'short',
-                                                day: 'numeric',
-                                              })}
+                                              {formatDate(relatedReturn.replacement_dispatched_at)}
                                             </span>
                                           </div>
                                         )}
@@ -1276,7 +1289,7 @@ export function BuyerOrdersModal({
                                     <div className="order-return-events">
                                       {relatedReturn.tracking_events.slice(-3).map((evt, idx) => (
                                         <div key={`${evt.status}-${idx}`} className="order-return-event-row">
-                                          {new Date(evt.created_at).toLocaleDateString()} · {evt.description}
+                                          {formatDate(evt.created_at)} · {evt.description}
                                         </div>
                                       ))}
                                     </div>
@@ -1636,7 +1649,7 @@ export function BuyerOrdersModal({
                       {cancellingOrderId === order.id && (
                         <div className="order-cancel-confirm-box">
                           <p className="order-cancel-confirm-prompt">
-                            Are you sure you want to cancel Order #{order.order_number || order.id}? Reserved inventory will be restocked immediately.
+                            Are you sure you want to cancel Order {order.order_number || order.id}? Reserved inventory will be restocked immediately.
                           </p>
                           <input
                             type="text"
@@ -1671,6 +1684,18 @@ export function BuyerOrdersModal({
                 </article>
               )
             })
+          )}
+          {orders.length < totalOrders && (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: '1rem' }}>
+              <button
+                type="button"
+                className="btn-order-action btn-order-action-primary"
+                onClick={() => void handleLoadMoreOrders()}
+                disabled={isLoadingMoreOrders}
+              >
+                {isLoadingMoreOrders ? 'Loading more orders…' : `Load more orders (${orders.length} of ${totalOrders})`}
+              </button>
+            </div>
           )}
         </div>
       </div>

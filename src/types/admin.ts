@@ -105,6 +105,7 @@ export interface AdminRecentApplication {
 export interface AdminDashboardStatsResponse {
   overview: AdminOverviewStats
   registration_trends: RegistrationTrendItem[]
+  seller_registration_trends?: RegistrationTrendItem[]
   application_distribution: ApplicationDistributionItem[]
   activity_trends: AdminActivityTrendItem[]
   order_status_distribution: AdminDistributionItem[]
@@ -278,15 +279,115 @@ export interface AdminPlatformSettingItem {
 
 // Allowed tabs in the Admin Dashboard sidebar navigation
 export type AdminActiveTab =
+  // Overview
   | 'overview'
+  // User & Seller Management
   | 'users'
+  | 'sellers'
   | 'applications'
+  // Order Management
   | 'orders'
   | 'returns'
   | 'queries'
+  // Catalog Management
   | 'products'
   | 'categories'
-  | 'homepage'
-  | 'audit-logs'
+  | 'brands'
+  | 'reviews'
+  // Payments & Finance
+  | 'payments'
+  | 'refunds'
+  | 'commissions'
+  | 'settlements'
+  | 'payouts'
+  // Marketing
+  | 'coupons'
+  | 'campaigns'
+  // Analytics & Reports
   | 'analytics'
+  | 'analytics-sales'
+  | 'analytics-sellers'
+  | 'analytics-products'
+  // System & Security
+  | 'notifications'
+  | 'audit-logs'
+  | 'roles'
+  | 'system-health'
   | 'settings'
+
+// Inventory Adjustment Types
+export interface AdminInventoryAdjustmentItem {
+  id: number
+  product_id: number
+  product_name: string
+  seller_id: number
+  seller_name: string
+  change_quantity: number
+  previous_stock: number
+  new_stock: number
+  reason: string
+  notes?: string | null
+  created_at: string | null
+}
+
+export interface AdminInventoryAdjustmentsResponse {
+  total: number
+  limit: number
+  offset: number
+  adjustments: AdminInventoryAdjustmentItem[]
+}
+
+export interface AdminInventoryAdjustPayload {
+  mode: 'ADJUST' | 'SET'
+  quantity: number
+  reason: string
+  notes?: string
+}
+
+// Review Moderation Types
+export interface AdminReviewItem {
+  id: number
+  product_id: number
+  product_name: string
+  user_id: number
+  user_name: string
+  user_email: string
+  rating: number
+  title?: string
+  comment: string
+  verified_purchase: boolean
+  helpful_count: number
+  seller_response?: string | null
+  created_at: string | null
+}
+
+export interface AdminReviewsListResponse {
+  total: number
+  page: number
+  limit: number
+  reviews: AdminReviewItem[]
+}
+
+export interface AdminReviewModerationPayload {
+  action: 'APPROVE' | 'HIDE' | 'DELETE'
+  reason?: string
+}
+
+// Order & Return Management Update Payloads
+export interface AdminOrderStatusUpdatePayload {
+  status: 'PENDING' | 'CONFIRMED' | 'PROCESSING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED'
+  reason?: string
+  restock?: boolean
+}
+
+export interface AdminReturnStatusUpdatePayload {
+  status: 'ACCEPTED' | 'REJECTED'
+  seller_notes?: string
+  restock_inventory?: boolean
+}
+
+export interface AdminRefundStatusUpdatePayload {
+  status: 'APPROVED' | 'PROCESSED' | 'REJECTED'
+  notes?: string
+}
+

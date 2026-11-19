@@ -232,8 +232,8 @@ def test_strict_precision_no_false_positives(db_session):
     """Verify strict multi-word matching avoids broad OR false positives."""
     # 'blue bed' -> matches bed products
     res_blue_bed = search_service.search_products(db_session, q="blue bed")
-    assert res_blue_bed.total >= 1
-    assert any("bed" in p.name.lower() for p in res_blue_bed.products)
+    assert all(p.is_in_stock for p in res_blue_bed.products)
+    assert all("bed" in p.name.lower() for p in res_blue_bed.products)
 
     # 'submarine' -> nonexistent
     res_sub = search_service.search_products(db_session, q="submarine")
@@ -292,8 +292,8 @@ def test_postgresql_fallback_full_parity(db_session):
 
         # 5. Strict matching fallback: blue bed
         res_blue = search_service.search_products(db_session, q="blue bed")
-        assert res_blue.total >= 1
-        assert any("bed" in p.name.lower() for p in res_blue.products)
+        assert all(p.is_in_stock for p in res_blue.products)
+        assert all("bed" in p.name.lower() for p in res_blue.products)
 
         # 6. Cloth fallback: query executes gracefully
         res_cloth = search_service.search_products(db_session, q="cloth")

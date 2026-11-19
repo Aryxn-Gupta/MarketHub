@@ -5,6 +5,7 @@ import { wishlistService, type WishlistItem } from '../../services/wishlistServi
 import { cartService } from '../../services/cartService'
 import { resolveProductImageUrl } from '../../services/productService'
 import { formatPrice } from '../../utils/currency'
+import { formatDate as formatStandardDate } from '../../utils/date'
 import '../../styles/components/WishlistPage.css'
 
 interface WishlistPageProps {
@@ -212,15 +213,9 @@ export function WishlistPage({
     showToast('Your wishlist has been cleared.', 'info')
   }
 
-  // Format date helper
+  // Format date helper (standardized DD/MM/YYYY)
   const formatDate = (isoStr: string) => {
-    try {
-      const d = new Date(isoStr)
-      if (isNaN(d.getTime())) return ''
-      return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
-    } catch {
-      return ''
-    }
+    return formatStandardDate(isoStr)
   }
 
   return (

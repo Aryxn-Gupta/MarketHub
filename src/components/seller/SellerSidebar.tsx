@@ -8,7 +8,9 @@ interface SellerSidebarProps {
   shopName?: string
   lowStockCount?: number
   pendingOrdersCount?: number
-  onLogout: () => void
+  pendingReturnsCount?: number
+  pendingRefundsCount?: number
+  onLogout?: () => void
   isOpenMobile: boolean
   onCloseMobile: () => void
 }
@@ -20,7 +22,8 @@ export function SellerSidebar({
   shopName,
   lowStockCount = 0,
   pendingOrdersCount = 0,
-  onLogout,
+  pendingReturnsCount = 0,
+  pendingRefundsCount = 0,
   isOpenMobile,
   onCloseMobile,
 }: SellerSidebarProps) {
@@ -28,6 +31,8 @@ export function SellerSidebar({
     onTabChange(tab)
     onCloseMobile()
   }
+
+  const pendingReturnsTotal = (pendingReturnsCount || 0) + (pendingRefundsCount || 0)
 
   return (
     <aside className={`seller-sidebar ${isOpenMobile ? 'is-open' : ''}`}>
@@ -52,7 +57,7 @@ export function SellerSidebar({
 
       {/* Navigation Links */}
       <nav className="seller-sidebar-nav" aria-label="Seller Portal Navigation">
-        <span className="seller-nav-group-title">Storefront</span>
+        <span className="seller-nav-group-title">Store Management</span>
 
         <button
           type="button"
@@ -111,7 +116,7 @@ export function SellerSidebar({
           )}
         </button>
 
-        <span className="seller-nav-group-title">Fulfilment</span>
+        <span className="seller-nav-group-title">Orders &amp; Service</span>
 
         <button
           type="button"
@@ -131,29 +136,20 @@ export function SellerSidebar({
 
         <button
           type="button"
-          className={`seller-nav-item ${activeTab === 'returns' ? 'is-active' : ''}`}
+          className={`seller-nav-item ${activeTab === 'returns' || activeTab === 'refunds' ? 'is-active' : ''}`}
           onClick={() => handleSelectTab('returns')}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
             <path d="M3 3v5h5" />
           </svg>
-          <span>Returns</span>
+          <span>Returns &amp; Refunds</span>
+          {pendingReturnsTotal > 0 && (
+            <span className="seller-nav-badge is-alert">{pendingReturnsTotal}</span>
+          )}
         </button>
 
-        <button
-          type="button"
-          className={`seller-nav-item ${activeTab === 'refunds' ? 'is-active' : ''}`}
-          onClick={() => handleSelectTab('refunds')}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="12" x2="12" y1="2" y2="22" />
-            <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
-          </svg>
-          <span>Refunds</span>
-        </button>
-
-        <span className="seller-nav-group-title">Engagement</span>
+        <span className="seller-nav-group-title">Customer Experience</span>
 
         <button
           type="button"
@@ -190,9 +186,21 @@ export function SellerSidebar({
           </svg>
           <span>Shop Profile</span>
         </button>
+
+        <button
+          type="button"
+          className={`seller-nav-item ${activeTab === 'activity' ? 'is-active' : ''}`}
+          onClick={() => handleSelectTab('activity')}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 8v4l3 3" />
+            <circle cx="12" cy="12" r="10" />
+          </svg>
+          <span>Store Activity Log</span>
+        </button>
       </nav>
 
-      {/* Footer Profile & Logout */}
+      {/* Footer Profile */}
       <div className="seller-sidebar-footer">
         <div className="seller-user-card">
           <div className="seller-user-avatar">
@@ -203,20 +211,6 @@ export function SellerSidebar({
             <div className="seller-shop-name">{shopName || 'Merchant Storefront'}</div>
           </div>
         </div>
-
-        <button
-          type="button"
-          className="seller-logout-btn"
-          onClick={onLogout}
-          title="Sign out of seller portal"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-            <polyline points="16 17 21 12 16 7" />
-            <line x1="21" x2="9" y1="12" y2="12" />
-          </svg>
-          <span>Log Out</span>
-        </button>
       </div>
     </aside>
   )

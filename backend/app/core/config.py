@@ -1,0 +1,87 @@
+"""Application configuration loaded from environment variables."""
+
+import os
+import ipaddress
+from dotenv import load_dotenv
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+env_path = os.path.join(BASE_DIR, ".env")
+load_dotenv(dotenv_path=env_path)
+load_dotenv()
+
+# Database
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if not DATABASE_URL:
+    DATABASE_URL = os.getenv("DATABASE_URL", "")
+
+# Security & JWT
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY") or os.getenv("SECRET_KEY")
+ALGORITHM = os.getenv("ALGORITHM", "HS256")
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+
+# Business Policies
+SELLER_REAPPLICATION_COOLDOWN_DAYS = int(os.getenv("SELLER_REAPPLICATION_COOLDOWN_DAYS", "30"))
+
+# Rate Limiting & Proxies
+RATE_LIMIT_LOGIN = os.getenv("RATE_LIMIT_LOGIN", "10/minute")
+RATE_LIMIT_SIGNUP = os.getenv("RATE_LIMIT_SIGNUP", "5/minute")
+RATE_LIMIT_REGISTER = RATE_LIMIT_SIGNUP
+RATE_LIMIT_DEFAULT = os.getenv("RATE_LIMIT_DEFAULT", "100/minute")
+RATE_LIMIT_PUBLIC = os.getenv("RATE_LIMIT_PUBLIC", "60/minute")
+RATELIMIT_ENABLED = os.environ.get("RATELIMIT_ENABLED", "true").lower() not in ("false", "0")
+TRUSTED_PROXY_CIDRS = tuple(
+    ipaddress.ip_network(value.strip(), strict=False)
+    for value in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",")
+    if value.strip()
+)
+
+# Upload Directories
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+UPLOAD_ROOT = os.path.join(BASE_DIR, "uploads")
+PRODUCT_UPLOAD_DIR = os.path.join(UPLOAD_ROOT, "products")
+RETURN_UPLOAD_DIR = os.path.join(BASE_DIR, "private_uploads", "returns")
+LEGACY_RETURN_UPLOAD_DIR = os.path.join(UPLOAD_ROOT, "returns")
+
+os.makedirs(PRODUCT_UPLOAD_DIR, exist_ok=True)
+os.makedirs(RETURN_UPLOAD_DIR, exist_ok=True)
+
+# CORS Origins
+DEFAULT_CORS_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5174",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "http://192.168.0.101:5173",
+]
+_env_cors = os.getenv("CORS_ORIGINS", "")
+_custom_origins = [origin.strip() for origin in _env_cors.split(",") if origin.strip()]
+CORS_ORIGINS = list(dict.fromkeys(DEFAULT_CORS_ORIGINS + _custom_origins))
+CORS_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+)(:\d+)?$"
+
+# Brevo SMTP Configuration
+BREVO_SMTP_HOST = os.getenv("BREVO_SMTP_HOST", "smtp-relay.brevo.com")
+BREVO_SMTP_PORT = int(os.getenv("BREVO_SMTP_PORT", "587"))
+BREVO_SMTP_LOGIN = os.getenv("BREVO_SMTP_LOGIN", "")
+BREVO_SMTP_KEY = os.getenv("BREVO_SMTP_KEY", "")
+BREVO_SENDER_EMAIL = os.getenv("BREVO_SENDER_EMAIL", "noreply@markethub.com")
+BREVO_SENDER_NAME = os.getenv("BREVO_SENDER_NAME", "MarketHub")
+
+# Google OAuth Configuration
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+
+# Meilisearch
+MEILI_HOST = os.getenv("MEILI_HOST", "http://localhost:7700")
+MEILI_MASTER_KEY = os.getenv("MEILI_MASTER_KEY", "")
+MEILI_INDEX = os.getenv("MEILI_INDEX", "products")
+ENABLE_MEILISEARCH_AUTO_INIT = os.getenv("ENABLE_MEILISEARCH_AUTO_INIT", "true").lower() in ("true", "1", "yes")
+
+# Semantic Search & Embeddings
+ENABLE_SEMANTIC_SEARCH = os.getenv("ENABLE_SEMANTIC_SEARCH", "false").lower() in ("true", "1", "yes")
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "gemini")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-004")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
