@@ -13,6 +13,15 @@ export interface AdminDateFilterProps {
   className?: string
 }
 
+function isValidDateString(str?: string | null): boolean {
+  if (!str || typeof str !== 'string') return false
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false
+  const [y, m, d] = str.split('-').map(Number)
+  if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false
+  const date = new Date(y, m - 1, d)
+  return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d
+}
+
 function toLocalDateString(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -84,7 +93,9 @@ export const AdminDateFilter = ({
     if (preset === 'all') {
       setCustomStart('')
       setCustomEnd('')
-      onDateRangeChange('', '')
+      if (startDate !== '' || endDate !== '') {
+        onDateRangeChange('', '')
+      }
       return
     }
 
@@ -110,64 +121,60 @@ export const AdminDateFilter = ({
       const s = new Date(today.getFullYear(), 0, 1)
       startStr = toLocalDateString(s)
     } else if (preset === 'single') {
-      const selected = singleDate || endStr
+      const selected = isValidDateString(singleDate) ? singleDate : endStr
       setSingleDate(selected)
       setCustomStart(selected)
       setCustomEnd(selected)
-      onDateRangeChange(selected, selected)
+      if (startDate !== selected || endDate !== selected) {
+        onDateRangeChange(selected, selected)
+      }
       return
     } else if (preset === 'custom') {
-      setCustomStart(startDate || endStr)
-      setCustomEnd(endDate || endStr)
+      const initStart = customStart || startDate || ''
+      const initEnd = customEnd || endDate || ''
+      setCustomStart(initStart)
+      setCustomEnd(initEnd)
+      if (isValidDateString(initStart) && isValidDateString(initEnd) && initStart <= initEnd) {
+        if (startDate !== initStart || endDate !== initEnd) {
+          onDateRangeChange(initStart, initEnd)
+        }
+      }
       return
     }
 
     setCustomStart(startStr)
     setCustomEnd(endStr)
-    onDateRangeChange(startStr, endStr)
+    if (startDate !== startStr || endDate !== endStr) {
+      onDateRangeChange(startStr, endStr)
+    }
   }
 
   const handleSingleDateChange = (val: string) => {
     setSingleDate(val)
-    if (val) {
+    if (isValidDateString(val)) {
       setCustomStart(val)
       setCustomEnd(val)
-      onDateRangeChange(val, val)
+      if (startDate !== val || endDate !== val) {
+        onDateRangeChange(val, val)
+      }
     }
   }
 
   const handleCustomStartChange = (val: string) => {
     setCustomStart(val)
+    if (isValidDateString(val) && isValidDateString(customEnd) && val <= customEnd) {
+      if (startDate !== val || endDate !== customEnd) {
+        onDateRangeChange(val, customEnd)
+      }
+    }
   }
 
   const handleCustomEndChange = (val: string) => {
     setCustomEnd(val)
-  }
-
-  const handleApply = () => {
-    if (rangePreset === 'all') {
-      onDateRangeChange('', '')
-      return
-    }
-    if (rangePreset === 'single') {
-      const selected = singleDate || toLocalDateString(new Date())
-      onDateRangeChange(selected, selected)
-      return
-    }
-    if (rangePreset === 'custom') {
-      if (customStart && customEnd && customStart <= customEnd) {
-        onDateRangeChange(customStart, customEnd)
-      } else if (customStart) {
-        onDateRangeChange(customStart, customStart)
+    if (isValidDateString(customStart) && isValidDateString(val) && customStart <= val) {
+      if (startDate !== customStart || endDate !== val) {
+        onDateRangeChange(customStart, val)
       }
-      return
-    }
-    if (customStart && customEnd) {
-      onDateRangeChange(customStart, customEnd)
-    } else {
-      const today = new Date()
-      const endStr = toLocalDateString(today)
-      onDateRangeChange(endStr, endStr)
     }
   }
 
@@ -241,7 +248,6 @@ export const AdminDateFilter = ({
                 className="admin-search-input admin-date-input"
                 value={singleDate}
                 onChange={(event) => handleSingleDateChange(event.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleApply() }}
                 aria-label="Specific date"
               />
             </label>
@@ -258,7 +264,6 @@ export const AdminDateFilter = ({
                 value={customStart}
                 max={customEnd || undefined}
                 onChange={(event) => handleCustomStartChange(event.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleApply() }}
                 aria-label="Start date"
               />
             </label>
@@ -270,32 +275,11 @@ export const AdminDateFilter = ({
                 value={customEnd}
                 min={customStart || undefined}
                 onChange={(event) => handleCustomEndChange(event.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleApply() }}
                 aria-label="End date"
               />
             </label>
           </div>
         )}
-
-        <button
-          type="button"
-          className="admin-tab-btn is-active admin-date-apply-btn"
-          onClick={handleApply}
-          disabled={isLoading}
-          style={{
-            padding: '0.42rem 0.85rem',
-            fontSize: '0.8rem',
-            fontWeight: 600,
-            borderRadius: '6px',
-            backgroundColor: 'var(--admin-primary, #0F172A)',
-            color: '#FFFFFF',
-            cursor: isLoading ? 'not-allowed' : 'pointer',
-            border: 'none',
-          }}
-          title="Apply date filter"
-        >
-          Apply
-        </button>
       </div>
     </div>
   )
