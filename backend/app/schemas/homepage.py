@@ -1,23 +1,13 @@
-"""Domain Pydantic schemas for homepage."""
+"""Domain Pydantic schemas for public storefront homepage."""
 
 from app.schemas.base import (
     HomepageConfigResponse,
-    HomepageItemCreatePayload,
     HomepageItemResponse,
-    HomepageItemUpdatePayload,
-    HomepageReorderItemsPayload,
-    HomepageReorderSectionsPayload,
     HomepageSectionResponse,
-    HomepageSectionUpdatePayload,
 )
 
 __all__ = [
     "HomepageConfigResponse",
-    "HomepageItemCreatePayload",
     "HomepageItemResponse",
-    "HomepageItemUpdatePayload",
-    "HomepageReorderItemsPayload",
-    "HomepageReorderSectionsPayload",
     "HomepageSectionResponse",
-    "HomepageSectionUpdatePayload",
 ]

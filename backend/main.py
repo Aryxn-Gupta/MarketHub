@@ -132,7 +132,11 @@ _worker_thread = None
 def startup_search_sync_worker():
     """Start embedded search sync outbox worker if enabled (default: true)."""
     global _worker_instance, _worker_thread
-    if os.getenv("ENABLE_EMBEDDED_SEARCH_WORKER", "true").lower() in ("true", "1", "yes"):
+    if (
+        os.getenv("ENABLE_EMBEDDED_SEARCH_WORKER", "true").lower() in ("true", "1", "yes")
+        and not os.getenv("TESTING")
+        and "pytest" not in sys.modules
+    ):
         try:
             from search_sync_worker import SearchSyncWorker
             _worker_instance = SearchSyncWorker(poll_interval=1.0, batch_size=20)
@@ -150,7 +154,11 @@ def startup_search_sync_worker():
 @app.on_event("startup")
 def startup_meilisearch_initialization():
     """Ensure Meilisearch products index and settings are auto-initialized at startup."""
-    if os.getenv("ENABLE_MEILISEARCH_AUTO_INIT", "true").lower() in ("true", "1", "yes"):
+    if (
+        os.getenv("ENABLE_MEILISEARCH_AUTO_INIT", "true").lower() in ("true", "1", "yes")
+        and not os.getenv("TESTING")
+        and "pytest" not in sys.modules
+    ):
         def _auto_init():
             try:
                 from meilisearch_client import ensure_products_index_initialized

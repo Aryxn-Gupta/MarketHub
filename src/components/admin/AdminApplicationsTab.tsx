@@ -742,7 +742,7 @@ export function AdminApplicationsTab({
                 )}
                 {detailApp.reapplication_eligible_at && (
                   <div style={{ marginTop: '0.25rem', color: 'var(--status-warning-text, #F59E0B)' }}>
-                    <strong>Next Eligible Reapplication Date (30 Days):</strong> {formatDateTime(detailApp.reapplication_eligible_at)}
+                    <strong>Next Eligible Reapplication Date:</strong> {formatDateTime(detailApp.reapplication_eligible_at)}
                   </div>
                 )}
                 <div style={{ marginTop: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

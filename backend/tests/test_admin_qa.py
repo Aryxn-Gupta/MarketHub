@@ -9,8 +9,10 @@
 
 import sys
 import os
+from datetime import datetime, timezone, timedelta
+from decimal import Decimal
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from fastapi import HTTPException
@@ -22,7 +24,7 @@ from app.models.user import User, SellerApplication
 from app.models.product import Category, Product, ProductReview, InventoryAdjustment
 from app.models.order import Order, OrderItem, RefundRequest
 from app.models.admin import AdminAuditLog, PlatformSetting
-from app.core.dependencies import get_current_admin
+from app.core.dependencies import get_current_admin, get_seller_reapplication_cooldown_days
 from app.api.routes.admin import (
     create_admin_category,
     update_admin_category,
@@ -33,6 +35,12 @@ from app.api.routes.admin import (
     update_admin_platform_setting,
     get_admin_dashboard_stats,
     list_seller_applications,
+    review_seller_application,
+    list_admin_orders,
+)
+from app.api.routes.seller import (
+    get_seller_application_status,
+    apply_as_seller,
 )
 from app.schemas.base import (
     AdminCategoryCreate,
@@ -41,6 +49,8 @@ from app.schemas.base import (
     AdminAccountStatusUpdate,
     AdminInventoryAdjustRequest,
     PlatformSettingUpdate,
+    SellerApplicationReview,
+    SellerApplicationCreate,
 )
 
 
@@ -708,5 +718,353 @@ def test_admin_seller_applications_includes_drafts_in_all(db_session, test_users
     p1_ids = {a["id"] for a in page1["applications"]}
     p2_ids = {a["id"] for a in page2["applications"]}
     assert not (p1_ids & p2_ids), "Pagination must not produce overlapping records across pages!"
+
+
+def test_seller_reapplication_cooldown_controls(db_session, test_users):
+    """Verify:
+    1. Default 30-day cooldown when no custom PlatformSetting exists.
+    2. Dynamic custom cooldown when PlatformSetting is configured (e.g., 14 days).
+    3. Reapplication blocked before cooldown expires (HTTP 403).
+    4. Reapplication allowed after cooldown period expires.
+    5. Admin rejection calculation and Seller-side status evaluation are strictly consistent.
+    """
+    admin = test_users["admin"]
+    req = DummyRequest()
+
+    # Create applicant user for reapplication testing
+    applicant = User(
+        email="applicant_cooldown@markethub.com",
+        name="Cooldown Applicant",
+        role="BUYER",
+        account_status="ACTIVE",
+    )
+    db_session.add(applicant)
+    db_session.flush()
+
+    # 1. Verify default cooldown is 30 days when no setting exists in DB
+    existing_setting = (
+        db_session.query(PlatformSetting)
+        .filter(PlatformSetting.key == "seller_reapplication_cooldown_days")
+        .first()
+    )
+    if existing_setting:
+        db_session.delete(existing_setting)
+        db_session.flush()
+
+    assert get_seller_reapplication_cooldown_days(db_session) == 30
+
+    # Create a pending application for applicant
+    app_default = SellerApplication(
+        user_id=applicant.id,
+        shop_name="Default Cooldown Boutique",
+        status="PENDING",
+        created_at=datetime.now(timezone.utc),
+    )
+    db_session.add(app_default)
+    db_session.flush()
+
+    # Reject application under default setting
+    review_seller_application(
+        application_id=app_default.id,
+        review_data=SellerApplicationReview(
+            status="REJECTED",
+            rejection_reason="Insufficient documents provided for review.",
+        ),
+        request=req,
+        current_admin=admin,
+        db=db_session,
+    )
+    db_session.refresh(app_default)
+    assert app_default.status == "REJECTED"
+    assert app_default.reapplication_eligible_at is not None
+    # Verify eligible_at is reviewed_at + 30 days
+    delta_days = (app_default.reapplication_eligible_at - app_default.reviewed_at).days
+    assert delta_days == 30
+
+    # Verify seller-side application status reflects default cooldown
+    status_resp = get_seller_application_status(current_user=applicant, db=db_session)
+    assert status_resp["status"] == "REJECTED"
+    assert status_resp["cooldown_days"] == 30
+    assert status_resp["can_reapply"] is False
+    assert status_resp["days_remaining"] > 0
+
+    # Verify applying before period expires is blocked (HTTP 403)
+    with pytest.raises(HTTPException) as exc_blocked:
+        apply_as_seller(
+            application_data=SellerApplicationCreate(
+                shop_name="Premature Reapplication",
+            ),
+            current_user=applicant,
+            db=db_session,
+        )
+    assert exc_blocked.value.status_code == 403
+    assert "You cannot reapply yet" in exc_blocked.value.detail
+
+    # 2. Configure custom cooldown: 14 days in PlatformSetting
+    custom_setting = PlatformSetting(
+        key="seller_reapplication_cooldown_days",
+        value="14",
+        description="Custom cooldown period in days",
+    )
+    db_session.add(custom_setting)
+    db_session.flush()
+
+    # Verify helper dynamically returns custom setting
+    assert get_seller_reapplication_cooldown_days(db_session) == 14
+
+    # Create another application to test rejection with custom setting
+    applicant_custom = User(
+        email="applicant_custom_cooldown@markethub.com",
+        name="Custom Cooldown Applicant",
+        role="BUYER",
+        account_status="ACTIVE",
+    )
+    db_session.add(applicant_custom)
+    db_session.flush()
+
+    app_custom = SellerApplication(
+        user_id=applicant_custom.id,
+        shop_name="Custom 14 Day Boutique",
+        status="PENDING",
+        created_at=datetime.now(timezone.utc),
+    )
+    db_session.add(app_custom)
+    db_session.flush()
+
+    # Admin rejects application under custom 14-day setting
+    review_seller_application(
+        application_id=app_custom.id,
+        review_data=SellerApplicationReview(
+            status="REJECTED",
+            rejection_reason="Custom policy rejection for 14-day test.",
+        ),
+        request=req,
+        current_admin=admin,
+        db=db_session,
+    )
+    db_session.refresh(app_custom)
+    assert app_custom.status == "REJECTED"
+    custom_delta = (app_custom.reapplication_eligible_at - app_custom.reviewed_at).days
+    assert custom_delta == 14
+
+    # Seller-side status reflects custom setting
+    custom_status_resp = get_seller_application_status(current_user=applicant_custom, db=db_session)
+    assert custom_status_resp["cooldown_days"] == 14
+    assert custom_status_resp["can_reapply"] is False
+
+    # 3. Verify reapplication allowed after cooldown period expires
+    # Simulate passage of time past eligible_at
+    past_eligible = datetime.now(timezone.utc) - timedelta(days=1)
+    app_custom.reapplication_eligible_at = past_eligible
+    db_session.flush()
+
+    expired_status_resp = get_seller_application_status(current_user=applicant_custom, db=db_session)
+    assert expired_status_resp["can_reapply"] is True
+    assert expired_status_resp["days_remaining"] == 0
+
+    # Reapplication succeeds now that cooldown has passed
+    reapply_res = apply_as_seller(
+        application_data=SellerApplicationCreate(
+            shop_name="Allowed After Cooldown Boutique",
+        ),
+        current_user=applicant_custom,
+        db=db_session,
+    )
+    assert reapply_res["application"]["status"] == "PENDING"
+    assert reapply_res["application"]["shop_name"] == "Allowed After Cooldown Boutique"
+
+
+def test_admin_orders_n_plus_one_optimization(db_session, db_engine, test_users):
+    """Verify ISS-04: list_admin_orders executes bounded batched queries (O(1)) instead of N+1 per order."""
+    admin = test_users["admin"]
+    buyer = test_users["buyer"]
+
+    # Create 2 sellers with distinct shops
+    seller_a = User(email="seller_a_opt@test.com", name="Seller Alpha", role="SELLER")
+    seller_b = User(email="seller_b_opt@test.com", name="Seller Beta", role="SELLER")
+    db_session.add_all([seller_a, seller_b])
+    db_session.flush()
+
+    app_a = SellerApplication(user_id=seller_a.id, shop_name="Alpha Boutique", status="APPROVED")
+    app_b = SellerApplication(user_id=seller_b.id, shop_name="Beta Store", status="APPROVED")
+    db_session.add_all([app_a, app_b])
+    db_session.flush()
+
+    cat = Category(name="Opt Category", slug="opt-category")
+    db_session.add(cat)
+    db_session.flush()
+
+    prod_a = Product(
+        name="Product Alpha",
+        category_id=cat.id,
+        price=Decimal("15.00"),
+        stock_quantity=50,
+        seller_id=seller_a.id,
+        is_active=True,
+        moderation_status="APPROVED",
+    )
+    prod_b = Product(
+        name="Product Beta",
+        category_id=cat.id,
+        price=Decimal("25.00"),
+        stock_quantity=50,
+        seller_id=seller_b.id,
+        is_active=True,
+        moderation_status="APPROVED",
+    )
+    db_session.add_all([prod_a, prod_b])
+    db_session.flush()
+
+    # Create 5 orders with multi-vendor items
+    for i in range(1, 6):
+        order = Order(
+            order_number=f"MH-OPT-{i}",
+            buyer_id=buyer.id,
+            customer_name="Opt Customer",
+            customer_email="opt@customer.com",
+            shipping_address="123 Test St",
+            total_amount=Decimal("65.00"),
+            subtotal=Decimal("65.00"),
+            payment_status="PAID",
+            status="PROCESSING",
+        )
+        db_session.add(order)
+        db_session.flush()
+
+        item_a = OrderItem(
+            order_id=order.id,
+            product_id=prod_a.id,
+            seller_id=seller_a.id,
+            quantity=1,
+            price_at_purchase=Decimal("15.00"),
+            subtotal=Decimal("15.00"),
+            fulfillment_status="PROCESSING",
+        )
+        item_b = OrderItem(
+            order_id=order.id,
+            product_id=prod_b.id,
+            seller_id=seller_b.id,
+            quantity=2,
+            price_at_purchase=Decimal("25.00"),
+            subtotal=Decimal("50.00"),
+            fulfillment_status="PROCESSING",
+        )
+        db_session.add_all([item_a, item_b])
+    db_session.commit()
+
+    # Expire all cached objects to force SQL execution
+    db_session.expire_all()
+
+    query_count = 0
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(db_engine, "before_cursor_execute", count_queries)
+    try:
+        query_count = 0
+        res = list_admin_orders(limit=10, offset=0, current_admin=admin, db=db_session)
+        assert res["total"] >= 5
+        assert len(res["orders"]) >= 5
+        # Pre-optimization executed 16+ queries for 3 orders (25+ for 5 orders).
+        # Post-optimization must strictly execute <= 5 queries total!
+        assert query_count <= 5, f"Expected <= 5 queries, got {query_count}"
+
+        # Verify response integrity
+        for o in res["orders"][:5]:
+            assert len(o.items) == 2
+            store_names = {item.store_name for item in o.items}
+            assert "Alpha Boutique" in store_names
+            assert "Beta Store" in store_names
+            assert len(o.seller_groups) == 2
+    finally:
+        event.remove(db_engine, "before_cursor_execute", count_queries)
+
+
+def test_admin_dashboard_stats_n_plus_one_optimization(db_session, db_engine, test_users):
+    """Verify ISS-05: get_admin_dashboard_stats executes batched queries without loops (50% reduction)."""
+    admin = test_users["admin"]
+    buyer = test_users["buyer"]
+
+    cat = Category(name="Stats Cat", slug="stats-cat")
+    db_session.add(cat)
+    db_session.flush()
+
+    for idx in range(1, 6):
+        seller = User(email=f"stats_seller_{idx}@test.com", name=f"Stats Seller {idx}", role="SELLER")
+        db_session.add(seller)
+        db_session.flush()
+
+        app = SellerApplication(user_id=seller.id, shop_name=f"Stats Shop {idx}", status="APPROVED")
+        db_session.add(app)
+        db_session.flush()
+
+        prod = Product(
+            name=f"Stats Product {idx}",
+            category_id=cat.id,
+            price=Decimal("20.00"),
+            stock_quantity=100,
+            seller_id=seller.id,
+            is_active=True,
+            moderation_status="APPROVED",
+        )
+        db_session.add(prod)
+        db_session.flush()
+
+        order = Order(
+            order_number=f"MH-STAT-{idx}",
+            buyer_id=buyer.id,
+            customer_name="Stats Customer",
+            customer_email="stats@customer.com",
+            shipping_address="456 Analytics Blvd",
+            total_amount=Decimal("40.00"),
+            subtotal=Decimal("40.00"),
+            payment_status="PAID",
+            status="DELIVERED",
+        )
+        db_session.add(order)
+        db_session.flush()
+
+        item = OrderItem(
+            order_id=order.id,
+            product_id=prod.id,
+            seller_id=seller.id,
+            quantity=2,
+            price_at_purchase=Decimal("20.00"),
+            subtotal=Decimal("40.00"),
+            fulfillment_status="DELIVERED",
+        )
+        db_session.add(item)
+    db_session.commit()
+
+    db_session.expire_all()
+
+    query_count = 0
+    def count_queries(conn, cursor, statement, parameters, context, executemany):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(db_engine, "before_cursor_execute", count_queries)
+    try:
+        query_count = 0
+        stats = get_admin_dashboard_stats(current_admin=admin, db=db_session)
+        # Pre-optimization executed 46 queries. Post-optimization executes <= 24 queries (zero queries in loops).
+        assert query_count <= 24, f"Expected <= 24 queries, got {query_count}"
+
+        # Verify mathematical consistency
+        assert stats["overview"]["total_orders"] >= 5
+        assert stats["overview"]["completed_orders"] >= 5
+        assert stats["overview"]["completed_payments"] >= 5
+        assert len(stats["top_products"]) == 5
+        assert len(stats["top_sellers"]) == 5
+        # Verify seller names and shop names were correctly populated from batch
+        for tp in stats["top_products"]:
+            assert "Stats Seller" in tp["seller_name"]
+        for ts in stats["top_sellers"]:
+            assert "Stats Shop" in ts["shop_name"]
+            assert "Stats Seller" in ts["seller_name"]
+    finally:
+        event.remove(db_engine, "before_cursor_execute", count_queries)
+
 
 

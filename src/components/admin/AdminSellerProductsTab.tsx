@@ -53,6 +53,10 @@ export function AdminSellerProductsTab({
   const [error, setError] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState<string>('')
+  const [currentPage, setCurrentPage] = useState<number>(1)
+  const [totalProducts, setTotalProducts] = useState<number>(0)
+  const [totalPages, setTotalPages] = useState<number>(1)
+  const pageSize = 10
 
   // Debounce search input (300ms) to prevent excessive requests
   useEffect(() => {
@@ -67,12 +71,6 @@ export function AdminSellerProductsTab({
   const [moderationFilter, setModerationFilter] = useState<'ALL' | 'APPROVED' | 'SUSPENDED'>('ALL')
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null)
   const [notice, setNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
-
-  // Server-Side Pagination State (10 items per page)
-  const [currentPage, setCurrentPage] = useState<number>(1)
-  const [totalProducts, setTotalProducts] = useState<number>(0)
-  const [totalPages, setTotalPages] = useState<number>(1)
-  const pageSize = 10
 
   // Reset pagination to page 1 whenever search query or filters change
   const [prevFilters, setPrevFilters] = useState({ searchTerm, categoryFilter, statusFilter, moderationFilter, sellerId })

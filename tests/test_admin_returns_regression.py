@@ -14,6 +14,13 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import os
 import sys
+
+# Prevent test discovery and execution from launching real background workers
+os.environ.setdefault("ENABLE_EMBEDDED_SEARCH_WORKER", "false")
+os.environ.setdefault("ENABLE_MEILISEARCH_AUTO_INIT", "false")
+os.environ.setdefault("TESTING", "true")
+os.environ.setdefault("DATABASE_URL", "sqlite:///./test_temp.db")
+
 import uuid
 
 import pytest
@@ -309,7 +316,7 @@ def test_admin_returns_empty_results(admin_returns_data):
     """Verify empty results return valid 200 with total=0 and returns=[] without errors."""
     headers = admin_returns_data["admin_headers"]
 
-    res = client.get("/api/admin/returns?search=nonexistent_query_99999999", headers=headers)
+    res = client.get("/api/admin/returns?search=nonexistent_query_99999999&limit=20", headers=headers)
     assert res.status_code == 200
     data = res.json()
     assert data["total"] == 0

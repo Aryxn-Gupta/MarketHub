@@ -28,6 +28,7 @@ from app.core.dependencies import (
     _get_sellable_product,
     _has_product_variants,
     _get_default_variant,
+    get_seller_reapplication_cooldown_days,
 )
 from app.services.product_service import (
     _sync_parent_stock_from_variants,
@@ -151,18 +152,13 @@ def get_admin_dashboard_stats(
     num_days = (end_d - start_d).days + 1
 
     # 1. Total counts by user role in period
-    total_users = (
-        db.query(func.count(User.id))
-        .filter(User.created_at >= start_dt, User.created_at <= end_dt)
-        .scalar()
-        or 0
-    )
     role_counts = dict(
         db.query(User.role, func.count(User.id))
         .filter(User.created_at >= start_dt, User.created_at <= end_dt)
         .group_by(User.role)
         .all()
     )
+    total_users = sum(role_counts.values())
     total_buyers = role_counts.get("BUYER", 0)
     total_sellers = role_counts.get("SELLER", 0)
     total_admins = role_counts.get("ADMIN", 0)
@@ -183,15 +179,6 @@ def get_admin_dashboard_stats(
     active_sellers = approved_sellers
 
     # 2. Total counts by seller application status in period
-    total_applications = (
-        db.query(func.count(SellerApplication.id))
-        .filter(
-            SellerApplication.created_at >= start_dt,
-            SellerApplication.created_at <= end_dt,
-        )
-        .scalar()
-        or 0
-    )
     status_counts = dict(
         db.query(SellerApplication.status, func.count(SellerApplication.id))
         .filter(
@@ -201,29 +188,48 @@ def get_admin_dashboard_stats(
         .group_by(SellerApplication.status)
         .all()
     )
+    total_applications = sum(status_counts.values())
     pending_applications = status_counts.get("PENDING", 0)
     approved_applications = status_counts.get("APPROVED", 0)
     rejected_applications = status_counts.get("REJECTED", 0)
     draft_applications = status_counts.get("DRAFT", 0)
 
     # 3. Marketplace catalog products (catalog totals)
-    total_products = db.query(func.count(Product.id)).scalar() or 0
-    active_products = (
-        db.query(func.count(Product.id)).filter(Product.is_active == True).scalar() or 0
+    prod_counts = (
+        db.query(
+            func.count(Product.id).label("total"),
+            func.count(case((Product.is_active.is_(True), 1))).label("active"),
+        ).first()
     )
+    total_products = (prod_counts.total if prod_counts else 0) or 0
+    active_products = (prod_counts.active if prod_counts else 0) or 0
     inactive_products = max(0, total_products - active_products)
 
     # 4. Live order and revenue aggregations in period
-    order_period_query = db.query(Order).filter(
-        Order.created_at >= start_dt,
-        Order.created_at <= end_dt,
+    order_aggregations = (
+        db.query(
+            func.count(Order.id).label("total_orders"),
+            func.count(case((Order.status == "CANCELLED", 1))).label("cancelled_orders"),
+            func.count(case((Order.status == "DELIVERED", 1))).label("completed_orders"),
+            func.count(
+                case((Order.status.in_(["PENDING", "PROCESSING", "CONFIRMED", "SHIPPED"]), 1))
+            ).label("pending_orders"),
+            func.count(case((Order.payment_status == "PENDING", 1))).label("pending_payments"),
+            func.count(case((Order.payment_status == "PAID", 1))).label("completed_payments"),
+            func.count(case((Order.payment_status == "FAILED", 1))).label("failed_payments"),
+            func.count(case((Order.payment_status == "REFUNDED", 1))).label("refunded_payments"),
+        )
+        .filter(Order.created_at >= start_dt, Order.created_at <= end_dt)
+        .first()
     )
-    total_orders = order_period_query.count()
-    cancelled_orders = order_period_query.filter(Order.status == "CANCELLED").count()
-    completed_orders = order_period_query.filter(Order.status == "DELIVERED").count()
-    pending_orders = order_period_query.filter(
-        Order.status.in_(["PENDING", "PROCESSING", "CONFIRMED", "SHIPPED"])
-    ).count()
+    total_orders = (order_aggregations.total_orders if order_aggregations else 0) or 0
+    cancelled_orders = (order_aggregations.cancelled_orders if order_aggregations else 0) or 0
+    completed_orders = (order_aggregations.completed_orders if order_aggregations else 0) or 0
+    pending_orders = (order_aggregations.pending_orders if order_aggregations else 0) or 0
+    pending_payments = (order_aggregations.pending_payments if order_aggregations else 0) or 0
+    completed_payments = (order_aggregations.completed_payments if order_aggregations else 0) or 0
+    failed_payments = (order_aggregations.failed_payments if order_aggregations else 0) or 0
+    refunded_payments = (order_aggregations.refunded_payments if order_aggregations else 0) or 0
 
     paid_items_sales = (
         db.query(func.coalesce(func.sum(OrderItem.subtotal), Decimal("0.00")))
@@ -253,11 +259,6 @@ def get_admin_dashboard_stats(
     ) or Decimal("0.00")
 
     gross_sales = max(Decimal("0.00"), paid_items_sales - processed_refunds_in_period)
-
-    pending_payments = order_period_query.filter(Order.payment_status == "PENDING").count()
-    completed_payments = order_period_query.filter(Order.payment_status == "PAID").count()
-    failed_payments = order_period_query.filter(Order.payment_status == "FAILED").count()
-    refunded_payments = order_period_query.filter(Order.payment_status == "REFUNDED").count()
 
     # Returns, refunds and support queries in period
     return_requests_count = (
@@ -506,18 +507,6 @@ def get_admin_dashboard_stats(
         .limit(5)
         .all()
     )
-    top_products = []
-    for p in top_prods_raw:
-        seller = db.query(User).filter(User.id == p.seller_id).first()
-        top_products.append({
-            "product_id": p.product_id,
-            "product_name": p.prod_name,
-            "seller_id": p.seller_id,
-            "seller_name": seller.name if seller else f"Seller #{p.seller_id}",
-            "units_sold": int(p.units_sold or 0),
-            "gross_sales": Decimal(str(p.gross_sales or 0)),
-        })
-
     # 12. Top sellers in period
     top_sellers_raw = (
         db.query(
@@ -538,15 +527,42 @@ def get_admin_dashboard_stats(
         .limit(5)
         .all()
     )
+
+    # Batch-fetch User and SellerApplication details for top products and top sellers to eliminate N+1 queries
+    all_top_seller_ids = {p.seller_id for p in top_prods_raw if p.seller_id is not None}.union(
+        {s.seller_id for s in top_sellers_raw if s.seller_id is not None}
+    )
+    users_by_id: dict[int, User] = {}
+    apps_by_user_id: dict[int, SellerApplication] = {}
+    if all_top_seller_ids:
+        users = db.query(User).filter(User.id.in_(all_top_seller_ids)).all()
+        users_by_id = {u.id: u for u in users}
+
+        apps = (
+            db.query(SellerApplication)
+            .filter(SellerApplication.user_id.in_(all_top_seller_ids))
+            .order_by(SellerApplication.id.desc())
+            .all()
+        )
+        for app in apps:
+            apps_by_user_id.setdefault(app.user_id, app)
+
+    top_products = []
+    for p in top_prods_raw:
+        seller = users_by_id.get(p.seller_id)
+        top_products.append({
+            "product_id": p.product_id,
+            "product_name": p.prod_name,
+            "seller_id": p.seller_id,
+            "seller_name": seller.name if seller else f"Seller #{p.seller_id}",
+            "units_sold": int(p.units_sold or 0),
+            "gross_sales": Decimal(str(p.gross_sales or 0)),
+        })
+
     top_sellers = []
     for s in top_sellers_raw:
-        user = db.query(User).filter(User.id == s.seller_id).first()
-        app = (
-            db.query(SellerApplication)
-            .filter(SellerApplication.user_id == s.seller_id)
-            .order_by(SellerApplication.id.desc())
-            .first()
-        )
+        user = users_by_id.get(s.seller_id)
+        app = apps_by_user_id.get(s.seller_id)
         shop_name = app.shop_name if app and app.shop_name else (user.name if user else f"Shop #{s.seller_id}")
         seller_name = user.name if user else f"Seller #{s.seller_id}"
         top_sellers.append({
@@ -986,8 +1002,9 @@ def review_seller_application(
                 detail="A clear rejection reason (at least 5 characters) is required when rejecting an application.",
             )
         application.rejection_reason = clean_reason
-        # Store next eligible reapplication date: exactly 30 days from review
-        application.reapplication_eligible_at = now_utc + timedelta(days=SELLER_REAPPLICATION_COOLDOWN_DAYS)
+        # Store next eligible reapplication date: configured cooldown days from review
+        cooldown_days = get_seller_reapplication_cooldown_days(db)
+        application.reapplication_eligible_at = now_utc + timedelta(days=cooldown_days)
 
         # Deactivate all active products owned by this seller
         rejected_products = (
@@ -2411,8 +2428,53 @@ def list_admin_orders(
                 query = query.filter(Order.created_at <= e_dt)
 
     total = query.count()
-    orders = query.order_by(Order.created_at.desc()).offset(offset).limit(limit).all()
-    formatted = [format_order_response(o, db) for o in orders]
+    orders = (
+        query.options(
+            selectinload(Order.items).joinedload(OrderItem.product),
+            selectinload(Order.items).joinedload(OrderItem.variant),
+        )
+        .order_by(Order.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    all_items = [item for o in orders for item in o.items]
+    all_item_ids = [item.id for item in all_items]
+    all_seller_ids = {item.seller_id for item in all_items}
+
+    batched_returns: dict[int, ReturnRequest] = {}
+    if all_item_ids:
+        returns = (
+            db.query(ReturnRequest)
+            .options(joinedload(ReturnRequest.pickup))
+            .filter(ReturnRequest.order_item_id.in_(all_item_ids))
+            .order_by(ReturnRequest.id.desc())
+            .all()
+        )
+        for r in returns:
+            batched_returns.setdefault(r.order_item_id, r)
+
+    batched_seller_names: dict[int, str] = {}
+    if all_seller_ids:
+        apps = (
+            db.query(SellerApplication.user_id, SellerApplication.shop_name)
+            .filter(SellerApplication.user_id.in_(all_seller_ids))
+            .all()
+        )
+        for u_id, s_name in apps:
+            if s_name:
+                batched_seller_names[u_id] = s_name
+
+    formatted = [
+        format_order_response(
+            o,
+            db,
+            batched_returns=batched_returns,
+            batched_seller_names=batched_seller_names,
+        )
+        for o in orders
+    ]
     return {"total": total, "orders": formatted}
 
 
@@ -2423,10 +2485,52 @@ def get_admin_order_detail(
     db: Session = Depends(get_db),
 ):
     """Retrieve single customer order details for administrative review (Admin only)."""
-    order = db.query(Order).filter(Order.id == order_id).first()
+    order = (
+        db.query(Order)
+        .options(
+            selectinload(Order.items).joinedload(OrderItem.product),
+            selectinload(Order.items).joinedload(OrderItem.variant),
+        )
+        .filter(Order.id == order_id)
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-    return format_order_response(order, db)
+
+    order_item_ids = [item.id for item in order.items]
+    batched_returns: dict[int, ReturnRequest] = {}
+    if order_item_ids:
+        returns = (
+            db.query(ReturnRequest)
+            .options(joinedload(ReturnRequest.pickup))
+            .filter(
+                ReturnRequest.order_item_id.in_(order_item_ids),
+                ReturnRequest.buyer_id == order.buyer_id,
+            )
+            .order_by(ReturnRequest.id.desc())
+            .all()
+        )
+        for r in returns:
+            batched_returns.setdefault(r.order_item_id, r)
+
+    seller_ids = {item.seller_id for item in order.items}
+    batched_seller_names: dict[int, str] = {}
+    if seller_ids:
+        apps = (
+            db.query(SellerApplication.user_id, SellerApplication.shop_name)
+            .filter(SellerApplication.user_id.in_(seller_ids))
+            .all()
+        )
+        for u_id, s_name in apps:
+            if s_name:
+                batched_seller_names[u_id] = s_name
+
+    return format_order_response(
+        order,
+        db,
+        batched_returns=batched_returns,
+        batched_seller_names=batched_seller_names,
+    )
 
 
 @router.get("/api/admin/categories")

@@ -29,6 +29,7 @@ from app.core.dependencies import (
     _get_sellable_product,
     _has_product_variants,
     _get_default_variant,
+    get_seller_reapplication_cooldown_days,
 )
 from app.services.product_service import (
     _sync_parent_stock_from_variants,
@@ -219,7 +220,8 @@ def register_seller(
                 if review_time:
                     if review_time.tzinfo is None:
                         review_time = review_time.replace(tzinfo=timezone.utc)
-                    eligible_at = review_time + timedelta(days=SELLER_REAPPLICATION_COOLDOWN_DAYS)
+                    cooldown_days = get_seller_reapplication_cooldown_days(db)
+                    eligible_at = review_time + timedelta(days=cooldown_days)
             else:
                 if eligible_at.tzinfo is None:
                     eligible_at = eligible_at.replace(tzinfo=timezone.utc)
@@ -436,7 +438,8 @@ def save_seller_draft(
             if review_time:
                 if review_time.tzinfo is None:
                     review_time = review_time.replace(tzinfo=timezone.utc)
-                eligible_at = review_time + timedelta(days=SELLER_REAPPLICATION_COOLDOWN_DAYS)
+                cooldown_days = get_seller_reapplication_cooldown_days(db)
+                eligible_at = review_time + timedelta(days=cooldown_days)
         else:
             if eligible_at.tzinfo is None:
                 eligible_at = eligible_at.replace(tzinfo=timezone.utc)
@@ -884,7 +887,8 @@ def apply_as_seller(
                 if review_time:
                     if review_time.tzinfo is None:
                         review_time = review_time.replace(tzinfo=timezone.utc)
-                    eligible_at = review_time + timedelta(days=SELLER_REAPPLICATION_COOLDOWN_DAYS)
+                    cooldown_days = get_seller_reapplication_cooldown_days(db)
+                    eligible_at = review_time + timedelta(days=cooldown_days)
             else:
                 if eligible_at.tzinfo is None:
                     eligible_at = eligible_at.replace(tzinfo=timezone.utc)
@@ -1015,6 +1019,7 @@ def get_seller_application_status(
     can_reapply = False
     reapply_available_at = None
     days_remaining = 0
+    cooldown_days = get_seller_reapplication_cooldown_days(db)
 
     if application.status == "REJECTED":
         eligible_at = application.reapplication_eligible_at
@@ -1023,7 +1028,7 @@ def get_seller_application_status(
             if review_time:
                 if review_time.tzinfo is None:
                     review_time = review_time.replace(tzinfo=timezone.utc)
-                eligible_at = review_time + timedelta(days=SELLER_REAPPLICATION_COOLDOWN_DAYS)
+                eligible_at = review_time + timedelta(days=cooldown_days)
         else:
             if eligible_at.tzinfo is None:
                 eligible_at = eligible_at.replace(tzinfo=timezone.utc)
@@ -1056,7 +1061,7 @@ def get_seller_application_status(
         "can_reapply": can_reapply,
         "reapply_available_at": reapply_available_at,
         "days_remaining": days_remaining,
-        "cooldown_days": SELLER_REAPPLICATION_COOLDOWN_DAYS,
+        "cooldown_days": cooldown_days,
         "message": f"Your seller application is {application.status.lower()}",
     }
 

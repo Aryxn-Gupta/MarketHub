@@ -13,10 +13,17 @@ Verifies the 10 mandated workflows:
 10. Verify Admin and Seller cannot access or modify another seller's restricted records (IDOR isolation).
 """
 
-from datetime import datetime, timezone
-from decimal import Decimal
 import os
 import sys
+
+# Prevent test discovery and execution from launching real background workers
+os.environ.setdefault("ENABLE_EMBEDDED_SEARCH_WORKER", "false")
+os.environ.setdefault("ENABLE_MEILISEARCH_AUTO_INIT", "false")
+os.environ.setdefault("TESTING", "true")
+os.environ.setdefault("DATABASE_URL", "sqlite:///./test_temp.db")
+
+from datetime import datetime, timezone
+from decimal import Decimal
 import uuid
 import pytest
 from fastapi.testclient import TestClient
