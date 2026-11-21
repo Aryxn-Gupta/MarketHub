@@ -9,7 +9,6 @@ import { SellerProfitabilityView } from './analytics/SellerProfitabilityView'
 import { SellerDemandInsightsView } from './analytics/SellerDemandInsightsView'
 import { SellerShippingAnalyticsView } from './analytics/SellerShippingAnalyticsView'
 import { SellerCustomerInsightsView } from './analytics/SellerCustomerInsightsView'
-import { SellerReportsExportModal } from './analytics/SellerReportsExportModal'
 
 interface SellerAnalyticsTabProps {
   onNavigateTab?: (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
@@ -73,45 +72,10 @@ function getVisibleLabelIndices(total: number): Set<number> {
   return visible
 }
 
-function formatLocalDateStr(d: Date): string {
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-/**
- * Resolves standard start and end date strings for CSV export matching the current global period.
- */
-function computeDateRange(period: AnalyticsPeriod, customStart?: string, customEnd?: string): { startDate?: string; endDate?: string } {
-  const today = new Date()
-  const todayStr = formatLocalDateStr(today)
-
-  if (period === 'today') {
-    return { startDate: todayStr, endDate: todayStr }
-  } else if (period === '7d') {
-    const start = new Date(today)
-    start.setDate(today.getDate() - 6)
-    return { startDate: formatLocalDateStr(start), endDate: todayStr }
-  } else if (period === '30d') {
-    const start = new Date(today)
-    start.setDate(today.getDate() - 29)
-    return { startDate: formatLocalDateStr(start), endDate: todayStr }
-  } else if (period === '90d') {
-    const start = new Date(today)
-    start.setDate(today.getDate() - 89)
-    return { startDate: formatLocalDateStr(start), endDate: todayStr }
-  } else if (period === 'year') {
-    const start = new Date(today.getFullYear(), 0, 1)
-    return { startDate: formatLocalDateStr(start), endDate: todayStr }
-  } else if (period === 'custom') {
-    return { startDate: customStart || undefined, endDate: customEnd || undefined }
-  }
-  return {}
-}
-
 export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNavigateTab, initialSubTab }) => {
   const [period, setPeriod] = useState<AnalyticsPeriod>('30d')
+  const [customStartDate, setCustomStartDate] = useState<string>('')
+  const [customEndDate, setCustomEndDate] = useState<string>('')
   const [data, setData] = useState<SellerAnalyticsData | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [analyticsSubTab, setAnalyticsSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'>(initialSubTab || 'overview')
@@ -123,7 +87,6 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
       setAnalyticsSubTab(initialSubTab)
     }
   }
-  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false)
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
@@ -131,11 +94,18 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
   const [fetchedOverviewKey, setFetchedOverviewKey] = useState<string>('')
 
   const effectivePeriod = period
-  const effectiveStartDate: string | undefined = undefined
-  const effectiveEndDate: string | undefined = undefined
-  const overviewFetchKey = `${effectivePeriod}_${refreshTrigger}`
+  const effectiveStartDate: string | undefined = period === 'custom' && customStartDate ? customStartDate : undefined
+  const effectiveEndDate: string | undefined = period === 'custom' && customEndDate ? customEndDate : undefined
+  const overviewFetchKey = `${effectivePeriod}_${effectiveStartDate || ''}_${effectiveEndDate || ''}_${refreshTrigger}`
 
   useEffect(() => {
+    if (effectivePeriod === 'custom' && (!effectiveStartDate || !effectiveEndDate)) {
+      Promise.resolve().then(() => {
+        setIsLoading(false)
+      })
+      return
+    }
+
     const currentReqId = ++overviewRequestIdRef.current
     Promise.resolve().then(() => {
       if (currentReqId === overviewRequestIdRef.current) {
@@ -143,7 +113,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
       }
     })
 
-    getSellerAnalytics(effectivePeriod)
+    getSellerAnalytics(effectivePeriod, effectiveStartDate, effectiveEndDate)
       .then((res) => {
         if (currentReqId === overviewRequestIdRef.current) {
           setData(res)
@@ -158,7 +128,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           setIsLoading(false)
         }
       })
-  }, [effectivePeriod, refreshTrigger, overviewFetchKey, showError])
+  }, [effectivePeriod, effectiveStartDate, effectiveEndDate, refreshTrigger, overviewFetchKey, showError])
 
   const handlePeriodChange = (newPeriod: AnalyticsPeriod) => {
     setPeriod(newPeriod)
@@ -168,8 +138,6 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
     setRefreshTrigger((prev) => prev + 1)
     showSuccess('Analytics refreshed with latest store metrics.')
   }
-
-  const dateRange = useMemo(() => computeDateRange(effectivePeriod), [effectivePeriod])
 
   // Visual scaling helpers for Sales Trend
   const salesTrend = useMemo(() => data?.sales_trend || [], [data?.sales_trend])
@@ -220,47 +188,6 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         onClose={clearNotification}
       />
 
-      {/* Header with Title and Actions */}
-      <div className="seller-analytics-header">
-        <div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, color: 'var(--seller-text-primary, #0F172A)' }}>
-            Storefront Analytics &amp; Sales Performance
-          </h2>
-          <p style={{ fontSize: '0.84rem', color: 'var(--seller-text-muted, #64748B)', marginTop: '0.25rem', marginBottom: 0 }}>
-            Real-time revenue, order velocity, and inventory metrics strictly scoped to your store.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="seller-btn-secondary"
-            onClick={handleRefresh}
-            title="Refresh analytics data"
-            disabled={isLoading}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <polyline points="23 4 23 10 17 10" />
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-            </svg>
-            <span>{isLoading ? 'Syncing...' : 'Refresh'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="seller-btn-primary"
-            onClick={() => setIsExportModalOpen(true)}
-            title="Export CSV Reports"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            <span>Export CSV</span>
-          </button>
-        </div>
-      </div>
 
       {/* Analytics Subtab Navigation */}
       <div
@@ -316,6 +243,88 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         </button>
       </div>
 
+      {/* Authoritative Global Timeframe Selector for All Analytics Subtabs */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--seller-text-secondary, #64748B)' }}>
+            Timeframe:
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+            {(
+              [
+                { id: 'today', label: 'Today' },
+                { id: '7d', label: '7 Days' },
+                { id: '30d', label: '30 Days' },
+                { id: '90d', label: '90 Days' },
+                { id: 'year', label: 'This Year' },
+                { id: 'all', label: 'All Time' },
+                { id: 'custom', label: 'Custom' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handlePeriodChange(opt.id)}
+                className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
+                style={{ fontSize: '0.8rem', padding: '0.35rem 0.8rem' }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {period === 'custom' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginLeft: '0.35rem', flexWrap: 'wrap' }}>
+              <input
+                type="date"
+                aria-label="Start Date"
+                value={customStartDate}
+                onChange={(e) => setCustomStartDate(e.target.value)}
+                style={{
+                  fontSize: '0.78rem',
+                  padding: '0.25rem 0.45rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--seller-border, #CBD5E1)',
+                  backgroundColor: '#FFFFFF',
+                  color: '#1E293B',
+                }}
+              />
+              <span style={{ fontSize: '0.78rem', color: '#64748B' }}>to</span>
+              <input
+                type="date"
+                aria-label="End Date"
+                value={customEndDate}
+                onChange={(e) => setCustomEndDate(e.target.value)}
+                style={{
+                  fontSize: '0.78rem',
+                  padding: '0.25rem 0.45rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--seller-border, #CBD5E1)',
+                  backgroundColor: '#FFFFFF',
+                  color: '#1E293B',
+                }}
+              />
+            </div>
+          )}
+        </div>
+        <span style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted, #94A3B8)' }}>
+          {period === 'today'
+            ? 'Showing live metrics for today'
+            : period === '7d'
+              ? 'Showing metrics for past 7 days'
+              : period === '30d'
+                ? 'Showing metrics for past 30 days'
+                : period === '90d'
+                  ? 'Showing metrics for past 90 days'
+                  : period === 'year'
+                    ? 'Showing metrics for this year'
+                    : period === 'all'
+                      ? 'Showing all-time historical metrics'
+                      : customStartDate && customEndDate
+                        ? `Showing metrics from ${customStartDate} to ${customEndDate}`
+                        : 'Select start and end dates'}
+        </span>
+      </div>
+
       <div style={{ display: analyticsSubTab === 'profitability' ? 'block' : 'none' }}>
         <SellerProfitabilityView
           period={effectivePeriod}
@@ -323,7 +332,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           endDate={effectiveEndDate}
           refreshTrigger={refreshTrigger}
           isActive={analyticsSubTab === 'profitability'}
-          onPeriodChange={(newP) => handlePeriodChange(newP as AnalyticsPeriod)}
+          onNavigateTab={onNavigateTab}
         />
       </div>
       <div style={{ display: analyticsSubTab === 'demand' ? 'block' : 'none' }}>
@@ -333,6 +342,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           endDate={effectiveEndDate}
           refreshTrigger={refreshTrigger}
           isActive={analyticsSubTab === 'demand'}
+          onNavigateTab={onNavigateTab}
         />
       </div>
       <div style={{ display: analyticsSubTab === 'shipping' ? 'block' : 'none' }}>
@@ -342,6 +352,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           endDate={effectiveEndDate}
           refreshTrigger={refreshTrigger}
           isActive={analyticsSubTab === 'shipping'}
+          onNavigateTab={onNavigateTab}
         />
       </div>
       <div style={{ display: analyticsSubTab === 'customers' ? 'block' : 'none' }}>
@@ -351,6 +362,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           endDate={effectiveEndDate}
           refreshTrigger={refreshTrigger}
           isActive={analyticsSubTab === 'customers'}
+          onNavigateTab={onNavigateTab}
         />
       </div>
 
@@ -374,37 +386,6 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
           </div>
         ) : (
           <>
-            {/* Overview Timeframe Selector Bar */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--seller-text-secondary, #64748B)' }}>
-                  Timeframe:
-                </span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                  {(
-                    [
-                      { id: 'today', label: 'Today' },
-                      { id: '7d', label: '7 Days' },
-                      { id: '30d', label: '30 Days' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handlePeriodChange(opt.id)}
-                      className={`seller-period-btn ${period === opt.id ? 'is-active' : ''}`}
-                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.8rem' }}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <span style={{ fontSize: '0.78rem', color: 'var(--seller-text-muted, #94A3B8)' }}>
-                {period === 'today' ? 'Showing live metrics for today' : period === '7d' ? 'Showing metrics for past 7 days' : 'Showing metrics for past 30 days'}
-              </span>
-            </div>
-
             {/* Top KPI Cards */}
             <div className="seller-kpi-grid" style={{ marginBottom: '1.25rem' }}>
               {/* Gross Revenue */}
@@ -421,7 +402,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                 <div className="seller-kpi-value" style={{ color: 'var(--status-success-text, #10B981)', fontFamily: 'ui-monospace, monospace' }}>
                   {formatCurrency(grossSales)}
                 </div>
-                <div className="seller-kpi-subtext" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="seller-kpi-subtext" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.25rem' }}>
                   <span>Across {data.total_orders} total orders</span>
                   <span style={{ fontWeight: 600, color: 'var(--seller-text-secondary)' }}>
                     Paid: {formatCurrencyShort(paidRevenue)}
@@ -457,8 +438,15 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
               {/* Total Orders & AOV */}
               <div
                 className="seller-kpi-card"
-                onClick={() => onNavigateTab?.('orders')}
+                onClick={() =>
+                  onNavigateTab?.('orders', {
+                    orderStatus: 'NON_CANCELLED',
+                    startDate: data.period_start ?? effectiveStartDate ?? undefined,
+                    endDate: data.period_end ?? effectiveEndDate ?? undefined,
+                  })
+                }
                 style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
+                title="Click to view contributing orders for this period"
               >
                 <div className="seller-kpi-header">
                   <span className="seller-kpi-label">Orders &amp; AOV</span>
@@ -484,8 +472,9 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
               {/* Catalog & Inventory Units */}
               <div
                 className="seller-kpi-card"
-                onClick={() => onNavigateTab?.('inventory')}
+                onClick={() => onNavigateTab?.('inventory', { stockFilter: 'ALL' })}
                 style={{ cursor: onNavigateTab ? 'pointer' : 'default' }}
+                title="Click to view all inventory"
               >
                 <div className="seller-kpi-header">
                   <span className="seller-kpi-label">Stock &amp; Catalog</span>
@@ -571,8 +560,29 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                           return (
                             <div
                               key={pt.date}
-                              className="seller-chart-bar-group"
-                              onClick={() => onNavigateTab?.('orders')}
+                              className={`seller-chart-bar-group ${pt.orders > 0 ? 'is-clickable' : ''}`}
+                              onClick={() => {
+                                if (pt.orders > 0) {
+                                  onNavigateTab?.('orders', {
+                                    orderStatus: 'NON_CANCELLED',
+                                    startDate: pt.date,
+                                    endDate: pt.date,
+                                  })
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (pt.orders > 0 && (e.key === 'Enter' || e.key === ' ')) {
+                                  e.preventDefault()
+                                  onNavigateTab?.('orders', {
+                                    orderStatus: 'NON_CANCELLED',
+                                    startDate: pt.date,
+                                    endDate: pt.date,
+                                  })
+                                }
+                              }}
+                              role={pt.orders > 0 ? 'button' : undefined}
+                              tabIndex={pt.orders > 0 ? 0 : undefined}
+                              style={{ cursor: pt.orders > 0 ? 'pointer' : 'default' }}
                               title={`${tooltipDate}: ${formatCurrency(pt.sales)} (${pt.orders} orders)`}
                             >
                               <div
@@ -664,12 +674,32 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
 
                           const deliveredCount = pt.delivered ?? pt.delivered_orders ?? 0
                           const inProgressCount = pt.in_progress ?? pt.in_progress_orders ?? 0
-
                           return (
                             <div
                               key={pt.date}
-                              className="seller-chart-bar-group"
-                              onClick={() => onNavigateTab?.('orders')}
+                              className={`seller-chart-bar-group ${pt.orders > 0 ? 'is-clickable' : ''}`}
+                              onClick={() => {
+                                if (pt.orders > 0) {
+                                  onNavigateTab?.('orders', {
+                                    orderStatus: 'ALL',
+                                    startDate: pt.date,
+                                    endDate: pt.date,
+                                  })
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                if (pt.orders > 0 && (e.key === 'Enter' || e.key === ' ')) {
+                                  e.preventDefault()
+                                  onNavigateTab?.('orders', {
+                                    orderStatus: 'ALL',
+                                    startDate: pt.date,
+                                    endDate: pt.date,
+                                  })
+                                }
+                              }}
+                              role={pt.orders > 0 ? 'button' : undefined}
+                              tabIndex={pt.orders > 0 ? 0 : undefined}
+                              style={{ cursor: pt.orders > 0 ? 'pointer' : 'default' }}
                               title={`${tooltipDate}: ${pt.orders} orders (${deliveredCount} delivered)`}
                             >
                               <div
@@ -730,7 +760,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   <button
                     type="button"
                     className="seller-btn-secondary seller-btn-sm"
-                    onClick={() => onNavigateTab?.('orders')}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'ALL' })}
                   >
                     Manage Orders
                   </button>
@@ -741,11 +771,11 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                     role="button"
                     tabIndex={0}
                     style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0.85rem', backgroundColor: 'var(--bg-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer', transition: 'all 0.15s ease' }}
-                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: 'PENDING' })}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        onNavigateTab?.('orders', { orderStatus: 'AWAITING_FULFILLMENT' })
+                        onNavigateTab?.('orders', { orderStatus: 'PENDING' })
                       }
                     }}
                     title="Filter: Pending Dispatch Orders"
@@ -915,7 +945,7 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   <button
                     type="button"
                     className="seller-btn-secondary seller-btn-sm"
-                    onClick={() => onNavigateTab?.('products')}
+                    onClick={() => onNavigateTab?.('products', { productStatus: 'ALL' })}
                   >
                     View Catalog
                   </button>
@@ -949,11 +979,17 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                             : 0
 
                           return (
-                            <tr key={tp.product_id} className="seller-perf-row" style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+                            <tr
+                              key={tp.product_id}
+                              className="seller-perf-row"
+                              style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+                              onClick={() => onNavigateTab?.('orders', { search: tp.name })}
+                              title={`Click to view contributing orders for "${tp.name}"`}
+                            >
                               <td style={{ padding: '0.65rem 0.5rem' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                                   <span className={`seller-perf-rank ${rankClass}`}>
-                                    #{idx + 1}
+                                    {idx + 1}
                                   </span>
                                   {tp.image_url ? (
                                     <img
@@ -1019,12 +1055,6 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
         )}
       </div>
 
-      <SellerReportsExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        initialStartDate={dateRange.startDate}
-        initialEndDate={dateRange.endDate}
-      />
     </div>
   )
 }

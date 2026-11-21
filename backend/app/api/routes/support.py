@@ -150,8 +150,9 @@ def submit_support_query(
         status="OPEN",
     )
     db.add(new_query)
+    db.flush()
     if associated_seller_id:
-        from app.services.seller_service import create_seller_notification
+        from app.services.seller_service import create_seller_notification, log_seller_activity
         create_seller_notification(
             db=db,
             seller_id=associated_seller_id,
@@ -159,6 +160,24 @@ def submit_support_query(
             title="New Customer Inquiry",
             message=f"Question on {prod.name if prod else 'your product'}: {clean_subject}",
             link="/seller/inquiries",
+        )
+        log_seller_activity(
+            db=db,
+            seller_id=associated_seller_id,
+            actor_id=resolved_user_id,
+            category="INQUIRY",
+            action="INQUIRY_RECEIVED",
+            entity_type="SupportQuery",
+            entity_id=new_query.id,
+            entity_name=f"Inquiry #{new_query.id}: {clean_subject[:100]}",
+            new_values={
+                "customer_name": clean_name,
+                "product_id": associated_prod_id,
+                "product_name": prod.name if prod else None,
+                "subject": clean_subject,
+                "message": clean_message[:500],
+                "status": "OPEN",
+            },
         )
     db.commit()
     db.refresh(new_query)

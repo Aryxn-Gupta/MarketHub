@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react'
-import type { CustomerReviewItem } from '../../types/seller'
+import type { CustomerReviewItem, SellerReviewsSummary } from '../../types/seller'
 import { replyToSellerReview } from '../../services/sellerService'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
@@ -8,6 +8,7 @@ import { formatDate } from '../../utils/date'
 interface SellerReviewsTabProps {
   reviews?: CustomerReviewItem[]
   totalReviews?: number
+  summary?: SellerReviewsSummary
   shopName?: string
   isLoading?: boolean
   onReplyReview?: (reviewId: number, response: string) => Promise<boolean>
@@ -17,6 +18,7 @@ interface SellerReviewsTabProps {
 export function SellerReviewsTab({
   reviews = [],
   totalReviews,
+  summary: serverSummary,
   shopName,
   isLoading = false,
   onReplyReview,
@@ -27,7 +29,7 @@ export function SellerReviewsTab({
   const [sortBy, setSortBy] = useState<'NEWEST' | 'HIGHEST' | 'LOWEST'>('NEWEST')
   const [searchTerm, setSearchTerm] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
-  const pageSize = 8
+  const pageSize = 10
 
   const needsResponseCount = useMemo(
     () => reviews.filter((r) => !r.seller_response || !r.seller_response.trim()).length,
@@ -49,8 +51,19 @@ export function SellerReviewsTab({
   const [isSubmittingReply, setIsSubmittingReply] = useState(false)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
-  // Compute metrics from real review data
+  // Compute metrics from server summary across all seller reviews, or fallback to review list
   const summary = useMemo(() => {
+    if (serverSummary && serverSummary.total_reviews !== undefined) {
+      return {
+        average: serverSummary.average_rating,
+        total: serverSummary.total_reviews,
+        distribution: serverSummary.rating_distribution.map((d) => ({
+          stars: d.stars,
+          count: d.count,
+          pct: d.percentage,
+        })),
+      }
+    }
     const total = reviews.length
     if (total === 0) {
       return {
@@ -77,7 +90,7 @@ export function SellerReviewsTab({
     })
 
     return { average, total, distribution }
-  }, [reviews])
+  }, [reviews, serverSummary])
 
   // Filter and sort reviews
   const filteredReviews = useMemo(() => {

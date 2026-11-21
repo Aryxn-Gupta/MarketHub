@@ -12,6 +12,7 @@ from app.models.user import User, SellerApplication
 from app.models.product import Product, Category, ProductVariant
 from app.api.routes.seller import (
     bulk_update_product_prices,
+    bulk_price_update_preview,
     BulkPriceUpdatePayload,
     SellerContext,
 )
@@ -239,3 +240,48 @@ def test_prevent_negative_or_zero_price_rollback(db, seed_data):
     db.refresh(p2)
     assert p1.price == p1_before
     assert p2.price == p2_before
+
+
+def test_bulk_price_preview_full_catalog(db, seed_data):
+    """Verify that bulk_price_update_preview returns the entire catalog scope without mutation."""
+    seller1 = seed_data["seller1"]
+    p1 = db.query(Product).filter(Product.id == seed_data["p1_id"]).first()
+    p2 = db.query(Product).filter(Product.id == seed_data["p2_id"]).first()
+    p1_orig = float(p1.price)
+    p2_orig = float(p2.price)
+
+    # 1. Preview all products for Seller 1
+    res_all = bulk_price_update_preview(
+        BulkPriceUpdatePayload(category_id=None, percentage_change=10.0),
+        seller=seller1,
+        db=db,
+    )
+    assert res_all["total_affected"] == 3
+    assert len(res_all["items"]) == 3
+    assert res_all["has_invalid_price"] is False
+
+    # 2. Preview category filter (Category 301 has 2 products for Seller 1)
+    res_cat = bulk_price_update_preview(
+        BulkPriceUpdatePayload(category_id=301, percentage_change=10.0),
+        seller=seller1,
+        db=db,
+    )
+    assert res_cat["total_affected"] == 2
+    assert {it["id"] for it in res_cat["items"]} == {seed_data["p1_id"], seed_data["p2_id"]}
+
+    # 3. Preview invalid price detection without mutating
+    res_invalid = bulk_price_update_preview(
+        BulkPriceUpdatePayload(category_id=None, fixed_change=-1000.0),
+        seller=seller1,
+        db=db,
+    )
+    assert res_invalid["has_invalid_price"] is True
+    assert res_invalid["invalid_count"] == 3
+    assert res_invalid["items"][0]["is_invalid"] is True
+
+    # 4. Confirm NO prices changed in database
+    db.refresh(p1)
+    db.refresh(p2)
+    assert float(p1.price) == p1_orig
+    assert float(p2.price) == p2_orig
+

@@ -102,7 +102,7 @@ function App() {
   const [isContactSupportModalOpen, setIsContactSupportModalOpen] = useState(false)
 
   // Public Storefront Products State
-  const STOREFRONT_PAGE_SIZE = 16
+  const STOREFRONT_PAGE_SIZE = 10
   const [storefrontProducts, setStorefrontProducts] = useState<PublicProduct[]>([])
   const [totalStorefrontProducts, setTotalStorefrontProducts] = useState<number>(0)
   const [storefrontPage, setStorefrontPage] = useState<number>(1)

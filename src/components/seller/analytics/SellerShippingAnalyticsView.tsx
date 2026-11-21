@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import type { ShippingAnalyticsResponse } from '../../../types/seller'
+import type { ShippingAnalyticsResponse, SellerActiveTab, SellerNavigateOptions } from '../../../types/seller'
 import { getShippingAnalytics } from '../../../services/sellerService'
 
 interface SellerShippingAnalyticsViewProps {
@@ -8,6 +8,7 @@ interface SellerShippingAnalyticsViewProps {
   endDate?: string
   refreshTrigger?: number
   isActive?: boolean
+  onNavigateTab?: (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
 }
 
 export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewProps> = ({
@@ -16,6 +17,7 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
   endDate,
   refreshTrigger = 0,
   isActive = true,
+  onNavigateTab,
 }) => {
   const [data, setData] = useState<ShippingAnalyticsResponse | null>(null)
   const [fetchedKey, setFetchedKey] = useState<string>('')
@@ -85,7 +87,11 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
       {/* KPI Cards */}
       {data && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-          <div style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+          <div
+            style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+            onClick={() => onNavigateTab?.('orders', { orderStatus: 'ALL' })}
+            title="Click to view all store orders"
+          >
             <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--seller-text-muted, #64748B)', textTransform: 'uppercase' }}>
               Total Shipments
             </div>
@@ -97,7 +103,11 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
             </div>
           </div>
 
-          <div style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+          <div
+            style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+            onClick={() => onNavigateTab?.('orders', { orderStatus: 'DELIVERED' })}
+            title="Click to view delivered orders"
+          >
             <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--status-success-text, #059669)', textTransform: 'uppercase' }}>
               Delivery Success Rate
             </div>
@@ -121,7 +131,11 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
             </div>
           </div>
 
-          <div style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+          <div
+            style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+            onClick={() => onNavigateTab?.('orders', { orderStatus: 'CANCELLED' })}
+            title="Click to view cancelled orders"
+          >
             <div style={{ fontSize: '0.75rem', fontWeight: 600, color: data.cancellation_rate > 5 ? 'var(--status-danger-text, #DC2626)' : 'var(--seller-text-muted, #64748B)', textTransform: 'uppercase' }}>
               Cancellation Rate
             </div>
@@ -147,7 +161,12 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
               {Object.entries(data.status_breakdown).map(([status, count]) => {
                 const pct = data.total_packages > 0 ? Math.round((count / data.total_packages) * 100) : 0
                 return (
-                  <div key={status}>
+                  <div
+                    key={status}
+                    style={{ cursor: 'pointer', padding: '0.2rem 0' }}
+                    onClick={() => onNavigateTab?.('orders', { orderStatus: status })}
+                    title={`Click to filter orders by ${status.replace('_', ' ')}`}
+                  >
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', marginBottom: '0.25rem' }}>
                       <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>
                         {status.replace('_', ' ')}
@@ -190,7 +209,12 @@ export const SellerShippingAnalyticsView: React.FC<SellerShippingAnalyticsViewPr
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 {data.top_regions.map((reg) => (
-                  <div key={reg.state} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
+                  <div
+                    key={reg.state}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', cursor: 'pointer', padding: '0.2rem 0' }}
+                    onClick={() => onNavigateTab?.('orders', { search: reg.state })}
+                    title={`Click to view orders from ${reg.state}`}
+                  >
                     <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
                       📍 {reg.state}
                     </span>

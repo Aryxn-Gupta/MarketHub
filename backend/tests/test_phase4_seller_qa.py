@@ -49,9 +49,6 @@ from app.api.routes.seller import (
     create_seller_coupon,
     list_seller_coupons,
     toggle_seller_coupon_active,
-    export_seller_orders_csv,
-    export_seller_inventory_csv,
-    export_seller_sales_csv,
     get_seller_audit_logs,
 )
 from app.api.routes.checkout import validate_and_apply_coupon
@@ -409,6 +406,28 @@ def test_seller_notification_flow(db, setup_test_data):
     assert len(res_beta.items) == 0
     assert res_beta.unread_count == 0
 
+    # 7. Test limit=30 support for notification center dropdown (prevent 422 Unprocessable Content)
+    res_limit_30 = get_seller_notifications(
+        category=None,
+        unread_only=False,
+        page=1,
+        limit=30,
+        seller=ctx_alpha,
+        db=db,
+    )
+    assert res_limit_30.limit == 30
+    assert len(res_limit_30.items) >= 2
+
+    # 8. Ensure FastAPI Query metadata permits limit up to at least 50
+    from app.api.routes.seller import router as seller_router
+    notif_route = next(r for r in seller_router.routes if r.path == "/api/seller/notifications")
+    limit_param = next(p for p in notif_route.dependant.query_params if p.name == "limit")
+    max_limit = None
+    for meta in limit_param.field_info.metadata:
+        if hasattr(meta, "le"):
+            max_limit = meta.le
+    assert max_limit is not None and max_limit >= 30, f"Notification limit max bound must be >= 30, got {max_limit}"
+
 
 # ==========================================
 # 2. INVENTORY FORECASTING TESTS
@@ -598,45 +617,6 @@ def test_seller_coupon_crud_and_checkout_isolation(db, setup_test_data):
 # 8. CSV REPORTS & STREAMING EXPORTS TESTS
 # ==========================================
 
-def _read_streaming_response(res) -> str:
-    """Safely consume Starlette StreamingResponse stream in test environment."""
-    if hasattr(res, "body_iterator"):
-        bi = res.body_iterator
-        if hasattr(bi, "ag_frame") and "iterator" in bi.ag_frame.f_locals:
-            chunks = list(bi.ag_frame.f_locals["iterator"])
-            return "".join([c if isinstance(c, str) else c.decode("utf-8") for c in chunks])
-        try:
-            return "".join([chunk if isinstance(chunk, str) else chunk.decode("utf-8") for chunk in bi])
-        except TypeError:
-            pass
-    return ""
-
-
-def test_seller_csv_reports_export(db, setup_test_data):
-    """Test CSV generation and streaming for orders, inventory, and sales."""
-    ctx_alpha = setup_test_data["ctx_alpha"]
-
-    # 1. Orders CSV Export
-    res_orders = export_seller_orders_csv(start_date=None, end_date=None, status_filter=None, seller=ctx_alpha, db=db)
-    orders_csv = _read_streaming_response(res_orders)
-    assert "Order Number,Order Date,Customer Name" in orders_csv
-    assert "Indiranagar" in orders_csv or "Bangalore" in orders_csv
-    assert "WNC-HEADPHONES-01" in orders_csv
-
-    # 2. Inventory CSV Export
-    res_inv = export_seller_inventory_csv(seller=ctx_alpha, db=db)
-    inv_csv = _read_streaming_response(res_inv)
-    assert "Product ID,SKU,Product Name,Category,Current Stock,Selling Price (INR),Cost Price (INR)" in inv_csv
-    assert "WNC-HEADPHONES-01" in inv_csv
-    assert "3000.0" in inv_csv  # cost price present
-    assert "DESK-LAMP-02" in inv_csv
-
-    # 3. Sales CSV Export
-    res_sales = export_seller_sales_csv(start_date=None, end_date=None, seller=ctx_alpha, db=db)
-    sales_csv = _read_streaming_response(res_sales)
-    assert "Date,Orders Count,Units Sold,Gross Sales (INR)" in sales_csv
-
-
 # ==========================================
 # 9. SELLER AUDIT HISTORY TESTS
 # ==========================================
@@ -656,6 +636,17 @@ def test_seller_audit_logs(db, setup_test_data):
         entity_id=prod_a.id,
         entity_name="Wireless Noise-Cancelling Headphones",
         new_values={"cost_price": 3000.0},
+    )
+    log_seller_activity(
+        db=db,
+        seller_id=ctx_alpha.seller_id,
+        actor_id=ctx_alpha.user.id,
+        category="INVENTORY",
+        action="ADJUST_STOCK",
+        entity_type="PRODUCT",
+        entity_id=prod_a.id,
+        entity_name="Wireless Noise-Cancelling Headphones",
+        new_values={"stock_quantity": 40},
     )
     log_seller_activity(
         db=db,
@@ -681,6 +672,7 @@ def test_seller_audit_logs(db, setup_test_data):
     )
     assert data.total >= 2
     assert len(data.items) >= 2
+    assert all(item.category != "DISCOUNT" for item in data.items)
 
     # Filter by category PRODUCT
     data_prod = get_seller_audit_logs(

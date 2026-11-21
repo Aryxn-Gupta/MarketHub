@@ -1111,9 +1111,17 @@ def get_seller_overview_stats(
         func.upper(func.coalesce(Order.status, "")) != "CANCELLED",
     )
 
+    today_k = get_kolkata_today()
+    first_of_month_k = date(today_k.year, today_k.month, 1)
+    mtd_start_dt, _ = get_period_datetime_bounds(first_of_month_k, None)
+    is_mtd_item = and_(
+        is_valid_item,
+        Order.created_at >= mtd_start_dt if mtd_start_dt is not None else True,
+    )
+
     order_stats = (
         db.query(
-            func.count(func.distinct(Order.id)).label("total_orders"),
+            func.count(OrderItem.id).label("total_orders"),
             func.count(case((func.upper(func.coalesce(OrderItem.fulfillment_status, "")) == "PENDING", OrderItem.id))).label("new_orders"),
             func.count(case((func.upper(func.coalesce(OrderItem.fulfillment_status, "")) == "PROCESSING", OrderItem.id))).label("processing_orders"),
             func.count(case((func.upper(func.coalesce(OrderItem.fulfillment_status, "")) == "READY_TO_SHIP", OrderItem.id))).label("ready_to_ship_orders"),
@@ -1122,6 +1130,8 @@ def get_seller_overview_stats(
             func.count(case((func.upper(func.coalesce(OrderItem.fulfillment_status, "")) == "CANCELLED", OrderItem.id))).label("cancelled_orders"),
             func.coalesce(func.sum(case((is_valid_item, item_amount))), Decimal("0.00")).label("gross_sales"),
             func.coalesce(func.sum(case((and_(is_valid_item, Order.payment_status == "PAID"), item_amount))), Decimal("0.00")).label("paid_revenue"),
+            func.coalesce(func.sum(case((is_mtd_item, item_amount))), Decimal("0.00")).label("gross_sales_mtd"),
+            func.coalesce(func.sum(case((and_(is_mtd_item, Order.payment_status == "PAID"), item_amount))), Decimal("0.00")).label("paid_revenue_mtd"),
         )
         .select_from(OrderItem)
         .join(Order, OrderItem.order_id == Order.id)
@@ -1137,8 +1147,12 @@ def get_seller_overview_stats(
     shipped_orders = order_stats.shipped_orders if order_stats and order_stats.shipped_orders is not None else 0
     completed_orders = order_stats.completed_orders if order_stats and order_stats.completed_orders is not None else 0
     cancelled_orders = order_stats.cancelled_orders if order_stats and order_stats.cancelled_orders is not None else 0
-    gross_sales = order_stats.gross_sales if order_stats and order_stats.gross_sales is not None else Decimal("0.00")
-    paid_revenue = order_stats.paid_revenue if order_stats and order_stats.paid_revenue is not None else Decimal("0.00")
+    gross_sales_all_time = order_stats.gross_sales if order_stats and order_stats.gross_sales is not None else Decimal("0.00")
+    paid_revenue_all_time = order_stats.paid_revenue if order_stats and order_stats.paid_revenue is not None else Decimal("0.00")
+    gross_sales_mtd = order_stats.gross_sales_mtd if order_stats and order_stats.gross_sales_mtd is not None else Decimal("0.00")
+    paid_revenue_mtd = order_stats.paid_revenue_mtd if order_stats and order_stats.paid_revenue_mtd is not None else Decimal("0.00")
+    gross_sales = gross_sales_mtd
+    paid_revenue = paid_revenue_mtd
 
     # 4. Returns & Refunds
     pending_returns = db.query(func.count(ReturnRequest.id)).filter(ReturnRequest.seller_id == s_id, ReturnRequest.status == "PENDING").scalar() or 0
@@ -1228,9 +1242,13 @@ def get_seller_overview_stats(
         total_orders=total_orders,
         pending_returns=pending_returns,
         pending_refunds=pending_refunds,
-        total_sales=gross_sales,
-        gross_sales=gross_sales,
-        paid_revenue=paid_revenue,
+        total_sales=gross_sales_mtd,
+        gross_sales=gross_sales_mtd,
+        gross_sales_mtd=gross_sales_mtd,
+        gross_sales_all_time=gross_sales_all_time,
+        paid_revenue=paid_revenue_mtd,
+        paid_revenue_mtd=paid_revenue_mtd,
+        paid_revenue_all_time=paid_revenue_all_time,
         refunds_amount=refunds_amount,
         net_earnings=net_earnings,
         recent_orders=recent_orders_list,
@@ -1304,12 +1322,14 @@ def list_seller_products(
     category_id: int | None = Query(None, description="Filter by category ID"),
     is_active: bool | None = Query(None, description="Filter by active status"),
     search: str | None = Query(None, description="Search by product name or SKU"),
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """List products belonging exclusively to the authenticated seller's boutique."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(Product, Category.name.label("category_name"))
         .join(Category, Product.category_id == Category.id)
@@ -1570,6 +1590,16 @@ def update_seller_product(
             detail="Product not found or does not belong to your shop",
         )
 
+    prev_snapshot = {
+        "name": prod.name,
+        "price": float(prod.price),
+        "cost_price": float(prod.cost_price) if prod.cost_price is not None else None,
+        "stock": prod.stock_quantity,
+        "is_active": prod.is_active,
+        "category_id": prod.category_id,
+        "sku": prod.sku,
+    }
+
     if update_data.category_id is not None:
         cat = db.query(Category).filter(Category.id == update_data.category_id).first()
         if not cat:
@@ -1616,12 +1646,14 @@ def update_seller_product(
     if update_data.cost_price is not None:
         prod.cost_price = update_data.cost_price
 
-    if update_data.stock_quantity is not None:
-        if _has_product_variants(db, prod.id):
+    if _has_product_variants(db, prod.id, active_only=False):
+        if update_data.stock_quantity is not None and update_data.stock_quantity != prod.stock_quantity:
             raise HTTPException(
                 status_code=409,
                 detail="This product uses variant inventory; adjust stock on its variants instead",
             )
+        _sync_parent_stock_from_variants(db, prod)
+    elif update_data.stock_quantity is not None:
         if update_data.stock_quantity < 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1642,6 +1674,16 @@ def update_seller_product(
             )
             db.add(log_adj)
 
+    new_snapshot = {
+        "name": prod.name,
+        "price": float(prod.price),
+        "cost_price": float(prod.cost_price) if prod.cost_price is not None else None,
+        "stock": prod.stock_quantity,
+        "is_active": prod.is_active,
+        "category_id": prod.category_id,
+        "sku": prod.sku,
+    }
+
     log_seller_activity(
         db=db,
         seller_id=seller.seller_id,
@@ -1651,7 +1693,8 @@ def update_seller_product(
         entity_type="Product",
         entity_id=prod.id,
         entity_name=prod.name,
-        new_values={"price": float(prod.price), "stock": prod.stock_quantity, "is_active": prod.is_active},
+        previous_values=prev_snapshot,
+        new_values=new_snapshot,
     )
 
     # Enqueue transactional outbox job before commit
@@ -1747,6 +1790,7 @@ def delete_seller_product(
             entity_type="Product",
             entity_id=prod.id,
             entity_name=prod.name,
+            previous_values={"is_active": True},
             new_values={"is_active": False, "reason": "Deactivated due to existing order history"},
         )
         db.commit()
@@ -1793,6 +1837,81 @@ class BulkPriceUpdatePayload(BaseModel):
     category_id: int | None = None
     percentage_change: float | None = None
     fixed_change: float | None = None
+
+
+@router.post("/api/seller/products/bulk-price-preview")
+def bulk_price_update_preview(
+    payload: BulkPriceUpdatePayload,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Preview all products and variants affected by bulk price update across full seller catalog."""
+    query = (
+        db.query(Product, Category.name.label("category_name"))
+        .outerjoin(Category, Product.category_id == Category.id)
+        .filter(Product.seller_id == seller.seller_id)
+    )
+    if payload.category_id is not None:
+        query = query.filter(Product.category_id == payload.category_id)
+
+    products = query.order_by(Product.name.asc()).all()
+
+    items = []
+    has_invalid_price = False
+    invalid_count = 0
+
+    pct = payload.percentage_change
+    fix = payload.fixed_change
+    has_change = (pct is not None and pct != 0) or (fix is not None and fix != 0)
+
+    for prod, cat_name in products:
+        current_price = float(prod.price)
+        if pct is not None and pct != 0:
+            new_price = round(current_price * (1 + pct / 100.0), 2)
+        elif fix is not None and fix != 0:
+            new_price = round(current_price + fix, 2)
+        else:
+            new_price = current_price
+
+        diff = round(new_price - current_price, 2) if has_change else 0.0
+        is_invalid = bool(has_change and new_price <= 0)
+
+        variants = db.query(ProductVariant).filter(ProductVariant.product_id == prod.id).all()
+        for var in variants:
+            if var.price is not None and has_change:
+                v_curr = float(var.price)
+                if pct is not None and pct != 0:
+                    v_new = round(v_curr * (1 + pct / 100.0), 2)
+                else:
+                    v_new = round(v_curr + fix, 2)
+                if v_new <= 0:
+                    is_invalid = True
+                    break
+
+        if is_invalid:
+            has_invalid_price = True
+            invalid_count += 1
+
+        items.append({
+            "id": prod.id,
+            "name": prod.name,
+            "sku": prod.sku,
+            "image_url": prod.image_url,
+            "category_name": cat_name or "",
+            "category_id": prod.category_id,
+            "current_price": current_price,
+            "new_price": new_price,
+            "diff": diff,
+            "is_invalid": is_invalid,
+            "variants_count": len(variants),
+        })
+
+    return {
+        "total_affected": len(items),
+        "items": items,
+        "has_invalid_price": has_invalid_price,
+        "invalid_count": invalid_count,
+    }
 
 
 @router.post("/api/seller/products/bulk-price-update")
@@ -1898,13 +2017,16 @@ def bulk_update_product_prices(
 @router.get("/api/seller/inventory")
 def list_seller_inventory(
     page: int = Query(1, ge=1, description="1-based page number"),
-    limit: int = Query(20, ge=1, le=100, description="Inventory items per page (max 100)"),
+    limit: int = Query(10, ge=1, le=10, description="Inventory items per page (fixed at 10)"),
     search: str | None = Query(None, description="Search product name or SKU"),
     stock_status: str | None = Query(None, description="ALL, LOW_STOCK, or OUT_OF_STOCK"),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve a filtered page of inventory belonging to the authenticated seller."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    page = max(page, 1) if isinstance(page, int) else 1
+    offset = (page - 1) * limit
     query = (
         db.query(Product, Category.name.label("category_name"))
         .join(Category, Product.category_id == Category.id)
@@ -2068,12 +2190,13 @@ def adjust_inventory_stock(
 
 @router.get("/api/seller/inventory/adjustments", response_model=list[InventoryAdjustmentResponse])
 def get_inventory_adjustments(
-    limit: int = Query(50, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve audit trail of past stock adjustments for the seller's catalog."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     rows = (
         db.query(InventoryAdjustment, Product.name.label("product_name"))
         .join(Product, InventoryAdjustment.product_id == Product.id)
@@ -2106,16 +2229,21 @@ def list_seller_orders(
     status: str | None = Query(None, description="Filter by fulfillment status"),
     payment_status: str | None = Query(None, description="Filter by payment status"),
     search: str | None = Query(None, description="Search by customer name, email, or product"),
-    limit: int = Query(50, ge=1, le=100),
+    start_date: str | None = Query(None, description="Filter orders created on or after date (YYYY-MM-DD)"),
+    end_date: str | None = Query(None, description="Filter orders created on or before date (YYYY-MM-DD)"),
+    order_date: str | None = Query(None, description="Filter orders created on a specific date (YYYY-MM-DD)"),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve orders containing line items belonging to the authenticated seller."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(OrderItem, Order, Product)
         .join(Order, OrderItem.order_id == Order.id)
-        .join(Product, OrderItem.product_id == Product.id)
+        .outerjoin(Product, OrderItem.product_id == Product.id)
         .filter(OrderItem.seller_id == seller.seller_id)
     )
 
@@ -2123,6 +2251,11 @@ def list_seller_orders(
         normalized = status.upper().strip()
         if normalized in ("AWAITING_FULFILLMENT", "UNFULFILLED", "ACTION_REQUIRED"):
             query = query.filter(OrderItem.fulfillment_status.in_(["PENDING", "PROCESSING", "READY_TO_SHIP"]))
+        elif normalized == "NON_CANCELLED":
+            query = query.filter(
+                func.coalesce(OrderItem.fulfillment_status, "").notin_(["CANCELLED", "cancelled"]),
+                func.coalesce(Order.status, "").notin_(["CANCELLED", "cancelled"])
+            )
         elif "," in normalized:
             statuses = [s.strip() for s in normalized.split(",") if s.strip()]
             query = query.filter(OrderItem.fulfillment_status.in_(statuses))
@@ -2132,6 +2265,23 @@ def list_seller_orders(
     if isinstance(payment_status, str) and payment_status.upper() != "ALL":
         query = query.filter(Order.payment_status == payment_status.upper().strip())
 
+    effective_start = order_date if isinstance(order_date, str) and order_date.strip() else (start_date if isinstance(start_date, str) and start_date.strip() else None)
+    effective_end = order_date if isinstance(order_date, str) and order_date.strip() else (end_date if isinstance(end_date, str) and end_date.strip() else None)
+
+    if isinstance(effective_start, str) and effective_start.strip():
+        s_d = _parse_date_input(effective_start)
+        if s_d is not None:
+            s_dt, _ = get_period_datetime_bounds(s_d, s_d)
+            if s_dt is not None:
+                query = query.filter(Order.created_at >= s_dt)
+
+    if isinstance(effective_end, str) and effective_end.strip():
+        e_d = _parse_date_input(effective_end)
+        if e_d is not None:
+            _, e_dt = get_period_datetime_bounds(e_d, e_d)
+            if e_dt is not None:
+                query = query.filter(Order.created_at <= e_dt)
+
     if isinstance(search, str) and search.strip():
         search_clause = build_search_clause(
             search,
@@ -2140,6 +2290,8 @@ def list_seller_orders(
             text_cols=[
                 Order.customer_name,
                 Order.customer_email,
+                Order.shipping_city,
+                Order.shipping_state,
                 Product.name,
                 OrderItem.carrier_name,
             ],
@@ -2157,9 +2309,10 @@ def list_seller_orders(
         {
             "id": item.id,
             "order_id": order.id,
-            "product_id": product.id,
-            "product_name": product.name,
-            "product_image": product.image_url,
+            "order_number": order.order_number,
+            "product_id": product.id if product else item.product_id,
+            "product_name": product.name if product else (item.product_name_snapshot or "Unknown Product"),
+            "product_image": product.image_url if product else None,
             "quantity": item.quantity,
             "price_at_purchase": float(round(item.price_at_purchase, 2)) if item.price_at_purchase is not None else 0.0,
             "total_item_price": float(round(Decimal(str(item.quantity)) * Decimal(str(item.price_at_purchase)), 2)) if item.price_at_purchase is not None else 0.0,
@@ -2169,6 +2322,8 @@ def list_seller_orders(
             "customer_name": order.customer_name,
             "customer_email": order.customer_email,
             "shipping_address": order.shipping_address,
+            "shipping_city": order.shipping_city,
+            "shipping_state": order.shipping_state,
             "payment_status": order.payment_status,
             "updated_at": item.updated_at.isoformat() if item.updated_at else None,
         }
@@ -2407,12 +2562,14 @@ def update_order_fulfillment(
 def list_seller_returns(
     status: str | None = Query(None, description="Status filter: ALL, PENDING, ACCEPTED, REJECTED, COMPLETED"),
     request_type: str | None = Query(None, description="RETURN, EXCHANGE, or REPLACEMENT"),
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve the seller's return, exchange, and replacement requests."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(ReturnRequest, OrderItem, Product, User)
         .join(OrderItem, ReturnRequest.order_item_id == OrderItem.id)
@@ -2422,9 +2579,9 @@ def list_seller_returns(
         .filter(ReturnRequest.seller_id == seller.seller_id)
     )
 
-    if status and status.upper() != "ALL":
+    if isinstance(status, str) and status.upper() != "ALL":
         query = query.filter(ReturnRequest.status == status.upper())
-    if request_type and request_type.upper() != "ALL":
+    if isinstance(request_type, str) and request_type.upper() != "ALL":
         if request_type.upper() not in ("RETURN", "EXCHANGE", "REPLACEMENT"):
             raise HTTPException(status_code=422, detail="Unsupported request type")
         query = query.filter(ReturnRequest.request_type == request_type.upper())
@@ -2474,6 +2631,7 @@ def review_return_request(
     order = db.query(Order).filter(Order.id == item.order_id).first()
     buyer = db.query(User).filter(User.id == ret.buyer_id).first()
     product = db.query(Product).filter(Product.id == item.product_id).first()
+    prev_status = ret.status
 
     try:
         if decision.status == "ACCEPTED":
@@ -2627,6 +2785,22 @@ def schedule_return_pickup(
         f"Manual pickup scheduled for {scheduled_at.isoformat()}.",
         seller.seller_id,
     )
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="RETURN",
+        action="SCHEDULE_RETURN_PICKUP",
+        entity_type="ReturnRequest",
+        entity_id=ret.id,
+        entity_name=f"Return #{ret.id}",
+        new_values={
+            "pickup_status": pickup.status,
+            "scheduled_at": pickup.scheduled_at.isoformat() if pickup.scheduled_at else None,
+            "courier_name": pickup.courier_name,
+            "tracking_number": pickup.tracking_number,
+        },
+    )
     db.commit()
     db.refresh(ret)
     return _serialize_return(db, ret)
@@ -2675,6 +2849,7 @@ def update_return_pickup_status(
         _change_replacement_stock(db, ret, item, ret.quantity)
         ret.inventory_reserved = False
 
+    prev_pickup_status = pickup.status
     pickup.status = payload.status
     if payload.courier_name is not None:
         pickup.courier_name = payload.courier_name.strip()
@@ -2701,6 +2876,24 @@ def update_return_pickup_status(
         description,
         seller.seller_id,
         location=payload.location,
+    )
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="RETURN",
+        action="UPDATE_PICKUP_STATUS",
+        entity_type="ReturnRequest",
+        entity_id=ret.id,
+        entity_name=f"Return #{ret.id}",
+        previous_values={"pickup_status": prev_pickup_status},
+        new_values={
+            "pickup_status": pickup.status,
+            "return_status": ret.status,
+            "courier_name": pickup.courier_name,
+            "tracking_number": pickup.tracking_number,
+            "failure_reason": pickup.failure_reason,
+        },
     )
     db.commit()
     db.refresh(ret)
@@ -2775,6 +2968,7 @@ def inspect_returned_item(
     order = db.query(Order).filter(Order.id == item.order_id).first()
     buyer = db.query(User).filter(User.id == ret.buyer_id).first()
     product = db.query(Product).filter(Product.id == item.product_id).first()
+    prev_status = ret.status
 
     try:
         ret.status = "INSPECTION"
@@ -2823,6 +3017,22 @@ def inspect_returned_item(
             ret.status = "REJECTED"
             ret.seller_notes = f"Inspection failed: {payload.notes.strip()}"
             _record_return_event(db, ret, "INSPECTION_FAILED", payload.notes.strip(), seller.seller_id)
+        log_seller_activity(
+            db=db,
+            seller_id=seller.seller_id,
+            actor_id=seller.user.id,
+            category="RETURN",
+            action="INSPECT_RETURN",
+            entity_type="ReturnRequest",
+            entity_id=ret.id,
+            entity_name=f"Return #{ret.id}",
+            previous_values={"status": prev_status},
+            new_values={
+                "status": ret.status,
+                "passed": bool(payload.passed),
+                "notes": payload.notes.strip(),
+            },
+        )
         db.commit()
         db.refresh(ret)
 
@@ -2889,6 +3099,21 @@ def dispatch_replacement(
         f"Replacement shipped via {ret.replacement_carrier_name}, tracking {ret.replacement_tracking_number}.",
         seller.seller_id,
     )
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="RETURN",
+        action="DISPATCH_REPLACEMENT",
+        entity_type="ReturnRequest",
+        entity_id=ret.id,
+        entity_name=f"Return #{ret.id}",
+        new_values={
+            "carrier_name": ret.replacement_carrier_name,
+            "tracking_number": ret.replacement_tracking_number,
+            "dispatched_at": ret.replacement_dispatched_at.isoformat() if ret.replacement_dispatched_at else None,
+        },
+    )
     db.commit()
     db.refresh(ret)
     return _serialize_return(db, ret)
@@ -2897,12 +3122,14 @@ def dispatch_replacement(
 @router.get("/api/seller/refunds")
 def list_seller_refunds(
     status: str | None = Query(None, description="Status filter: ALL, REQUESTED, APPROVED, PROCESSED, REJECTED"),
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve refund requests linked to the seller's sales."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(RefundRequest, OrderItem, Product, User)
         .join(OrderItem, RefundRequest.order_item_id == OrderItem.id)
@@ -2963,8 +3190,22 @@ def review_refund_request(
             detail="Merchants cannot authorize, approve, reject, or disburse financial refunds. Financial refund review and disbursement is strictly reserved for Platform Administrators. Sellers may only submit return inspection recommendations.",
         )
 
+    prev_notes = ref.notes
     if decision.notes is not None:
         ref.notes = decision.notes.strip()
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="RETURN",
+        action="UPDATE_REFUND_NOTES",
+        entity_type="RefundRequest",
+        entity_id=ref.id,
+        entity_name=f"Refund #{ref.id}",
+        previous_values={"notes": prev_notes},
+        new_values={"notes": ref.notes},
+    )
 
     db.commit()
     db.refresh(ref)
@@ -3030,7 +3271,7 @@ def update_seller_profile(
         db=db,
         seller_id=seller.seller_id,
         actor_id=seller.user.id,
-        category="SETTINGS",
+        category="PROFILE",
         action="UPDATE_PROFILE",
         entity_type="SellerApplication",
         entity_id=seller.application.id,
@@ -3050,12 +3291,14 @@ def update_seller_profile(
 def get_seller_reviews(
     rating: int | None = Query(None, ge=1, le=5),
     search: str | None = Query(None),
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve all customer reviews for products published by this merchant with pagination."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(
             ProductReview,
@@ -3106,7 +3349,41 @@ def get_seller_reviews(
             "seller_response_at": r.seller_response_at.isoformat() if r.seller_response_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None,
         })
-    return {"total": total, "reviews": result}
+
+    # Overall review statistics across ALL products for this seller (independent of page/rating filter)
+    overall_stats = (
+        db.query(
+            func.count(ProductReview.id).label("total_reviews"),
+            func.coalesce(func.avg(ProductReview.rating), 0.0).label("average_rating"),
+            func.count(case((ProductReview.rating == 5, ProductReview.id))).label("stars_5"),
+            func.count(case((ProductReview.rating == 4, ProductReview.id))).label("stars_4"),
+            func.count(case((ProductReview.rating == 3, ProductReview.id))).label("stars_3"),
+            func.count(case((ProductReview.rating == 2, ProductReview.id))).label("stars_2"),
+            func.count(case((ProductReview.rating == 1, ProductReview.id))).label("stars_1"),
+        )
+        .join(Product, Product.id == ProductReview.product_id)
+        .filter(Product.seller_id == seller.seller_id)
+        .first()
+    )
+
+    tot_rev = overall_stats.total_reviews if overall_stats else 0
+    avg_rat = float(round(overall_stats.average_rating, 1)) if overall_stats and overall_stats.average_rating else 0.0
+    dist = [
+        {
+            "stars": s,
+            "count": int(getattr(overall_stats, f"stars_{s}", 0) or 0) if overall_stats else 0,
+            "percentage": int(round(((getattr(overall_stats, f"stars_{s}", 0) or 0) / tot_rev * 100))) if tot_rev > 0 else 0,
+        }
+        for s in [5, 4, 3, 2, 1]
+    ]
+
+    summary_data = {
+        "average_rating": avg_rat,
+        "total_reviews": tot_rev,
+        "rating_distribution": dist,
+    }
+
+    return {"total": total, "reviews": result, "summary": summary_data}
 
 
 @router.post("/api/seller/reviews/{review_id}/reply")
@@ -3133,8 +3410,24 @@ def reply_to_seller_review(
             detail="You are not authorized to respond to reviews for other merchants' listings",
         )
 
+    had_previous = bool(review.seller_response)
+    prev_response = review.seller_response
     review.seller_response = payload.response.strip()
     review.seller_response_at = datetime.now(timezone.utc)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="REVIEW",
+        action="UPDATE_REVIEW_REPLY" if had_previous else "REPLY_REVIEW",
+        entity_type="ProductReview",
+        entity_id=review.id,
+        entity_name=f"Review #{review.id} for {product.name}",
+        previous_values={"seller_response": prev_response} if had_previous else None,
+        new_values={"seller_response": review.seller_response},
+    )
+
     db.commit()
     db.refresh(review)
 
@@ -3146,16 +3439,66 @@ def reply_to_seller_review(
     }
 
 
+@router.delete("/api/seller/reviews/{review_id}/reply")
+def delete_seller_review_reply(
+    review_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Delete a previously posted merchant response to a customer review."""
+    review = (
+        db.query(ProductReview)
+        .join(Product, ProductReview.product_id == Product.id)
+        .filter(ProductReview.id == review_id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review not found")
+
+    product = db.query(Product).filter(Product.id == review.product_id).first()
+    if not product or (product.seller_id != seller.seller_id and seller.user.role != "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to manage reviews for other merchants' listings",
+        )
+
+    if not review.seller_response:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No seller response found for this review")
+
+    prev_response = review.seller_response
+    review.seller_response = None
+    review.seller_response_at = None
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="REVIEW",
+        action="DELETE_REVIEW_REPLY",
+        entity_type="ProductReview",
+        entity_id=review.id,
+        entity_name=f"Review #{review.id} for {product.name}",
+        previous_values={"seller_response": prev_response},
+        new_values={"seller_response": None},
+    )
+
+    db.commit()
+    db.refresh(review)
+    return {"message": "Seller reply deleted successfully", "review_id": review.id}
+
+
 @router.get("/api/seller/inquiries", response_model=SellerInquiriesListResponse)
 def get_seller_inquiries(
     status: str | None = Query(None),
     search: str | None = Query(None),
-    limit: int = Query(25, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve customer product inquiries directed to this merchant's boutique."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset = max(offset, 0) if isinstance(offset, int) else 0
     query = (
         db.query(SupportQuery)
         .options(
@@ -3195,11 +3538,14 @@ def get_seller_inquiries(
         if search_clause is not None:
             query = query.outerjoin(SupportQuery.product).filter(search_clause)
 
+    limit_val = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    offset_val = max(offset, 0) if isinstance(offset, int) else 0
+
     total = query.count()
     queries = (
         query.order_by(SupportQuery.created_at.desc())
-        .offset(offset)
-        .limit(limit)
+        .offset(offset_val)
+        .limit(limit_val)
         .all()
     )
 
@@ -3280,6 +3626,24 @@ def reply_to_seller_inquiry(
     )
     inquiry.status = "RESOLVED"
     db.add(new_reply)
+    db.flush()
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="INQUIRY",
+        action="REPLY_INQUIRY",
+        entity_type="SupportQuery",
+        entity_id=inquiry.id,
+        entity_name=inquiry.subject or f"Inquiry #{inquiry.id}",
+        new_values={
+            "reply_id": new_reply.id,
+            "reply_message": clean_message,
+            "status": inquiry.status,
+        },
+    )
+
     db.commit()
     db.refresh(new_reply)
 
@@ -3312,6 +3676,99 @@ def reply_to_seller_inquiry(
         message=new_reply.message,
         created_at=new_reply.created_at.isoformat() if new_reply.created_at else None,
     )
+
+
+@router.patch("/api/seller/inquiries/{query_id}/status")
+def update_seller_inquiry_status(
+    query_id: int,
+    payload: dict,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Update support inquiry status (e.g. RESOLVED, OPEN, CLOSED)."""
+    inquiry = db.query(SupportQuery).filter(SupportQuery.id == query_id).first()
+    if not inquiry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inquiry not found")
+
+    if inquiry.seller_id != seller.seller_id and seller.user.role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to update inquiries for other merchants",
+        )
+
+    new_status = str(payload.get("status", "")).strip().upper()
+    if new_status not in ("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid inquiry status")
+
+    prev_status = inquiry.status
+    inquiry.status = new_status
+    action_name = "RESOLVE_INQUIRY" if new_status == "RESOLVED" else ("REOPEN_INQUIRY" if new_status == "OPEN" else "UPDATE_INQUIRY_STATUS")
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="INQUIRY",
+        action=action_name,
+        entity_type="SupportQuery",
+        entity_id=inquiry.id,
+        entity_name=inquiry.subject or f"Inquiry #{inquiry.id}",
+        previous_values={"status": prev_status},
+        new_values={"status": new_status},
+    )
+    db.commit()
+    db.refresh(inquiry)
+    return {"message": "Inquiry status updated successfully", "id": inquiry.id, "status": inquiry.status}
+
+
+@router.put("/api/seller/inquiries/{query_id}/replies/{reply_id}")
+def update_seller_inquiry_reply(
+    query_id: int,
+    reply_id: int,
+    reply_data: SellerInquiryReplyCreate,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Edit an existing merchant reply to a customer inquiry."""
+    inquiry = db.query(SupportQuery).filter(SupportQuery.id == query_id).first()
+    if not inquiry:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inquiry not found")
+
+    if inquiry.seller_id != seller.seller_id and seller.user.role != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to update inquiries for other merchants",
+        )
+
+    reply = (
+        db.query(SupportQueryReply)
+        .filter(SupportQueryReply.id == reply_id, SupportQueryReply.query_id == query_id)
+        .first()
+    )
+    if not reply:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Inquiry reply not found")
+
+    if reply.sender_role != "SELLER" or (reply.sender_id != seller.seller_id and seller.user.role != "ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to edit this reply")
+
+    prev_message = reply.message
+    reply.message = reply_data.message.strip()
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="INQUIRY",
+        action="UPDATE_INQUIRY_REPLY",
+        entity_type="SupportQueryReply",
+        entity_id=reply.id,
+        entity_name=f"Reply on {inquiry.subject or f'Inquiry #{inquiry.id}'}",
+        previous_values={"message": prev_message},
+        new_values={"message": reply.message},
+    )
+    db.commit()
+    db.refresh(reply)
+    return {"message": "Inquiry reply updated successfully", "id": reply.id, "message": reply.message}
 
 
 @router.get("/api/seller/products/{product_id}/variants", response_model=list[ProductVariantItem])
@@ -3382,6 +3839,24 @@ def create_product_variant(
                 notes="Initial variant stock recorded on variant creation",
             )
         )
+    db.flush()
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="PRODUCT",
+        action="CREATE_VARIANT",
+        entity_type="ProductVariant",
+        entity_id=new_var.id,
+        entity_name=f"{prod.name} - {new_var.title}",
+        new_values={
+            "title": new_var.title,
+            "sku": new_var.sku,
+            "price": float(new_var.price),
+            "stock_quantity": new_var.stock_quantity,
+            "attributes": new_var.attributes,
+        },
+    )
     search_sync.enqueue_product_sync(db, prod.id)
     db.commit()
     db.refresh(new_var)
@@ -3430,6 +3905,30 @@ def update_product_variant(
     if product.seller_id != seller.seller_id and seller.user.role != "ADMIN":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized")
 
+    prev_snapshot = {
+        "title": var.title,
+        "sku": var.sku,
+        "price": float(var.price),
+        "stock_quantity": var.stock_quantity,
+        "is_active": var.is_active,
+        "attributes": dict(var.attributes) if isinstance(var.attributes, dict) else var.attributes,
+    }
+
+    if variant_data.sku is not None and variant_data.sku.strip():
+        new_sku = variant_data.sku.strip()
+        if new_sku != var.sku:
+            existing_sku = (
+                db.query(ProductVariant.id)
+                .filter(ProductVariant.sku == new_sku, ProductVariant.id != var.id)
+                .first()
+            )
+            if existing_sku:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Variant SKU '{new_sku}' already exists.",
+                )
+            var.sku = new_sku
+
     if variant_data.title is not None and variant_data.title.strip():
         var.title = variant_data.title.strip()
     if variant_data.attributes is not None:
@@ -3438,6 +3937,10 @@ def update_product_variant(
         if variant_data.price <= 0:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Price must be positive")
         var.price = variant_data.price
+    if variant_data.cost_price is not None:
+        if variant_data.cost_price < 0:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cost price cannot be negative")
+        var.cost_price = variant_data.cost_price
     previous_stock = var.stock_quantity
     was_active = var.is_active
     if variant_data.stock_quantity is not None:
@@ -3466,6 +3969,25 @@ def update_product_variant(
         )
     _sync_parent_stock_from_variants(db, product)
     search_sync.enqueue_product_sync(db, product.id)
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="PRODUCT",
+        action="UPDATE_VARIANT",
+        entity_type="ProductVariant",
+        entity_id=var.id,
+        entity_name=f"{product.name} - {var.title}",
+        previous_values=prev_snapshot,
+        new_values={
+            "title": var.title,
+            "sku": var.sku,
+            "price": float(var.price),
+            "stock_quantity": var.stock_quantity,
+            "is_active": var.is_active,
+            "attributes": dict(var.attributes) if isinstance(var.attributes, dict) else var.attributes,
+        },
+    )
     db.commit()
     db.refresh(var)
 
@@ -3474,8 +3996,9 @@ def update_product_variant(
         product_id=var.product_id,
         sku=var.sku,
         title=var.title,
-        attributes=var.attributes,
+        attributes=var.attributes or {},
         price=var.price,
+        cost_price=var.cost_price,
         stock_quantity=var.stock_quantity,
         is_active=var.is_active,
         is_in_stock=(var.stock_quantity > 0),
@@ -3516,6 +4039,15 @@ def delete_product_variant(
         raise HTTPException(status_code=409, detail="A variant referenced by an order cannot be deleted")
 
     product_id = product.id
+    var_snapshot = {
+        "title": var.title,
+        "sku": var.sku,
+        "price": float(var.price),
+        "stock_quantity": var.stock_quantity,
+        "attributes": dict(var.attributes) if isinstance(var.attributes, dict) else var.attributes,
+    }
+    var_title = var.title
+    var_id = var.id
     if var.is_active and var.stock_quantity:
         db.add(
             InventoryAdjustment(
@@ -3535,6 +4067,18 @@ def delete_product_variant(
     if remaining is None:
         product.stock_quantity = 0
     search_sync.enqueue_product_sync(db, product_id)
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="PRODUCT",
+        action="DELETE_VARIANT",
+        entity_type="ProductVariant",
+        entity_id=var_id,
+        entity_name=f"{product.name} - {var_title}",
+        previous_values=var_snapshot,
+        new_values=None,
+    )
     db.commit()
     return {"message": "Variant deleted successfully"}
 
@@ -3549,6 +4093,16 @@ def update_seller_store(
     app_rec = seller.application
     if not app_rec or app_rec.status != "APPROVED":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Seller profile not found")
+
+    prev_branding = {
+        "shop_name": app_rec.shop_name,
+        "logo_url": app_rec.logo_url,
+        "banner_url": app_rec.banner_url,
+        "business_description": app_rec.business_description,
+        "business_type": app_rec.business_type,
+        "city": app_rec.city,
+        "state": app_rec.state,
+    }
 
     if "shop_name" in payload and payload["shop_name"]:
         app_rec.shop_name = str(payload["shop_name"]).strip()
@@ -3566,6 +4120,29 @@ def update_seller_store(
         app_rec.city = payload["city"]
     if "state" in payload:
         app_rec.state = payload["state"]
+
+    new_branding = {
+        "shop_name": app_rec.shop_name,
+        "logo_url": app_rec.logo_url,
+        "banner_url": app_rec.banner_url,
+        "business_description": app_rec.business_description,
+        "business_type": app_rec.business_type,
+        "city": app_rec.city,
+        "state": app_rec.state,
+    }
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="PROFILE",
+        action="UPDATE_STORE_BRANDING",
+        entity_type="SellerApplication",
+        entity_id=app_rec.id,
+        entity_name=app_rec.shop_name,
+        previous_values=prev_branding,
+        new_values=new_branding,
+    )
 
     db.commit()
     db.refresh(app_rec)
@@ -3747,8 +4324,7 @@ def get_seller_analytics(
         for it in paid_items
     ), 2))
 
-    valid_order_ids = {it.order_id for it in valid_items}
-    total_orders = len(valid_order_ids)
+    total_orders = len(valid_items)
     aov = float(round(gross_sales / total_orders, 2)) if total_orders > 0 else 0.0
 
     # Fulfillment Breakdown
@@ -3809,6 +4385,7 @@ def get_seller_analytics(
     num_days = max(1, (chart_end - chart_start).days + 1)
     trend_buckets = {}
     day_orders = {}
+    day_all_orders = {}
 
     max_buckets = min(num_days, 730)
     for i in range(max_buckets):
@@ -3819,12 +4396,14 @@ def get_seller_analytics(
             "sales": 0.0,
             "paid_sales": 0.0,
             "orders": 0,
+            "total_orders": 0,
             "units": 0,
             "delivered": 0,
             "in_progress": 0,
             "cancelled": 0,
         }
         day_orders[dt_str] = set()
+        day_all_orders[dt_str] = set()
 
     for it, ord in items_in_period:
         if ord.created_at:
@@ -3834,8 +4413,9 @@ def get_seller_analytics(
                 sub = float(it.subtotal if it.subtotal is not None else (it.quantity * it.price_at_purchase))
                 st_upper = (it.fulfillment_status or "").upper()
                 ord_st = (ord.status or "").upper()
+                day_all_orders[d_str].add(it.id)
                 if st_upper != "CANCELLED" and ord_st != "CANCELLED":
-                    day_orders[d_str].add(ord.id)
+                    day_orders[d_str].add(it.id)
                     trend_buckets[d_str]["sales"] = round(trend_buckets[d_str]["sales"] + sub, 2)
                     trend_buckets[d_str]["units"] += it.quantity
                     if ord.payment_status == "PAID":
@@ -3850,6 +4430,9 @@ def get_seller_analytics(
     for d_str, oset in day_orders.items():
         if d_str in trend_buckets:
             trend_buckets[d_str]["orders"] = len(oset)
+    for d_str, oset in day_all_orders.items():
+        if d_str in trend_buckets:
+            trend_buckets[d_str]["total_orders"] = len(oset)
 
     sales_trend = [
         {
@@ -3865,7 +4448,7 @@ def get_seller_analytics(
     orders_trend = [
         {
             "date": v["date"],
-            "orders": v["orders"],
+            "orders": v["total_orders"],
             "delivered": v["delivered"],
             "in_progress": v["in_progress"],
             "cancelled": v["cancelled"],
@@ -3938,11 +4521,12 @@ def get_seller_notifications(
     category: Optional[str] = Query(None, description="ALL, ORDER, STOCK, RETURN, INQUIRY, COUPON, SYSTEM"),
     unread_only: bool = Query(False),
     page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=100),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve seller-isolated notifications with category and unread filtering."""
+    limit = min(max(int(limit), 1), 100) if isinstance(limit, (int, str)) else 10
     query = db.query(SellerNotification).filter(SellerNotification.seller_id == seller.seller_id)
     if isinstance(category, str) and category.strip().upper() != "ALL":
         query = query.filter(func.upper(SellerNotification.category) == category.strip().upper())
@@ -4693,20 +5277,6 @@ def create_seller_coupon(
         is_active=payload.is_active,
     )
     db.add(coupon)
-    db.flush()
-
-    log_seller_activity(
-        db=db,
-        seller_id=seller.seller_id,
-        actor_id=seller.user.id,
-        category="DISCOUNT",
-        action="CREATE_COUPON",
-        entity_type="SellerCoupon",
-        entity_id=coupon.id,
-        entity_name=coupon.code,
-        new_values={"type": coupon.discount_type, "value": float(coupon.discount_value)},
-    )
-
     db.commit()
     db.refresh(coupon)
 
@@ -4761,18 +5331,6 @@ def update_seller_coupon(
     if payload.is_active is not None:
         coupon.is_active = payload.is_active
 
-    log_seller_activity(
-        db=db,
-        seller_id=seller.seller_id,
-        actor_id=seller.user.id,
-        category="DISCOUNT",
-        action="UPDATE_COUPON",
-        entity_type="SellerCoupon",
-        entity_id=coupon.id,
-        entity_name=coupon.code,
-        new_values={"is_active": coupon.is_active, "value": float(coupon.discount_value)},
-    )
-
     db.commit()
     db.refresh(coupon)
 
@@ -4817,17 +5375,6 @@ def delete_seller_coupon(
         db.delete(coupon)
         msg = f"Coupon '{code_snap}' deleted successfully."
 
-    log_seller_activity(
-        db=db,
-        seller_id=seller.seller_id,
-        actor_id=seller.user.id,
-        category="DISCOUNT",
-        action="DELETE_COUPON",
-        entity_type="SellerCoupon",
-        entity_id=coupon_id,
-        entity_name=code_snap,
-    )
-
     db.commit()
     return {"message": msg, "id": coupon_id}
 
@@ -4847,258 +5394,10 @@ def toggle_seller_coupon_active(
     if not coupon:
         raise HTTPException(status_code=404, detail="Coupon not found")
 
-    old_active = coupon.is_active
     coupon.is_active = not coupon.is_active
-
-    log_seller_activity(
-        db=db,
-        seller_id=seller.seller_id,
-        actor_id=seller.user.id,
-        category="DISCOUNT",
-        action="ACTIVATE_COUPON" if coupon.is_active else "DEACTIVATE_COUPON",
-        entity_type="SellerCoupon",
-        entity_id=coupon.id,
-        entity_name=coupon.code,
-        previous_values={"is_active": old_active},
-        new_values={"is_active": coupon.is_active},
-    )
 
     db.commit()
     return {"id": coupon.id, "code": coupon.code, "is_active": coupon.is_active}
-
-
-# ==========================================
-# PHASE 4: SALES REPORTS & EXPORT (CSV)
-# ==========================================
-
-import csv
-import io
-from starlette.responses import StreamingResponse
-
-def _parse_date_input(val: Optional[str]) -> Optional[date]:
-    if not val or not isinstance(val, str):
-        return None
-    val_clean = val.strip()
-    if not val_clean:
-        return None
-    try:
-        if "T" in val_clean:
-            return datetime.fromisoformat(val_clean.replace("Z", "+00:00")).date()
-        return date.fromisoformat(val_clean)
-    except Exception:
-        try:
-            return datetime.fromisoformat(val_clean).date()
-        except Exception:
-            return None
-
-@router.get("/api/seller/reports/orders/export")
-def export_seller_orders_csv(
-    period: Optional[str] = Query(None),
-    start_date: Optional[str] = Query(None),
-    end_date: Optional[str] = Query(None),
-    status_filter: Optional[str] = Query(None),
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Stream order details report strictly isolated to authenticated merchant."""
-    period_val = period.default if hasattr(period, "default") else period
-    if period_val and isinstance(period_val, str) and period_val.strip():
-        start_d, end_d = resolve_analytics_period_bounds(period_val, start_date, end_date, db, seller.seller_id)
-    else:
-        start_d = _parse_date_input(start_date)
-        end_d = _parse_date_input(end_date)
-        if start_d and end_d and start_d > end_d:
-            start_d, end_d = end_d, start_d
-
-    start_dt, end_dt = get_period_datetime_bounds(start_d, end_d)
-    query = (
-        db.query(OrderItem, Order)
-        .join(Order, OrderItem.order_id == Order.id)
-        .filter(OrderItem.seller_id == seller.seller_id)
-    )
-    if start_dt:
-        query = query.filter(Order.created_at >= start_dt)
-    if end_dt:
-        query = query.filter(Order.created_at <= end_dt)
-    if isinstance(status_filter, str) and status_filter.upper() != "ALL":
-        query = query.filter(func.upper(OrderItem.fulfillment_status) == status_filter.upper())
-
-    rows = query.order_by(Order.created_at.desc()).all()
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "Order Number",
-        "Order Date",
-        "Customer Name",
-        "Customer Email",
-        "City",
-        "State",
-        "Product Name",
-        "SKU",
-        "Quantity",
-        "Unit Price (INR)",
-        "Subtotal (INR)",
-        "Fulfillment Status",
-        "Payment Method",
-    ])
-
-    for item, order in rows:
-        writer.writerow([
-            order.order_number,
-            to_kolkata_datetime_str(order.created_at),
-            order.customer_name or "",
-            order.customer_email or "",
-            order.shipping_city or "",
-            order.shipping_state or "",
-            item.product_name_snapshot or (item.product.name if getattr(item, "product", None) else ""),
-            item.sku_snapshot or (item.product.sku if getattr(item, "product", None) else ""),
-            item.quantity,
-            float(item.price_at_purchase),
-            float(item.subtotal or (item.quantity * item.price_at_purchase)),
-            item.fulfillment_status,
-            order.payment_method,
-        ])
-
-    output.seek(0)
-    filename = f"seller_orders_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
-
-
-@router.get("/api/seller/reports/inventory/export")
-def export_seller_inventory_csv(
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Stream seller inventory report including cost price and margins."""
-    products = (
-        db.query(Product, Category.name.label("category_name"))
-        .outerjoin(Category, Product.category_id == Category.id)
-        .filter(Product.seller_id == seller.seller_id)
-        .order_by(Product.name.asc())
-        .all()
-    )
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "Product ID",
-        "SKU",
-        "Product Name",
-        "Category",
-        "Current Stock",
-        "Selling Price (INR)",
-        "Cost Price (INR)",
-        "Unit Profit (INR)",
-        "Gross Margin (%)",
-        "Status",
-    ])
-
-    for p, cat_name in products:
-        sp = float(p.price)
-        cp = float(p.cost_price) if p.cost_price is not None else None
-        up = round(sp - cp, 2) if cp is not None else "Not Set"
-        margin = round(((sp - cp) / sp) * 100, 2) if (cp is not None and sp > 0) else "Not Set"
-
-        writer.writerow([
-            p.id,
-            p.sku or "",
-            p.name,
-            cat_name or "",
-            p.stock_quantity,
-            sp,
-            cp if cp is not None else "Not Set",
-            up,
-            margin,
-            "ACTIVE" if p.is_active else "INACTIVE",
-        ])
-
-    output.seek(0)
-    filename = f"seller_inventory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
-
-
-@router.get("/api/seller/reports/sales/export")
-def export_seller_sales_csv(
-    period: Optional[str] = Query(None),
-    start_date: Optional[str] = Query(None),
-    end_date: Optional[str] = Query(None),
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Stream daily sales aggregation report for seller store."""
-    period_val = period.default if hasattr(period, "default") else period
-    if period_val and isinstance(period_val, str) and period_val.strip():
-        start_d, end_d = resolve_analytics_period_bounds(period_val, start_date, end_date, db, seller.seller_id)
-    else:
-        start_d = _parse_date_input(start_date)
-        end_d = _parse_date_input(end_date)
-        if start_d and end_d and start_d > end_d:
-            start_d, end_d = end_d, start_d
-
-    start_dt, end_dt = get_period_datetime_bounds(start_d, end_d)
-
-    query = (
-        db.query(OrderItem, Order)
-        .join(Order, OrderItem.order_id == Order.id)
-        .filter(
-            OrderItem.seller_id == seller.seller_id,
-            OrderItem.fulfillment_status != "CANCELLED",
-            Order.status != "CANCELLED",
-        )
-    )
-    if start_dt:
-        query = query.filter(Order.created_at >= start_dt)
-    if end_dt:
-        query = query.filter(Order.created_at <= end_dt)
-
-    items_and_orders = query.all()
-
-    daily_stats: dict[str, dict] = {}
-    for item, order in items_and_orders:
-        d = to_kolkata_date(order.created_at)
-        d_str = d.isoformat() if d else "Unknown"
-        if d_str not in daily_stats:
-            daily_stats[d_str] = {"order_ids": set(), "units": 0, "gross_sales": 0.0}
-        daily_stats[d_str]["order_ids"].add(order.id)
-        daily_stats[d_str]["units"] += item.quantity
-        sub = float(item.subtotal if item.subtotal is not None else (item.quantity * item.price_at_purchase))
-        daily_stats[d_str]["gross_sales"] += sub
-
-    sorted_days = sorted(daily_stats.items(), key=lambda x: x[0], reverse=True)
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "Date",
-        "Orders Count",
-        "Units Sold",
-        "Gross Sales (INR)",
-    ])
-
-    for date_str, stats in sorted_days:
-        writer.writerow([
-            date_str,
-            len(stats["order_ids"]),
-            stats["units"],
-            round(stats["gross_sales"], 2),
-        ])
-
-    output.seek(0)
-    filename = f"seller_sales_summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={filename}"},
-    )
 
 
 # ==========================================
@@ -5107,24 +5406,50 @@ def export_seller_sales_csv(
 
 @router.get("/api/seller/audit-logs", response_model=SellerAuditLogListResponse)
 def get_seller_audit_logs(
-    category: Optional[str] = Query(None, description="PRODUCT, INVENTORY, ORDER, RETURN, DISCOUNT, SETTINGS, AUTH"),
+    category: Optional[str] = Query(None, description="PRODUCT, INVENTORY, ORDER, RETURN, SETTINGS, AUTH"),
     action: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=50),
     seller: SellerContext = Depends(get_current_approved_seller),
     db: Session = Depends(get_db),
 ):
     """Retrieve immutable chronological audit records for the seller's storefront."""
+    # Enforce a strict server-side maximum limit of 10
+    limit = min(max(int(limit), 1), 10)
+    page = max(int(page), 1)
+
     query = (
         db.query(SellerAuditLog, User.name.label("actor_name"))
         .outerjoin(User, SellerAuditLog.actor_id == User.id)
         .filter(SellerAuditLog.seller_id == seller.seller_id)
+        .filter(
+            ~func.upper(func.coalesce(SellerAuditLog.category, "")).like("%DISCOUNT%"),
+            ~func.upper(func.coalesce(SellerAuditLog.category, "")).like("%COUPON%"),
+            ~func.upper(func.coalesce(SellerAuditLog.action, "")).like("%DISCOUNT%"),
+            ~func.upper(func.coalesce(SellerAuditLog.action, "")).like("%COUPON%"),
+            ~func.upper(func.coalesce(SellerAuditLog.entity_type, "")).like("%COUPON%"),
+            ~func.upper(func.coalesce(SellerAuditLog.entity_type, "")).like("%DISCOUNT%"),
+        )
     )
 
-    if isinstance(category, str) and category.upper() != "ALL":
-        query = query.filter(func.upper(SellerAuditLog.category) == category.strip().upper())
-    if isinstance(action, str) and action.upper() != "ALL":
+    if isinstance(category, str) and category.strip().upper() not in ("ALL", ""):
+        cat_clean = category.strip().upper()
+        cat_variants = [cat_clean]
+        if cat_clean.endswith("S"):
+            cat_variants.append(cat_clean[:-1])
+        else:
+            cat_variants.append(f"{cat_clean}S")
+        if cat_clean == "RETURN":
+            cat_variants.extend(["RETURNS", "RETURNS_REFUNDS", "RETURN_REQUEST"])
+        elif cat_clean in ("SETTINGS", "PROFILE", "SHOP_PROFILE"):
+            cat_variants.extend(["SETTINGS", "SETTING", "PROFILE", "SHOP_PROFILE"])
+        elif cat_clean in ("INQUIRY", "INQUIRIES"):
+            cat_variants.extend(["INQUIRY", "INQUIRIES", "SUPPORT"])
+        elif cat_clean in ("REVIEW", "REVIEWS"):
+            cat_variants.extend(["REVIEW", "REVIEWS", "CUSTOMER_REVIEW"])
+        query = query.filter(func.upper(SellerAuditLog.category).in_(cat_variants))
+    if isinstance(action, str) and action.strip().upper() not in ("ALL", ""):
         query = query.filter(func.upper(SellerAuditLog.action) == action.strip().upper())
     if isinstance(search, str) and search.strip():
         search_clause = build_search_clause(
@@ -5137,6 +5462,10 @@ def get_seller_audit_logs(
             query = query.filter(search_clause)
 
     total = query.count()
+    total_pages = max(1, (total + limit - 1) // limit) if total > 0 else 1
+    has_next = (page * limit) < total
+    has_previous = page > 1
+
     rows = (
         query.order_by(SellerAuditLog.created_at.desc(), SellerAuditLog.id.desc())
         .offset((page - 1) * limit)
@@ -5170,4 +5499,10 @@ def get_seller_audit_logs(
         total=total,
         page=page,
         limit=limit,
+        total_pages=total_pages,
+        has_next=has_next,
+        has_previous=has_previous,
+        page_size=limit,
+        total_records=total,
+        has_prev=has_previous,
     )

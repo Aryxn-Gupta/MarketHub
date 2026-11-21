@@ -39,7 +39,7 @@ export function BuyerOrdersModal({
   const [totalOrders, setTotalOrders] = useState(0)
   const [ordersPage, setOrdersPage] = useState(1)
   const [isLoadingMoreOrders, setIsLoadingMoreOrders] = useState(false)
-  const ordersPageSize = 20
+  const ordersPageSize = 10
   const [returnRequests, setReturnRequests] = useState<BuyerReturnRequest[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)

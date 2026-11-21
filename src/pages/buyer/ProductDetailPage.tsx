@@ -1812,7 +1812,7 @@ export function ProductDetailPage({
         isOpen={isSupportModalOpen}
         onClose={() => setIsSupportModalOpen(false)}
         currentUser={currentUser || null}
-        initialSubject={`Product Inquiry #${product.id}: ${product.name}`}
+        initialSubject={`Product Inquiry ${product.id}: ${product.name}`}
         productId={product.id}
         onSubmitted={() => {
           refreshInquiries()

@@ -45,6 +45,7 @@ import type {
   SellerInquiriesListResponse,
   SellerInquiryReplyItem,
   SellerNotificationListResponse,
+  BulkPricePreviewResponse,
   InventoryForecastResponse,
   ProductProfitabilityResponse,
   ProductDemandResponse,
@@ -365,7 +366,7 @@ export async function getSellerProducts(
   categoryId?: number,
   isActive?: boolean,
   search?: string,
-  limit = 50,
+  limit = 10,
   offset = 0
 ): Promise<SellerProductsListResponse> {
   return authFetch<SellerProductsListResponse>(
@@ -414,6 +415,20 @@ export async function bulkUpdateProductPrices(payload: {
   )
 }
 
+export async function previewBulkPriceUpdate(payload: {
+  category_id?: number | null
+  percentage_change?: number | null
+  fixed_change?: number | null
+}): Promise<BulkPricePreviewResponse> {
+  return authFetch<BulkPricePreviewResponse>(
+    SELLER_ENDPOINTS.BULK_PRICE_PREVIEW,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  )
+}
+
 // --- Product Variants ---
 
 export async function getSellerProductVariants(productId: number): Promise<SellerProductVariant[]> {
@@ -450,7 +465,7 @@ export async function deleteSellerProductVariant(variantId: number): Promise<{ m
 
 export async function getSellerInventory(
   page = 1,
-  limit = 20,
+  limit = 10,
   search?: string,
   stockStatus?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
 ): Promise<SellerInventoryResponse> {
@@ -467,7 +482,7 @@ export async function adjustInventory(
   })
 }
 
-export async function getInventoryAdjustments(limit = 50, offset = 0): Promise<InventoryAdjustmentItem[]> {
+export async function getInventoryAdjustments(limit = 10, offset = 0): Promise<InventoryAdjustmentItem[]> {
   return authFetch<InventoryAdjustmentItem[]>(SELLER_ENDPOINTS.INVENTORY_LOGS(limit, offset))
 }
 
@@ -476,12 +491,14 @@ export async function getInventoryAdjustments(limit = 50, offset = 0): Promise<I
 export async function getSellerOrders(
   status?: string,
   search?: string,
-  limit = 50,
+  limit = 10,
   offset = 0,
-  paymentStatus?: string
+  paymentStatus?: string,
+  startDate?: string,
+  endDate?: string
 ): Promise<SellerOrdersListResponse> {
   return authFetch<SellerOrdersListResponse>(
-    SELLER_ENDPOINTS.ORDERS(status, search, limit, offset, paymentStatus)
+    SELLER_ENDPOINTS.ORDERS(status, search, limit, offset, paymentStatus, startDate, endDate)
   )
 }
 
@@ -497,7 +514,7 @@ export async function updateOrderFulfillment(
 
 // --- Returns & Refunds ---
 
-export async function getSellerReturns(status?: string, requestType?: string, limit = 25, offset = 0): Promise<SellerReturnsListResponse> {
+export async function getSellerReturns(status?: string, requestType?: string, limit = 10, offset = 0): Promise<SellerReturnsListResponse> {
   return authFetch<SellerReturnsListResponse>(SELLER_ENDPOINTS.RETURNS(status, requestType, limit, offset))
 }
 
@@ -539,7 +556,7 @@ export async function dispatchReplacement(returnId: number, payload: Replacement
   })
 }
 
-export async function getSellerRefunds(status?: string, limit = 25, offset = 0): Promise<SellerRefundsListResponse> {
+export async function getSellerRefunds(status?: string, limit = 10, offset = 0): Promise<SellerRefundsListResponse> {
   return authFetch<SellerRefundsListResponse>(SELLER_ENDPOINTS.REFUNDS(status, limit, offset))
 }
 
@@ -574,7 +591,7 @@ export async function updateSellerProfile(
 export async function getSellerReviews(
   rating?: number,
   search?: string,
-  limit = 25,
+  limit = 10,
   offset = 0
 ): Promise<PaginatedSellerReviews> {
   const data = await authFetch<PaginatedSellerReviews | CustomerReviewItem[]>(
@@ -599,7 +616,7 @@ export async function replyToSellerReview(
   )
 }
 
-export async function getSellerInquiries(status?: string, limit = 25, offset = 0, search?: string): Promise<SellerInquiriesListResponse> {
+export async function getSellerInquiries(status?: string, limit = 10, offset = 0, search?: string): Promise<SellerInquiriesListResponse> {
   return authFetch<SellerInquiriesListResponse>(SELLER_ENDPOINTS.INQUIRIES(status, limit, offset, search))
 }
 
@@ -656,7 +673,7 @@ export async function getSellerNotifications(
   category?: string,
   unreadOnly?: boolean,
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<SellerNotificationListResponse> {
   return authFetch<SellerNotificationListResponse>(SELLER_ENDPOINTS.NOTIFICATIONS(category, unreadOnly, page, limit))
 }
@@ -751,67 +768,6 @@ export async function toggleSellerCoupon(id: number): Promise<{ id: number; code
 }
 
 // ==========================================
-// PHASE 4: SALES REPORTS & CSV EXPORT
-// ==========================================
-
-export async function downloadOrdersReportCsv(startDate?: string, endDate?: string, statusFilter?: string): Promise<void> {
-  const token = getToken()
-  const res = await fetch(SELLER_ENDPOINTS.EXPORT_ORDERS(startDate, endDate, statusFilter), {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
-  if (!res.ok) throw new Error('Failed to download orders report.')
-  const blob = await res.blob()
-  const url = window.URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `orders_export_${Date.now()}.csv`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  window.URL.revokeObjectURL(url)
-}
-
-export async function downloadInventoryReportCsv(): Promise<void> {
-  const token = getToken()
-  const res = await fetch(SELLER_ENDPOINTS.EXPORT_INVENTORY, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
-  if (!res.ok) throw new Error('Failed to download inventory report.')
-  const blob = await res.blob()
-  const url = window.URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `inventory_export_${Date.now()}.csv`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  window.URL.revokeObjectURL(url)
-}
-
-export async function downloadSalesReportCsv(startDate?: string, endDate?: string): Promise<void> {
-  const token = getToken()
-  const res = await fetch(SELLER_ENDPOINTS.EXPORT_SALES(startDate, endDate), {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  })
-  if (!res.ok) throw new Error('Failed to download sales report.')
-  const blob = await res.blob()
-  const url = window.URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `sales_export_${Date.now()}.csv`
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  window.URL.revokeObjectURL(url)
-}
-
-// ==========================================
 // PHASE 4: SELLER AUDIT LOGS
 // ==========================================
 
@@ -820,7 +776,7 @@ export async function getSellerAuditLogs(
   action?: string,
   search?: string,
   page = 1,
-  limit = 20
+  limit = 10
 ): Promise<SellerAuditLogResponse> {
   return authFetch<SellerAuditLogResponse>(SELLER_ENDPOINTS.AUDIT_LOGS(category, action, search, page, limit))
 }

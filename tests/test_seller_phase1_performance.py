@@ -303,7 +303,7 @@ def test_seller_overview_aggregation_mixed_orders_and_revenue(phase1_env):
     assert data["new_orders"] == 1
     assert data["processing_orders"] == 1
     assert data["ready_to_ship_orders"] == 1
-    assert data["awaiting_shipment"] == 2  # processing + ready_to_ship
+    assert data["awaiting_shipment"] == 3  # new + processing + ready_to_ship
     assert data["cancelled_orders"] == 1
 
     # Gross sales = item1 ($500) + item2 ($40) + item3 ($500) = $1040 (cancelled item4 excluded)

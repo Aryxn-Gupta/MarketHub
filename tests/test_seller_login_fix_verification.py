@@ -35,21 +35,7 @@ def test_db():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            User.__table__,
-            SellerApplication.__table__,
-            RevokedToken.__table__,
-            Category.__table__,
-            Product.__table__,
-            ProductVariant.__table__,
-            Order.__table__,
-            OrderItem.__table__,
-            Cart.__table__,
-            Wishlist.__table__,
-        ],
-    )
+    Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     session = session_factory()
     yield session

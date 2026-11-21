@@ -1,18 +1,21 @@
-import { useState, useEffect, useId, useMemo } from 'react'
+import { useState, useEffect, useId, useMemo, useCallback } from 'react'
 import type {
   SellerProduct,
   SellerCategory,
   SellerProductVariant,
   ProductCreatePayload,
   ProductUpdatePayload,
+  BulkPricePreviewResponse,
 } from '../../types/seller'
 import {
   uploadProductImage,
+  getSellerProduct,
   getSellerProductVariants,
   createSellerProductVariant,
   updateSellerProductVariant,
   deleteSellerProductVariant,
   bulkUpdateProductPrices,
+  previewBulkPriceUpdate,
 } from '../../services/sellerService'
 import { API_BASE_URL } from '../../constants/auth'
 import { formatPrice } from '../../utils/currency'
@@ -51,6 +54,7 @@ interface SellerProductsTabProps {
   isLoading: boolean
   error: string | null
   targetStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE' | null
+  targetSearch?: string | null
   onCreateProduct: (payload: ProductCreatePayload) => Promise<void>
   onUpdateProduct: (id: number, payload: ProductUpdatePayload) => Promise<void>
   onDeleteProduct: (id: number) => Promise<void>
@@ -73,6 +77,7 @@ export function SellerProductsTab({
   isLoading,
   error,
   targetStatus: initialTargetStatus,
+  targetSearch: initialTargetSearch,
   onCreateProduct,
   onUpdateProduct,
   onDeleteProduct,
@@ -81,12 +86,12 @@ export function SellerProductsTab({
   isAddModalOpen,
   setIsAddModalOpen,
 }: SellerProductsTabProps) {
-  const [searchTerm, setSearchTerm] = useState('')
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('')
+  const [searchTerm, setSearchTerm] = useState(initialTargetSearch || '')
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(initialTargetSearch || '')
   const [selectedCategory, setSelectedCategory] = useState<number | 'ALL'>('ALL')
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(initialTargetStatus || 'ALL')
   const [currentPage, setCurrentPage] = useState<number>(1)
-  const [pageSize, setPageSize] = useState<number>(10)
+  const pageSize = 10
 
   // Debounce search input by 300ms
   useEffect(() => {
@@ -97,13 +102,22 @@ export function SellerProductsTab({
   }, [searchTerm])
 
   // Sync with incoming target status navigation during render
-  const [prevTargetStatus, setPrevTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(initialTargetStatus || null)
-  if (initialTargetStatus !== prevTargetStatus) {
-    setPrevTargetStatus(initialTargetStatus || null)
-    if (initialTargetStatus) {
-      setStatusFilter(initialTargetStatus)
-      setCurrentPage(1)
-    }
+  const normalizedTargetStatus = initialTargetStatus || null
+  const [prevTargetStatus, setPrevTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(normalizedTargetStatus)
+  if (normalizedTargetStatus !== prevTargetStatus) {
+    setPrevTargetStatus(normalizedTargetStatus)
+    setStatusFilter(normalizedTargetStatus || 'ALL')
+    setCurrentPage(1)
+  }
+
+  // Sync with incoming target search navigation during render
+  const normalizedTargetSearch = initialTargetSearch || null
+  const [prevTargetSearch, setPrevTargetSearch] = useState<string | null>(normalizedTargetSearch)
+  if (normalizedTargetSearch !== prevTargetSearch) {
+    setPrevTargetSearch(normalizedTargetSearch)
+    setSearchTerm(normalizedTargetSearch || '')
+    setDebouncedSearchTerm(normalizedTargetSearch || '')
+    setCurrentPage(1)
   }
 
   // Trigger server-side query when pagination or filters change
@@ -153,6 +167,18 @@ export function SellerProductsTab({
   const [newVariantColor, setNewVariantColor] = useState('')
   const [isAddingVariant, setIsAddingVariant] = useState(false)
 
+  // Edit variant modal state
+  const [editingVariant, setEditingVariant] = useState<SellerProductVariant | null>(null)
+  const [editVariantSku, setEditVariantSku] = useState('')
+  const [editVariantTitle, setEditVariantTitle] = useState('')
+  const [editVariantPrice, setEditVariantPrice] = useState('')
+  const [editVariantStock, setEditVariantStock] = useState('')
+  const [editVariantSize, setEditVariantSize] = useState('')
+  const [editVariantColor, setEditVariantColor] = useState('')
+  const [editVariantIsActive, setEditVariantIsActive] = useState(true)
+  const [isUpdatingVariant, setIsUpdatingVariant] = useState(false)
+  const [editVariantError, setEditVariantError] = useState<string | null>(null)
+
   // Lightbox zoom preview state
   const [zoomedImage, setZoomedImage] = useState<{ url: string; name: string } | null>(null)
 
@@ -164,11 +190,58 @@ export function SellerProductsTab({
   const [isBulkUpdating, setIsBulkUpdating] = useState(false)
   const [isConfirmingBulk, setIsConfirmingBulk] = useState(false)
   const [bulkError, setBulkError] = useState<string | null>(null)
+  const [bulkPreviewResult, setBulkPreviewResult] = useState<BulkPricePreviewResponse | null>(null)
+  const [isLoadingBulkPreview, setIsLoadingBulkPreview] = useState(false)
 
-  // CSV Bulk Import state
-  const [isCsvImporting, setIsCsvImporting] = useState(false)
-  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false)
-  const [csvFeedback, setCsvFeedback] = useState<string | null>(null)
+  const handleCloseBulkPriceModal = useCallback(() => {
+    if (isBulkUpdating) return
+    setIsBulkPriceModalOpen(false)
+    setIsConfirmingBulk(false)
+    setBulkPreviewResult(null)
+    setIsLoadingBulkPreview(false)
+    setBulkError(null)
+  }, [isBulkUpdating])
+
+  // Fetch full-catalog preview for bulk price update
+  useEffect(() => {
+    if (!isBulkPriceModalOpen) {
+      return
+    }
+
+    let active = true
+    Promise.resolve().then(() => {
+      if (active) setIsLoadingBulkPreview(true)
+    })
+
+    const val = parseFloat(bulkValue)
+    const isValValid = !isNaN(val) && val !== 0
+    const pct = isValValid && bulkMode === 'PERCENTAGE' ? val : undefined
+    const fix = isValValid && bulkMode === 'FIXED' ? val : undefined
+    const catId = bulkCategory === 'ALL' ? undefined : bulkCategory
+
+    const timer = setTimeout(() => {
+      previewBulkPriceUpdate({
+        category_id: catId,
+        percentage_change: pct,
+        fixed_change: fix,
+      })
+        .then((res) => {
+          if (active) {
+            setBulkPreviewResult(res)
+            setIsLoadingBulkPreview(false)
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to preview bulk price update:', err)
+          if (active) setIsLoadingBulkPreview(false)
+        })
+    }, 150)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [isBulkPriceModalOpen, bulkCategory, bulkMode, bulkValue])
 
   // Escape key handler for all product modals
   useEffect(() => {
@@ -176,16 +249,17 @@ export function SellerProductsTab({
       if (e.key === 'Escape') {
         if (zoomedImage) {
           setZoomedImage(null)
+        } else if (editingVariant && !isUpdatingVariant) {
+          setEditingVariant(null)
+          setEditVariantError(null)
         } else if (managingVariantProduct) {
           setManagingVariantProduct(null)
         } else if (isBulkPriceModalOpen && !isBulkUpdating) {
           if (isConfirmingBulk) {
             setIsConfirmingBulk(false)
           } else {
-            setIsBulkPriceModalOpen(false)
+            handleCloseBulkPriceModal()
           }
-        } else if (isCsvModalOpen && !isCsvImporting) {
-          setIsCsvModalOpen(false)
         } else if (editingProduct && !isSubmitting) {
           setEditingProduct(null)
         } else if (isAddModalOpen && !isSubmitting) {
@@ -198,130 +272,16 @@ export function SellerProductsTab({
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
     }
-  }, [zoomedImage, managingVariantProduct, isBulkPriceModalOpen, isConfirmingBulk, isBulkUpdating, isCsvModalOpen, isCsvImporting, editingProduct, isAddModalOpen, setIsAddModalOpen, isSubmitting])
+  }, [zoomedImage, editingVariant, isUpdatingVariant, managingVariantProduct, isBulkPriceModalOpen, isConfirmingBulk, isBulkUpdating, handleCloseBulkPriceModal, editingProduct, isAddModalOpen, setIsAddModalOpen, isSubmitting])
 
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3500)
-
-  // Download CSV template
-  const handleDownloadCsvTemplate = () => {
-    const headers = ['name', 'description', 'price', 'category_id', 'sku', 'stock_quantity', 'image_url']
-    const sampleRows = [
-      ['Handmade Ceramic Mug', 'Artisanal stoneware coffee mug 350ml', '499', categories[0]?.id ? String(categories[0].id) : '1', 'MUG-CRM-01', '25', 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd'],
-      ['Linen Casual Shirt', 'Breathable 100% organic cotton linen shirt', '1499', categories[0]?.id ? String(categories[0].id) : '1', 'SHT-LIN-02', '15', 'https://images.unsplash.com/photo-1596755094514-f87e34085b2c']
-    ]
-    const csvContent = [headers.join(','), ...sampleRows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(','))].join('\n')
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'markethub_products_template.csv'
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  // Parse and import CSV
-  const handleCsvFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setIsCsvImporting(true)
-    setCsvFeedback(null)
-
-    try {
-      const text = await file.text()
-      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0)
-      if (lines.length <= 1) {
-        throw new Error('CSV file is empty or contains only headers.')
-      }
-
-      // Simple CSV row parser respecting quoted values
-      const parseRow = (line: string): string[] => {
-        const result: string[] = []
-        let current = ''
-        let inQuotes = false
-        for (let i = 0; i < line.length; i++) {
-          const char = line[i]
-          if (char === '"') {
-            if (inQuotes && line[i + 1] === '"') {
-              current += '"'
-              i++
-            } else {
-              inQuotes = !inQuotes
-            }
-          } else if (char === ',' && !inQuotes) {
-            result.push(current.trim())
-            current = ''
-          } else {
-            current += char
-          }
-        }
-        result.push(current.trim())
-        return result
-      }
-
-      const rows = lines.slice(1).map(parseRow)
-      let importedCount = 0
-      const errors: string[] = []
-
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]
-        const [name, description, price, category_id, sku, stock_quantity, image_url] = row
-        if (!name || !price) {
-          errors.push(`Row ${i + 2}: Missing product name or price.`)
-          continue
-        }
-
-        const priceNum = parseFloat(price)
-        if (isNaN(priceNum) || priceNum <= 0) {
-          errors.push(`Row ${i + 2}: Invalid price "${price}".`)
-          continue
-        }
-
-        const catId = parseInt(category_id, 10) || categories[0]?.id || 1
-        const stockNum = parseInt(stock_quantity, 10) || 0
-
-        try {
-          await onCreateProduct({
-            name,
-            description: description || undefined,
-            price: priceNum,
-            category_id: catId,
-            sku: sku || undefined,
-            stock_quantity: Math.max(0, stockNum),
-            image_url: image_url || undefined,
-            is_active: true,
-          })
-          importedCount++
-        } catch (itemErr) {
-          errors.push(`Row ${i + 2} (${name}): ${itemErr instanceof Error ? itemErr.message : 'Upload failed'}`)
-        }
-      }
-
-      if (importedCount > 0) {
-        showSuccess(`Successfully imported ${importedCount} products from CSV.`)
-        if (onRefreshProducts) void onRefreshProducts()
-      }
-
-      if (errors.length > 0) {
-        setCsvFeedback(`Encountered ${errors.length} issue(s):\n${errors.slice(0, 5).join('\n')}${errors.length > 5 ? `\n...and ${errors.length - 5} more` : ''}`)
-      } else {
-        setIsCsvModalOpen(false)
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to parse CSV file.'
-      setCsvFeedback(msg)
-      showError(msg)
-    } finally {
-      setIsCsvImporting(false)
-      e.target.value = ''
-    }
-  }
 
   // Categories derived strictly from the authenticated seller's listed products
   const sellerCategories = useMemo(() => {
     const map = new Map<number, { id: number; name: string; count: number }>()
     for (const p of products) {
       const existing = map.get(p.category_id)
-      const catName = categories.find((c) => c.id === p.category_id)?.name || p.category_name || `Category #${p.category_id}`
+      const catName = categories.find((c) => c.id === p.category_id)?.name || p.category_name || `Category ${p.category_id}`
       if (existing) {
         existing.count += 1
       } else {
@@ -382,12 +342,41 @@ export function SellerProductsTab({
     }
   }, [affectedProducts, bulkMode, parsedBulkValue, isValidBulkValue])
 
+  // Full catalog preview prioritized over page-limited local state
+  const effectivePreview = useMemo(() => {
+    if (bulkPreviewResult) {
+      const items = bulkPreviewResult.items.map((it) => ({
+        id: it.id,
+        name: it.name,
+        sku: it.sku,
+        imageUrl: it.image_url,
+        currentPrice: it.current_price,
+        newPrice: it.new_price,
+        diff: it.diff,
+        isInvalid: it.is_invalid,
+      }))
+      const invalidItems = items.filter((it) => it.isInvalid)
+      return {
+        totalCount: bulkPreviewResult.total_affected,
+        items,
+        hasInvalidPrice: bulkPreviewResult.has_invalid_price,
+        invalidItems,
+      }
+    }
+    return {
+      totalCount: affectedProducts.length,
+      items: previewData.items,
+      hasInvalidPrice: previewData.hasInvalidPrice,
+      invalidItems: previewData.invalidItems,
+    }
+  }, [bulkPreviewResult, affectedProducts.length, previewData])
+
   // Handle Bulk Price Update Submission
   const handleBulkPriceSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setBulkError(null)
 
-    if (affectedProducts.length === 0) {
+    if (effectivePreview.totalCount === 0) {
       setBulkError('No eligible products found for the selected category.')
       return
     }
@@ -398,10 +387,10 @@ export function SellerProductsTab({
       return
     }
 
-    if (previewData.hasInvalidPrice) {
-      const sample = previewData.invalidItems[0]
+    if (effectivePreview.hasInvalidPrice) {
+      const sample = effectivePreview.invalidItems[0]
       setBulkError(
-        `Price adjustment results in invalid price (<= ₹0) for "${sample.name}". Prices must remain at least ₹0.01.`
+        `Price adjustment results in invalid price (<= ₹0) for "${sample?.name || 'product'}". Prices must remain at least ₹0.01.`
       )
       return
     }
@@ -419,8 +408,7 @@ export function SellerProductsTab({
         fixed_change: bulkMode === 'FIXED' ? val : undefined,
       })
       showSuccess(res.message || `Updated prices for ${res.updated_count} products.`)
-      setIsBulkPriceModalOpen(false)
-      setIsConfirmingBulk(false)
+      handleCloseBulkPriceModal()
       setBulkValue('')
       if (onRefreshProducts) {
         await onRefreshProducts()
@@ -497,6 +485,10 @@ export function SellerProductsTab({
       setNewVariantStock('10')
       setNewVariantSize('')
       setNewVariantColor('')
+      if (managingVariantProduct) {
+        const updatedProd = await getSellerProduct(managingVariantProduct.id).catch(() => null)
+        if (updatedProd) setManagingVariantProduct(updatedProd)
+      }
       if (onRefreshProducts) await onRefreshProducts()
     } catch (err) {
       setVariantModalError(err instanceof Error ? err.message : 'Failed to create variant.')
@@ -505,10 +497,98 @@ export function SellerProductsTab({
     }
   }
 
+  const handleStartEditVariant = (variant: SellerProductVariant) => {
+    setEditingVariant(variant)
+    setEditVariantSku(variant.sku || '')
+    setEditVariantTitle(variant.title || '')
+    setEditVariantPrice(String(variant.price ?? ''))
+    setEditVariantStock(String(variant.stock_quantity ?? '0'))
+    const attrs = (variant.attributes || {}) as Record<string, unknown>
+    const sizeVal = attrs.size ?? attrs.Size ?? ''
+    const colorVal = attrs.color ?? attrs.Color ?? ''
+    setEditVariantSize(String(sizeVal || ''))
+    setEditVariantColor(String(colorVal || ''))
+    setEditVariantIsActive(Boolean(variant.is_active))
+    setEditVariantError(null)
+  }
+
+  const handleCloseEditVariant = () => {
+    setEditingVariant(null)
+    setEditVariantError(null)
+  }
+
+  const handleUpdateVariant = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingVariant || !managingVariantProduct) return
+    setEditVariantError(null)
+
+    if (!editVariantSku.trim() || !editVariantTitle.trim()) {
+      setEditVariantError('SKU and variant title are required.')
+      return
+    }
+    const priceNum = parseFloat(editVariantPrice)
+    if (isNaN(priceNum) || priceNum <= 0) {
+      setEditVariantError('Price must be greater than 0.')
+      return
+    }
+    const stockNum = parseInt(editVariantStock, 10)
+    if (isNaN(stockNum) || stockNum < 0) {
+      setEditVariantError('Stock quantity cannot be negative.')
+      return
+    }
+
+    // Preserve existing extra attributes and update size & color
+    const attributes: Record<string, string | number> = { ...(editingVariant.attributes || {}) }
+    if (editVariantSize.trim()) {
+      attributes.size = editVariantSize.trim()
+    } else {
+      delete attributes.size
+      delete attributes.Size
+    }
+    if (editVariantColor.trim()) {
+      attributes.color = editVariantColor.trim()
+    } else {
+      delete attributes.color
+      delete attributes.Color
+    }
+
+    setIsUpdatingVariant(true)
+    try {
+      const updated = await updateSellerProductVariant(editingVariant.id, {
+        sku: editVariantSku.trim(),
+        title: editVariantTitle.trim(),
+        price: priceNum,
+        stock_quantity: stockNum,
+        attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
+        is_active: editVariantIsActive,
+      })
+
+      // Update in local state without duplicating
+      setProductVariants((prev) => prev.map((v) => (v.id === updated.id ? updated : v)))
+      setVariantModalSuccess(`Variant "${updated.title}" updated successfully!`)
+      setEditingVariant(null)
+
+      // Refresh parent product summary and catalog
+      if (managingVariantProduct) {
+        const updatedProd = await getSellerProduct(managingVariantProduct.id).catch(() => null)
+        if (updatedProd) setManagingVariantProduct(updatedProd)
+      }
+      if (onRefreshProducts) await onRefreshProducts()
+    } catch (err) {
+      setEditVariantError(err instanceof Error ? err.message : 'Failed to update variant.')
+    } finally {
+      setIsUpdatingVariant(false)
+    }
+  }
+
   const handleToggleVariantActive = async (variant: SellerProductVariant) => {
     try {
       const updated = await updateSellerProductVariant(variant.id, { is_active: !variant.is_active })
       setProductVariants((prev) => prev.map((v) => (v.id === variant.id ? updated : v)))
+      if (managingVariantProduct) {
+        const updatedProd = await getSellerProduct(managingVariantProduct.id).catch(() => null)
+        if (updatedProd) setManagingVariantProduct(updatedProd)
+      }
       if (onRefreshProducts) await onRefreshProducts()
     } catch (err) {
       setVariantModalError(err instanceof Error ? err.message : 'Failed to update variant status.')
@@ -521,6 +601,10 @@ export function SellerProductsTab({
       await deleteSellerProductVariant(variantId)
       setProductVariants((prev) => prev.filter((v) => v.id !== variantId))
       setVariantModalSuccess(`Variant "${title}" removed.`)
+      if (managingVariantProduct) {
+        const updatedProd = await getSellerProduct(managingVariantProduct.id).catch(() => null)
+        if (updatedProd) setManagingVariantProduct(updatedProd)
+      }
       if (onRefreshProducts) await onRefreshProducts()
     } catch (err) {
       setVariantModalError(err instanceof Error ? err.message : 'Failed to delete variant.')
@@ -673,8 +757,12 @@ export function SellerProductsTab({
       setFormError('Cost price cannot be negative.')
       return
     }
+    const hasVariants = Boolean(
+      (editingProduct.variants_count && editingProduct.variants_count > 0) ||
+      (editingProduct.variants && editingProduct.variants.length > 0)
+    )
     const stockNum = parseInt(formStock, 10)
-    if (isNaN(stockNum) || stockNum < 0) {
+    if (!hasVariants && (isNaN(stockNum) || stockNum < 0)) {
       setFormError('Stock quantity cannot be negative.')
       return
     }
@@ -693,10 +781,11 @@ export function SellerProductsTab({
         category_id: formCategory,
         sku: formSku.trim() || undefined,
         image_url: formImage.trim() || undefined,
-        stock_quantity: stockNum,
+        stock_quantity: hasVariants ? undefined : stockNum,
         is_active: formIsActive,
       })
       setEditingProduct(null)
+      if (onRefreshProducts) await onRefreshProducts()
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not update product.')
     } finally {
@@ -734,6 +823,12 @@ export function SellerProductsTab({
   }, [onProductsQuery, products, selectedCategory, statusFilter, searchTerm])
 
   const totalCount = onProductsQuery ? (totalProducts ?? products.length) : filteredProducts.length
+
+  const editingHasVariants = Boolean(
+    editingProduct &&
+      ((editingProduct.variants_count && editingProduct.variants_count > 0) ||
+        (editingProduct.variants && editingProduct.variants.length > 0))
+  )
 
   return (
     <div className="seller-products">
@@ -823,16 +918,6 @@ export function SellerProductsTab({
               style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
             >
               Bulk Price
-            </button>
-
-            <button
-              type="button"
-              className="seller-btn-secondary"
-              onClick={() => setIsCsvModalOpen(true)}
-              title="Import products via CSV"
-              style={{ fontSize: '0.8rem', padding: '0.45rem 0.75rem' }}
-            >
-              Import CSV
             </button>
 
             <button
@@ -1028,11 +1113,6 @@ export function SellerProductsTab({
             totalCount={totalCount}
             pageSize={pageSize}
             onPageChange={(page) => setCurrentPage(page)}
-            onPageSizeChange={(newSize) => {
-              setPageSize(newSize)
-              setCurrentPage(1)
-            }}
-            pageSizeOptions={[10, 25, 50]}
             itemLabel="products"
           />
         )}
@@ -1325,6 +1405,11 @@ export function SellerProductsTab({
                       onChange={(e) => setFormPrice(e.target.value)}
                       required
                     />
+                    {editingHasVariants && (
+                      <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginBottom: 0 }}>
+                        Parent base price. Modifying this will not alter variant-specific prices.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1344,7 +1429,14 @@ export function SellerProductsTab({
                   </div>
 
                   <div className="seller-form-group">
-                    <label htmlFor={editStockId} className="seller-form-label">Stock Quantity *</label>
+                    <label htmlFor={editStockId} className="seller-form-label">
+                      Stock Quantity *
+                      {editingHasVariants && (
+                        <span style={{ marginLeft: '0.4rem', fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 400 }}>
+                          (Managed via Variants)
+                        </span>
+                      )}
+                    </label>
                     <input
                       id={editStockId}
                       type="number"
@@ -1352,8 +1444,19 @@ export function SellerProductsTab({
                       className="seller-form-input"
                       value={formStock}
                       onChange={(e) => setFormStock(e.target.value)}
-                      required
+                      required={!editingHasVariants}
+                      disabled={editingHasVariants}
+                      style={
+                        editingHasVariants
+                          ? { opacity: 0.7, cursor: 'not-allowed', backgroundColor: 'var(--bg-muted)' }
+                          : undefined
+                      }
                     />
+                    {editingHasVariants && (
+                      <p style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.25rem', marginBottom: 0 }}>
+                        Total inventory ({formStock} units) is automatically synced from active variants. Edit variants directly to adjust stock.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1564,6 +1667,14 @@ export function SellerProductsTab({
                                 <button
                                   type="button"
                                   className="seller-btn-secondary seller-btn-sm"
+                                  onClick={() => handleStartEditVariant(v)}
+                                  title="Edit variant details"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="seller-btn-secondary seller-btn-sm"
                                   onClick={() => handleToggleVariantActive(v)}
                                   title={v.is_active ? 'Disable variant' : 'Enable variant'}
                                 >
@@ -1697,6 +1808,164 @@ export function SellerProductsTab({
         </div>
       )}
 
+      {/* Edit Variant Modal */}
+      {editingVariant && (
+        <div
+          className="seller-modal-overlay"
+          style={{ zIndex: 1100 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isUpdatingVariant) {
+              handleCloseEditVariant()
+            }
+          }}
+        >
+          <div className="seller-modal-dialog" style={{ maxWidth: '580px' }}>
+            <div className="seller-modal-header">
+              <h3 className="seller-modal-title">Edit Variant: {editingVariant.title}</h3>
+              <button
+                type="button"
+                className="seller-modal-close"
+                onClick={handleCloseEditVariant}
+                disabled={isUpdatingVariant}
+                aria-label="Close edit variant modal"
+              >
+                &times;
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateVariant}>
+              <div className="seller-modal-body" style={{ gap: '0.85rem' }}>
+                {editVariantError && (
+                  <div className="seller-form-error" role="alert" style={{ margin: 0 }}>
+                    {editVariantError}
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Variant SKU *</label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      value={editVariantSku}
+                      onChange={(e) => setEditVariantSku(e.target.value)}
+                      required
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Variant Title *</label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      value={editVariantTitle}
+                      onChange={(e) => setEditVariantTitle(e.target.value)}
+                      required
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Price (₹ INR) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      className="seller-form-input"
+                      value={editVariantPrice}
+                      onChange={(e) => setEditVariantPrice(e.target.value)}
+                      required
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Stock Quantity *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      className="seller-form-input"
+                      value={editVariantStock}
+                      onChange={(e) => setEditVariantStock(e.target.value)}
+                      required
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Size (Optional)</label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="e.g. S, M, L, XL, 42"
+                      value={editVariantSize}
+                      onChange={(e) => setEditVariantSize(e.target.value)}
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                  <div>
+                    <label className="seller-form-label" style={{ fontSize: '0.78rem' }}>Color (Optional)</label>
+                    <input
+                      type="text"
+                      className="seller-form-input"
+                      placeholder="e.g. Onyx, Olive, Ivory"
+                      value={editVariantColor}
+                      onChange={(e) => setEditVariantColor(e.target.value)}
+                      style={{ fontSize: '0.82rem' }}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="seller-form-label" style={{ fontSize: '0.78rem', marginBottom: '0.35rem' }}>Status</label>
+                  <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="editVariantActive"
+                        checked={editVariantIsActive}
+                        onChange={() => setEditVariantIsActive(true)}
+                      />
+                      Active
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', cursor: 'pointer' }}>
+                      <input
+                        type="radio"
+                        name="editVariantActive"
+                        checked={!editVariantIsActive}
+                        onChange={() => setEditVariantIsActive(false)}
+                      />
+                      Disabled (Inactive)
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="seller-modal-footer">
+                <button
+                  type="button"
+                  className="seller-btn-secondary"
+                  onClick={handleCloseEditVariant}
+                  disabled={isUpdatingVariant}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="seller-btn-primary"
+                  disabled={isUpdatingVariant}
+                >
+                  {isUpdatingVariant ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Lightbox Zoom Modal */}
       {zoomedImage && (
         <div
@@ -1748,8 +2017,7 @@ export function SellerProductsTab({
           className="seller-modal-overlay"
           onClick={() => {
             if (!isBulkUpdating) {
-              setIsBulkPriceModalOpen(false)
-              setIsConfirmingBulk(false)
+              handleCloseBulkPriceModal()
             }
           }}
         >
@@ -1759,14 +2027,14 @@ export function SellerProductsTab({
             style={{
               maxWidth: '515px',
               width: '100%',
-              backgroundColor: '#FFFFFF',
+              backgroundColor: 'var(--seller-surface-bg, #FFFFFF)',
               borderRadius: '12px',
               padding: '1.5rem',
               boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
               display: 'flex',
               flexDirection: 'column',
               boxSizing: 'border-box',
-              border: 'none',
+              border: '1px solid var(--seller-border-subtle, #E2E8F0)',
             }}
           >
             {/* Header matching reference screenshot */}
@@ -1783,7 +2051,7 @@ export function SellerProductsTab({
                   margin: 0,
                   fontSize: '1.15rem',
                   fontWeight: 700,
-                  color: '#0F172A',
+                  color: 'var(--seller-text-primary, #0F172A)',
                   letterSpacing: '-0.01em',
                 }}
               >
@@ -1793,8 +2061,7 @@ export function SellerProductsTab({
                 type="button"
                 onClick={() => {
                   if (!isBulkUpdating) {
-                    setIsBulkPriceModalOpen(false)
-                    setIsConfirmingBulk(false)
+                    handleCloseBulkPriceModal()
                   }
                 }}
                 disabled={isBulkUpdating}
@@ -1802,7 +2069,7 @@ export function SellerProductsTab({
                 style={{
                   background: 'none',
                   border: 'none',
-                  color: '#94A3B8',
+                  color: 'var(--seller-text-muted, #94A3B8)',
                   fontSize: '1.15rem',
                   lineHeight: 1,
                   cursor: 'pointer',
@@ -1839,46 +2106,47 @@ export function SellerProductsTab({
                     style={{
                       padding: '0.65rem 0.85rem',
                       borderRadius: '8px',
-                      backgroundColor: '#F8FAFC',
-                      border: '1px solid #E2E8F0',
+                      backgroundColor: 'var(--seller-surface-hover, #F8FAFC)',
+                      border: '1px solid var(--seller-border-subtle, #E2E8F0)',
                       fontSize: '0.8rem',
                       lineHeight: 1.45,
-                      color: '#334155',
+                      color: 'var(--seller-text-secondary, #334155)',
                       marginBottom: '1rem',
                     }}
                   >
-                    You are about to update prices for <strong>{affectedProducts.length}</strong> product
-                    {affectedProducts.length !== 1 ? 's' : ''} in{' '}
+                    You are about to update prices for <strong>{effectivePreview.totalCount}</strong> product
+                    {effectivePreview.totalCount !== 1 ? 's' : ''} in{' '}
                     <strong>
                       {bulkCategory === 'ALL'
                         ? 'All Categories'
                         : sellerCategories.find((c) => c.id === bulkCategory)?.name || 'Selected Category'}
                     </strong>{' '}
                     by{' '}
-                    <strong style={{ color: parsedBulkValue > 0 ? '#10B981' : '#EF4444' }}>
+                    <strong style={{ color: parsedBulkValue > 0 ? 'var(--status-success-text, #10B981)' : 'var(--status-danger-text, #EF4444)' }}>
                       {parsedBulkValue > 0 ? `+${parsedBulkValue}` : parsedBulkValue}
                       {bulkMode === 'PERCENTAGE' ? '%' : ' ₹'}
                     </strong>
-                    . All changes will be executed in a single atomic database transaction.
+                    . All changes will be executed in a single atomic database transaction across your full catalog.
                   </div>
 
                   <div
                     style={{
-                      backgroundColor: '#F4F3EE',
+                      backgroundColor: 'var(--seller-surface-hover, #F4F3EE)',
                       borderRadius: '8px',
                       padding: '0.75rem 0.9rem',
                       marginBottom: '1.25rem',
+                      border: '1px solid var(--seller-border-subtle, rgba(0,0,0,0.06))',
                     }}
                   >
                     <div
                       style={{
                         fontSize: '0.78rem',
                         fontWeight: 600,
-                        color: '#334155',
+                        color: 'var(--seller-text-primary, #334155)',
                         marginBottom: '0.45rem',
                       }}
                     >
-                      Price Preview ({previewData.items.length} product{previewData.items.length !== 1 ? 's' : ''} eligible):
+                      Price Preview ({effectivePreview.totalCount} product{effectivePreview.totalCount !== 1 ? 's' : ''} eligible):
                     </div>
                     <div
                       style={{
@@ -1887,7 +2155,7 @@ export function SellerProductsTab({
                         paddingRight: '0.25rem',
                       }}
                     >
-                      {previewData.items.map((item) => (
+                      {effectivePreview.items.map((item) => (
                         <div
                           key={item.id}
                           style={{
@@ -1904,20 +2172,20 @@ export function SellerProductsTab({
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
                               maxWidth: '240px',
-                              color: '#334155',
+                              color: 'var(--seller-text-secondary, #334155)',
                             }}
                             title={item.name}
                           >
                             {item.name}
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
-                            <span style={{ textDecoration: 'line-through', color: '#94A3B8', fontSize: '0.75rem' }}>
+                            <span style={{ textDecoration: 'line-through', color: 'var(--seller-text-muted, #94A3B8)', fontSize: '0.75rem' }}>
                               {formatPrice(item.currentPrice)}
                             </span>
                             <span
                               style={{
                                 fontWeight: 700,
-                                color: item.isInvalid ? '#EF4444' : '#0F172A',
+                                color: item.isInvalid ? 'var(--status-danger-text, #EF4444)' : 'var(--seller-text-primary, #0F172A)',
                                 fontSize: '0.78rem',
                               }}
                             >
@@ -1937,9 +2205,9 @@ export function SellerProductsTab({
                         padding: '0.45rem 1.15rem',
                         fontSize: '0.8125rem',
                         fontWeight: 500,
-                        color: '#334155',
-                        backgroundColor: '#FFFFFF',
-                        border: '1px solid #CBD5E1',
+                        color: 'var(--seller-text-secondary, #334155)',
+                        backgroundColor: 'var(--seller-surface-bg, #FFFFFF)',
+                        border: '1px solid var(--seller-border-subtle, #CBD5E1)',
                         borderRadius: '6px',
                         cursor: 'pointer',
                       }}
@@ -1954,8 +2222,8 @@ export function SellerProductsTab({
                         padding: '0.45rem 1.15rem',
                         fontSize: '0.8125rem',
                         fontWeight: 500,
-                        color: '#FFFFFF',
-                        backgroundColor: '#0F172A',
+                        color: 'var(--seller-primary-btn-text, #FFFFFF)',
+                        backgroundColor: 'var(--seller-primary-btn-bg, #0F172A)',
                         border: 'none',
                         borderRadius: '6px',
                         cursor: isBulkUpdating ? 'not-allowed' : 'pointer',
@@ -1976,7 +2244,7 @@ export function SellerProductsTab({
                         display: 'block',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
-                        color: '#1E293B',
+                        color: 'var(--seller-text-primary, #1E293B)',
                         marginBottom: '0.35rem',
                       }}
                     >
@@ -1988,9 +2256,9 @@ export function SellerProductsTab({
                         height: '38px',
                         padding: '0 0.75rem',
                         fontSize: '0.875rem',
-                        color: '#1E293B',
-                        backgroundColor: '#FFFFFF',
-                        border: '1px solid #E2E8F0',
+                        color: 'var(--seller-text-primary, #1E293B)',
+                        backgroundColor: 'var(--seller-surface-bg, #FFFFFF)',
+                        border: '1px solid var(--seller-border-subtle, #E2E8F0)',
                         borderRadius: '8px',
                         outline: 'none',
                         cursor: 'pointer',
@@ -2018,7 +2286,7 @@ export function SellerProductsTab({
                         display: 'block',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
-                        color: '#1E293B',
+                        color: 'var(--seller-text-primary, #1E293B)',
                         marginBottom: '0.35rem',
                       }}
                     >
@@ -2032,9 +2300,9 @@ export function SellerProductsTab({
                           borderRadius: '6px',
                           fontSize: '0.8125rem',
                           fontWeight: bulkMode === 'PERCENTAGE' ? 600 : 500,
-                          backgroundColor: bulkMode === 'PERCENTAGE' ? '#0F172A' : '#FFFFFF',
-                          color: bulkMode === 'PERCENTAGE' ? '#FFFFFF' : '#334155',
-                          border: bulkMode === 'PERCENTAGE' ? '1px solid #0F172A' : '1px solid #E2E8F0',
+                          backgroundColor: bulkMode === 'PERCENTAGE' ? 'var(--seller-sidebar-active-bg, #0F172A)' : 'var(--seller-surface-bg, #FFFFFF)',
+                          color: bulkMode === 'PERCENTAGE' ? 'var(--seller-sidebar-active-text, #FFFFFF)' : 'var(--seller-text-secondary, #334155)',
+                          border: bulkMode === 'PERCENTAGE' ? '1px solid var(--seller-sidebar-active-bg, #0F172A)' : '1px solid var(--seller-border-subtle, #E2E8F0)',
                           cursor: 'pointer',
                           transition: 'all 0.15s ease',
                         }}
@@ -2052,9 +2320,9 @@ export function SellerProductsTab({
                           borderRadius: '6px',
                           fontSize: '0.8125rem',
                           fontWeight: bulkMode === 'FIXED' ? 600 : 500,
-                          backgroundColor: bulkMode === 'FIXED' ? '#0F172A' : '#FFFFFF',
-                          color: bulkMode === 'FIXED' ? '#FFFFFF' : '#334155',
-                          border: bulkMode === 'FIXED' ? '1px solid #0F172A' : '1px solid #E2E8F0',
+                          backgroundColor: bulkMode === 'FIXED' ? 'var(--seller-sidebar-active-bg, #0F172A)' : 'var(--seller-surface-bg, #FFFFFF)',
+                          color: bulkMode === 'FIXED' ? 'var(--seller-sidebar-active-text, #FFFFFF)' : 'var(--seller-text-secondary, #334155)',
+                          border: bulkMode === 'FIXED' ? '1px solid var(--seller-sidebar-active-bg, #0F172A)' : '1px solid var(--seller-border-subtle, #E2E8F0)',
                           cursor: 'pointer',
                           transition: 'all 0.15s ease',
                         }}
@@ -2075,7 +2343,7 @@ export function SellerProductsTab({
                         display: 'block',
                         fontSize: '0.8125rem',
                         fontWeight: 600,
-                        color: '#1E293B',
+                        color: 'var(--seller-text-primary, #1E293B)',
                         marginBottom: '0.35rem',
                       }}
                     >
@@ -2089,9 +2357,9 @@ export function SellerProductsTab({
                         height: '38px',
                         padding: '0 0.75rem',
                         fontSize: '0.875rem',
-                        color: '#1E293B',
-                        backgroundColor: '#FFFFFF',
-                        border: '1px solid #E2E8F0',
+                        color: 'var(--seller-text-primary, #1E293B)',
+                        backgroundColor: 'var(--seller-surface-bg, #FFFFFF)',
+                        border: '1px solid var(--seller-border-subtle, #E2E8F0)',
                         borderRadius: '8px',
                         outline: 'none',
                         boxSizing: 'border-box',
@@ -2108,56 +2376,63 @@ export function SellerProductsTab({
                       }}
                       required
                     />
-                    <div style={{ fontSize: '0.72rem', color: '#64748B', marginTop: '0.35rem' }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--seller-text-muted, #64748B)', marginTop: '0.35rem' }}>
                       Enter positive numbers to increase prices, or negative numbers to discount prices.
                     </div>
                   </div>
 
                   {/* Invalid Price Warning */}
-                  {previewData.hasInvalidPrice && (
+                  {effectivePreview.hasInvalidPrice && (
                     <div
                       style={{
                         padding: '0.5rem 0.75rem',
-                        backgroundColor: '#FEF2F2',
-                        color: '#EF4444',
+                        backgroundColor: 'var(--status-danger-bg, #FEF2F2)',
+                        color: 'var(--status-danger-text, #EF4444)',
                         borderRadius: '6px',
                         fontSize: '0.75rem',
                         lineHeight: 1.4,
                         marginBottom: '0.75rem',
                       }}
                     >
-                      ⚠️ Cannot apply: Resulting price for {previewData.invalidItems.length} product(s) would be ₹0.00
-                      or negative (e.g. "{previewData.invalidItems[0].name}" would become{' '}
-                      {formatPrice(previewData.invalidItems[0].newPrice)}). All prices must remain at least ₹0.01.
+                      ⚠️ Cannot apply: Resulting price for {effectivePreview.invalidItems.length} product(s) would be ₹0.00
+                      or negative (e.g. "{effectivePreview.invalidItems[0]?.name}" would become{' '}
+                      {formatPrice(effectivePreview.invalidItems[0]?.newPrice ?? 0)}). All prices must remain at least ₹0.01.
                     </div>
                   )}
 
                   {/* 4. Contained Price Preview panel matching reference screenshot */}
                   <div
                     style={{
-                      backgroundColor: '#F4F3EE',
+                      backgroundColor: 'var(--seller-surface-hover, #F4F3EE)',
                       borderRadius: '8px',
                       padding: '0.75rem 0.9rem',
                       marginBottom: '1.25rem',
+                      border: '1px solid var(--seller-border-subtle, rgba(0,0,0,0.06))',
                     }}
                   >
                     <div
                       style={{
                         fontSize: '0.78rem',
                         fontWeight: 600,
-                        color: '#334155',
+                        color: 'var(--seller-text-primary, #334155)',
                         marginBottom: '0.45rem',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
                       }}
                     >
-                      Price Preview ({affectedProducts.length} product{affectedProducts.length !== 1 ? 's' : ''} eligible):
+                      <span>Price Preview ({effectivePreview.totalCount} product{effectivePreview.totalCount !== 1 ? 's' : ''} eligible):</span>
+                      {isLoadingBulkPreview && (
+                        <span style={{ fontSize: '0.7rem', color: 'var(--seller-text-muted, #64748B)', fontWeight: 400 }}>Updating preview...</span>
+                      )}
                     </div>
 
-                    {affectedProducts.length === 0 ? (
+                    {effectivePreview.totalCount === 0 ? (
                       <div
                         style={{
                           padding: '1rem',
                           textAlign: 'center',
-                          color: '#94A3B8',
+                          color: 'var(--seller-text-muted, #94A3B8)',
                           fontSize: '0.78rem',
                         }}
                       >
@@ -2171,7 +2446,7 @@ export function SellerProductsTab({
                           paddingRight: '0.25rem',
                         }}
                       >
-                        {previewData.items.map((item) => (
+                        {effectivePreview.items.map((item) => (
                           <div
                             key={item.id}
                             style={{
@@ -2188,7 +2463,7 @@ export function SellerProductsTab({
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
                                 maxWidth: '240px',
-                                color: '#334155',
+                                color: 'var(--seller-text-secondary, #334155)',
                               }}
                               title={item.name}
                             >
@@ -2198,7 +2473,7 @@ export function SellerProductsTab({
                               <span
                                 style={{
                                   textDecoration: 'line-through',
-                                  color: '#94A3B8',
+                                  color: 'var(--seller-text-muted, #94A3B8)',
                                   fontSize: '0.75rem',
                                 }}
                               >
@@ -2207,7 +2482,7 @@ export function SellerProductsTab({
                               <span
                                 style={{
                                   fontWeight: 700,
-                                  color: item.isInvalid ? '#EF4444' : '#0F172A',
+                                  color: item.isInvalid ? 'var(--status-danger-text, #EF4444)' : 'var(--seller-text-primary, #0F172A)',
                                   fontSize: '0.78rem',
                                 }}
                               >
@@ -2228,16 +2503,13 @@ export function SellerProductsTab({
                         padding: '0.45rem 1.15rem',
                         fontSize: '0.8125rem',
                         fontWeight: 500,
-                        color: '#334155',
-                        backgroundColor: '#FFFFFF',
-                        border: '1px solid #CBD5E1',
+                        color: 'var(--seller-text-secondary, #334155)',
+                        backgroundColor: 'var(--seller-surface-bg, #FFFFFF)',
+                        border: '1px solid var(--seller-border-subtle, #CBD5E1)',
                         borderRadius: '6px',
                         cursor: 'pointer',
                       }}
-                      onClick={() => {
-                        setIsBulkPriceModalOpen(false)
-                        setIsConfirmingBulk(false)
-                      }}
+                      onClick={handleCloseBulkPriceModal}
                       disabled={isBulkUpdating}
                     >
                       Cancel
@@ -2248,8 +2520,8 @@ export function SellerProductsTab({
                         padding: '0.45rem 1.15rem',
                         fontSize: '0.8125rem',
                         fontWeight: 500,
-                        color: '#FFFFFF',
-                        backgroundColor: '#0F172A',
+                        color: 'var(--seller-primary-btn-text, #FFFFFF)',
+                        backgroundColor: 'var(--seller-primary-btn-bg, #0F172A)',
                         border: 'none',
                         borderRadius: '6px',
                         cursor:
@@ -2284,84 +2556,6 @@ export function SellerProductsTab({
         </div>
       )}
 
-      {/* CSV Bulk Import Modal */}
-      {isCsvModalOpen && (
-        <div className="seller-modal-overlay" onClick={() => setIsCsvModalOpen(false)}>
-          <div
-            className="seller-modal-dialog"
-            onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '520px' }}
-          >
-            <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Bulk Import Products (CSV)</h3>
-              <button
-                type="button"
-                className="seller-modal-close"
-                onClick={() => setIsCsvModalOpen(false)}
-              >
-                &times;
-              </button>
-            </div>
-            <div className="seller-modal-body">
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '1rem' }}>
-                Upload a standard CSV file to rapidly list multiple catalog items. Download our pre-formatted template to ensure compatibility.
-              </p>
-
-              <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1.25rem' }}>
-                <button
-                  type="button"
-                  className="seller-btn-secondary seller-btn-sm"
-                  onClick={handleDownloadCsvTemplate}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="7 10 12 15 17 10" />
-                    <line x1="12" y1="15" x2="12" y2="3" />
-                  </svg>
-                  Download CSV Template
-                </button>
-              </div>
-
-              <div className="seller-form-group">
-                <label className="seller-form-label">Select CSV File</label>
-                <input
-                  type="file"
-                  accept=".csv,text/csv"
-                  className="seller-form-input"
-                  onChange={handleCsvFileSelected}
-                  disabled={isCsvImporting}
-                  style={{ padding: '0.5rem' }}
-                />
-              </div>
-
-              {isCsvImporting && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.75rem', backgroundColor: 'var(--bg-muted)', borderRadius: '6px' }}>
-                  <div className="seller-spinner" style={{ width: '18px', height: '18px' }} />
-                  <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Parsing and importing products into your catalog...</span>
-                </div>
-              )}
-
-              {csvFeedback && (
-                <div style={{ marginTop: '0.75rem', padding: '0.75rem', backgroundColor: 'var(--bg-surface-hover)', borderRadius: '6px', fontSize: '0.78rem', color: 'var(--text-secondary)', whiteSpace: 'pre-line', border: '1px solid var(--border-subtle)' }}>
-                  {csvFeedback}
-                </div>
-              )}
-            </div>
-
-            <div className="seller-modal-footer">
-              <button
-                type="button"
-                className="seller-btn-secondary"
-                onClick={() => setIsCsvModalOpen(false)}
-                disabled={isCsvImporting}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

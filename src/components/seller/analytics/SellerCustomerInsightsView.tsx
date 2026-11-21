@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import type { CustomerInsightsResponse } from '../../../types/seller'
+import type { CustomerInsightsResponse, SellerActiveTab, SellerNavigateOptions } from '../../../types/seller'
 import { getCustomerInsights } from '../../../services/sellerService'
 import { formatPrice } from '../../../utils/currency'
 
@@ -9,6 +9,7 @@ interface SellerCustomerInsightsViewProps {
   endDate?: string
   refreshTrigger?: number
   isActive?: boolean
+  onNavigateTab?: (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
 }
 
 export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProps> = ({
@@ -17,6 +18,7 @@ export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProp
   endDate,
   refreshTrigger = 0,
   isActive = true,
+  onNavigateTab,
 }) => {
   const [data, setData] = useState<CustomerInsightsResponse | null>(null)
   const [fetchedKey, setFetchedKey] = useState<string>('')
@@ -81,7 +83,11 @@ export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProp
       ) : data && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-            <div style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+            <div
+              style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+              onClick={() => onNavigateTab?.('orders', { orderStatus: 'ALL' })}
+              title="Click to view all orders"
+            >
               <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--seller-text-muted, #64748B)', textTransform: 'uppercase' }}>
                 Unique Customers
               </div>
@@ -117,7 +123,11 @@ export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProp
               </div>
             </div>
 
-            <div style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)' }}>
+            <div
+              style={{ padding: '1rem', background: 'var(--seller-surface-bg, #FFFFFF)', borderRadius: '10px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', cursor: 'pointer' }}
+              onClick={() => onNavigateTab?.('orders', { orderStatus: 'ALL' })}
+              title="Click to view orders contributing to customer spend"
+            >
               <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--seller-text-muted, #64748B)', textTransform: 'uppercase' }}>
                 Total Customer Spend
               </div>
@@ -152,7 +162,10 @@ export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProp
                         alignItems: 'center',
                         paddingBottom: '0.6rem',
                         borderBottom: idx !== data.top_customers.length - 1 ? '1px solid var(--seller-border-subtle, #E2E8F0)' : 'none',
+                        cursor: 'pointer',
                       }}
+                      onClick={() => onNavigateTab?.('orders', { search: c.customer_email || c.customer_name })}
+                      title={`Click to view orders placed by ${c.customer_name}`}
                     >
                       <div>
                         <div style={{ fontWeight: 600, fontSize: '0.85rem', color: 'var(--seller-text-primary, #0F172A)' }}>
@@ -185,7 +198,12 @@ export const SellerCustomerInsightsView: React.FC<SellerCustomerInsightsViewProp
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
                   {data.geographic_distribution.map((geo) => (
-                    <div key={geo.location} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem' }}>
+                    <div
+                      key={geo.location}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', cursor: 'pointer', padding: '0.2rem 0' }}
+                      onClick={() => onNavigateTab?.('orders', { search: geo.location })}
+                      title={`Click to view orders from ${geo.location}`}
+                    >
                       <span style={{ fontWeight: 600, color: 'var(--seller-text-primary, #0F172A)' }}>
                         📍 {geo.location}
                       </span>

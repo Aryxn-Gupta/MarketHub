@@ -48,8 +48,8 @@ export function CategoryPage({
     return null
   }, [category, categorySlug, allCategories])
 
-  // Pagination & data fetching state (20 products per page)
-  const pageSize = 20
+  // Pagination & data fetching state (10 products per page)
+  const pageSize = 10
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [categoryProducts, setCategoryProducts] = useState<PublicProduct[]>([])
   const [totalProducts, setTotalProducts] = useState<number>(0)

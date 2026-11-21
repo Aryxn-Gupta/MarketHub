@@ -690,7 +690,7 @@ def list_admin_users(
         "registered_desc",
         description="Sort by registered_desc, registered_asc, name_asc, or name_desc",
     ),
-    limit: int = Query(10, ge=1, le=500, description="Records per page"),
+    limit: int = Query(10, ge=1, le=10, description="Records per page (fixed at 10)"),
     offset: int = Query(0, ge=0, description="Offset for pagination"),
     start_date: str | None = Query(None, description="Filter users registered on or after this ISO date (YYYY-MM-DD)"),
     end_date: str | None = Query(None, description="Filter users registered on or before this ISO date (YYYY-MM-DD)"),
@@ -698,6 +698,7 @@ def list_admin_users(
     db: Session = Depends(get_db),
 ):
     """Return paginated platform users with optional role filtering, search, and boutique shop status."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     if not isinstance(role, str):
         role = None
     if not isinstance(search, str):
@@ -863,7 +864,7 @@ def list_admin_users(
 def list_seller_applications(
     status: str | None = Query(None, description="Status filter: ALL, PENDING, APPROVED, REJECTED"),
     search: str | None = Query(None, description="Search by application ID, user ID, applicant name, email, or shop name"),
-    limit: int = Query(10, ge=1, le=100, description="Applications per page (max 100)"),
+    limit: int = Query(10, ge=1, le=10, description="Applications per page (fixed at 10)"),
     offset: int = Query(0, ge=0, description="Number of matching applications to skip"),
     start_date: str | None = Query(None, description="Start date (YYYY-MM-DD or ISO string)"),
     end_date: str | None = Query(None, description="End date (YYYY-MM-DD or ISO string)"),
@@ -871,7 +872,7 @@ def list_seller_applications(
     db: Session = Depends(get_db),
 ):
     """Return seller applications filtered by status with applicant details."""
-    limit = 10 if not isinstance(limit, int) else limit
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10 if isinstance(limit, int) else 10
     offset = 0 if not isinstance(offset, int) else offset
     if not isinstance(status, str):
         status = None
@@ -1121,12 +1122,13 @@ def list_admin_products(
     moderation_status: str | None = Query(None, description="ALL, APPROVED, SUSPENDED"),
     search: str | None = Query(None, description="Search by title, SKU, seller name, or shop name"),
     page: int | None = Query(None, ge=1, description="1-based page number"),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """List platform-wide merchant products with store details for administrative moderation."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     if page is not None:
         offset = (page - 1) * limit
 
@@ -1308,7 +1310,7 @@ def get_admin_support_queries(
     status: str | None = Query(None, description="Filter by ticket status: ALL, OPEN, IN_PROGRESS, RESOLVED, CLOSED"),
     search: str | None = Query(None, description="Search by submitter name, email, subject, or query ID"),
     sort: str | None = Query("newest", description="Sort order: newest or oldest"),
-    limit: int = Query(10, ge=1, le=100, description="Max records to return"),
+    limit: int = Query(10, ge=1, le=10, description="Max records to return (fixed at 10)"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
     start_date: str | None = Query(None, description="Start date (YYYY-MM-DD or ISO string)"),
     end_date: str | None = Query(None, description="End date (YYYY-MM-DD or ISO string)"),
@@ -1316,6 +1318,7 @@ def get_admin_support_queries(
     db: Session = Depends(get_db),
 ):
     """Retrieve support queries submitted via Contact Support for Admin review (Admin-only)."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     limit = 10 if not isinstance(limit, int) else limit
     offset = 0 if not isinstance(offset, int) else offset
     if not isinstance(status, str):
@@ -2214,11 +2217,13 @@ def get_failed_notifications(
     offset: int = Query(0, ge=0),
     seller_page: int = Query(1, ge=1),
     support_page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=100),
+    page_size: int = Query(10, ge=1, le=10),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Retrieve failed and pending notifications across seller applications and support replies (Admin-only)."""
+    page_size = min(max(page_size, 1), 10) if isinstance(page_size, int) else 10
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     # 1. Seller applications query
     seller_query = db.query(SellerApplication, User).join(User, User.id == SellerApplication.user_id)
     if status_filter.upper() == "FAILED":
@@ -2355,12 +2360,13 @@ def list_admin_orders(
     payment_status: str | None = Query(None, description="Filter by payment status"),
     start_date: str | None = Query(None),
     end_date: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Retrieve all marketplace customer orders with multi-vendor breakdowns (Admin only)."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     query = db.query(Order)
     if isinstance(seller_id, int):
         seller = (
@@ -3348,12 +3354,13 @@ def adjust_admin_product_inventory(
 def list_admin_inventory_adjustments(
     product_id: int | None = Query(None),
     seller_id: int | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Paginated list of all inventory adjustments across the marketplace."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     query = (
         db.query(InventoryAdjustment, Product.name.label("product_name"), User.name.label("seller_name"))
         .join(Product, InventoryAdjustment.product_id == Product.id)
@@ -3522,7 +3529,7 @@ def list_admin_returns(
         "CANCELLED",
     ] = "ALL",
     search: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     start_date: str | None = Query(None),
     end_date: str | None = Query(None),
@@ -3530,6 +3537,7 @@ def list_admin_returns(
     db: Session = Depends(get_db),
 ):
     """Retrieve all return requests across all merchants (Admin only)."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     buyer_user = aliased(User, name="buyer_user")
     seller_user = aliased(User, name="seller_user")
 
@@ -3725,7 +3733,7 @@ def update_admin_return_decision(
 def list_admin_refunds(
     status: str | None = Query(None),
     search: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     start_date: str | None = Query(None),
     end_date: str | None = Query(None),
@@ -3733,6 +3741,7 @@ def list_admin_refunds(
     db: Session = Depends(get_db),
 ):
     """Retrieve all refund requests across the marketplace (Admin only)."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     buyer_user = aliased(User, name="buyer_user")
     seller_user = aliased(User, name="seller_user")
 
@@ -3877,11 +3886,12 @@ def list_admin_reviews(
     rating: int | None = Query(None, ge=1, le=5),
     search: str | None = Query(None),
     page: int = Query(1, ge=1),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Retrieve all platform product reviews for content moderation (Admin only)."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     offset = (page - 1) * limit
     query = (
         db.query(ProductReview, Product.name.label("product_name"), User.name.label("user_name"), User.email.label("user_email"))
@@ -4103,12 +4113,13 @@ def get_admin_audit_logs(
     entity_type: str | None = Query(None),
     search: str | None = Query(None),
     status: str | None = Query(None),
-    limit: int = Query(10, ge=1, le=100),
+    limit: int = Query(10, ge=1, le=10),
     offset: int = Query(0, ge=0),
     current_admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     """Paginated list of platform administrative actions for compliance and security audit."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     query = db.query(AdminAuditLog)
     if action and action.strip():
         query = query.filter(AdminAuditLog.action.ilike(f"%{action.strip()}%"))

@@ -17,7 +17,7 @@ interface SearchResultsPageProps {
   onRetry?: () => void
 }
 
-const PAGE_SIZE = 12
+const PAGE_SIZE = 10
 
 export function SearchResultsPage({
   query,

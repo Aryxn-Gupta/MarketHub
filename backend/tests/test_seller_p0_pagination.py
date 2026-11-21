@@ -40,6 +40,7 @@ from app.api.routes.seller import (
     list_seller_refunds,
     get_seller_inquiries,
     list_seller_orders,
+    get_seller_analytics,
 )
 
 
@@ -272,15 +273,15 @@ def test_seller_products_server_pagination(db, setup_data):
     assert page1["total"] == 60
     assert len(page1["products"]) == 10
 
-    # Test page size 25 (page 2 -> offset 25)
-    page2_25 = list_seller_products(limit=25, offset=25, seller=seller_a, db=db)
-    assert page2_25["total"] == 60
-    assert len(page2_25["products"]) == 25
+    # Test page size 10 (page 2 -> offset 10)
+    page2 = list_seller_products(limit=10, offset=10, seller=seller_a, db=db)
+    assert page2["total"] == 60
+    assert len(page2["products"]) == 10
 
-    # Test page size 50 (page 2 -> offset 50 to access beyond the old 50-limit barrier)
-    page2_50 = list_seller_products(limit=50, offset=50, seller=seller_a, db=db)
-    assert page2_50["total"] == 60
-    assert len(page2_50["products"]) == 10  # products 51 to 60
+    # Test limit capped at maximum 10 even if higher limit is requested
+    page_capped = list_seller_products(limit=25, offset=20, seller=seller_a, db=db)
+    assert page_capped["total"] == 60
+    assert len(page_capped["products"]) == 10  # Capped at max 10 records per request
 
 
 def test_seller_products_filters_and_search(db, setup_data):
@@ -326,15 +327,15 @@ def test_seller_refunds_server_pagination(db, setup_data):
     assert page1["total"] == 35
     assert len(page1["refunds"]) == 10
 
-    # Test page size 25 with offset 25 (accessing items 26-35 beyond the old 25-record limit)
-    page2_25 = list_seller_refunds(limit=25, offset=25, seller=seller_a, db=db)
-    assert page2_25["total"] == 35
-    assert len(page2_25["refunds"]) == 10
+    # Test page size 10 (page 2 with offset 10)
+    page2 = list_seller_refunds(limit=10, offset=10, seller=seller_a, db=db)
+    assert page2["total"] == 35
+    assert len(page2["refunds"]) == 10
 
-    # Test page size 50
-    all_50 = list_seller_refunds(limit=50, offset=0, seller=seller_a, db=db)
-    assert all_50["total"] == 35
-    assert len(all_50["refunds"]) == 35
+    # Test limit capped at maximum 10 even if higher limit (50) is requested
+    capped_50 = list_seller_refunds(limit=50, offset=0, seller=seller_a, db=db)
+    assert capped_50["total"] == 35
+    assert len(capped_50["refunds"]) == 10  # Capped at max 10 records per request
 
 
 def test_seller_refunds_status_filtering_and_isolation(db, setup_data):
@@ -359,15 +360,15 @@ def test_seller_inquiries_server_pagination(db, setup_data):
     assert page1.total == 35
     assert len(page1.inquiries) == 10
 
-    # Test page size 25 with offset 25 (accessing beyond 25 items)
-    page2_25 = get_seller_inquiries(limit=25, offset=25, seller=seller_a, db=db)
-    assert page2_25.total == 35
-    assert len(page2_25.inquiries) == 10
+    # Test page size 10 (page 2 with offset 10)
+    page2 = get_seller_inquiries(limit=10, offset=10, seller=seller_a, db=db)
+    assert page2.total == 35
+    assert len(page2.inquiries) == 10
 
-    # Test page size 50
-    page_50 = get_seller_inquiries(limit=50, offset=0, seller=seller_a, db=db)
-    assert page_50.total == 35
-    assert len(page_50.inquiries) == 35
+    # Test limit capped at maximum 10 even if higher limit (50) is requested
+    page_capped = get_seller_inquiries(limit=50, offset=0, seller=seller_a, db=db)
+    assert page_capped.total == 35
+    assert len(page_capped.inquiries) == 10  # Capped at max 10 records per request
 
 
 def test_seller_inquiries_filtering_search_and_isolation(db, setup_data):
@@ -448,3 +449,189 @@ def test_seller_orders_payment_status_filtering(db, setup_data):
     a_order_item_ids = {o["id"] for o in all_res["orders"]}
     b_order_item_ids = {o["id"] for o in b_res["orders"]}
     assert a_order_item_ids.isdisjoint(b_order_item_ids)
+
+
+def test_seller_orders_date_filtering(db, setup_data):
+    """Test date range and single-day filtering for seller orders."""
+    seller_a = setup_data["seller_a"]
+    buyer = db.query(User).filter(User.role == "CUSTOMER").first()
+    prod_a = db.query(Product).filter(Product.seller_id == seller_a.seller_id).first()
+
+    # Create an order on 2026-11-03 10:00:00 IST (UTC: 04:30:00)
+    dt_nov3 = datetime(2026, 11, 3, 4, 30, 0, tzinfo=timezone.utc)
+    order_nov3 = Order(
+        buyer_id=buyer.id,
+        customer_name="Nov 3 Customer",
+        customer_email="nov3@example.com",
+        shipping_address="123 Nov 3 St",
+        total_amount=Decimal(1000),
+        status="CONFIRMED",
+        payment_status="PAID",
+        created_at=dt_nov3,
+    )
+    db.add(order_nov3)
+    db.flush()
+
+    item_nov3 = OrderItem(
+        order_id=order_nov3.id,
+        product_id=prod_a.id,
+        quantity=1,
+        price_at_purchase=Decimal(1000),
+        seller_id=seller_a.seller_id,
+        fulfillment_status="DELIVERED",
+    )
+    db.add(item_nov3)
+    db.flush()
+
+    # Test order_date filter
+    res_nov3 = list_seller_orders(order_date="2026-11-03", seller=seller_a, db=db)
+    assert res_nov3["total"] >= 1
+    assert any(o["order_id"] == order_nov3.id for o in res_nov3["orders"])
+
+    # Test start_date and end_date
+    res_range = list_seller_orders(start_date="2026-11-03", end_date="2026-11-03", seller=seller_a, db=db)
+    assert res_range["total"] >= 1
+    assert any(o["order_id"] == order_nov3.id for o in res_range["orders"])
+
+    # Test a date with no orders
+    res_empty = list_seller_orders(order_date="2025-01-01", seller=seller_a, db=db)
+    assert res_empty["total"] == 0
+    assert len(res_empty["orders"]) == 0
+
+
+def test_sales_trend_click_navigation_parity(db, setup_data):
+    """Regression test:
+    Simulates the exact user bug report:
+    On 2026-11-03:
+    - 1 cancelled order (₹699.00)
+    - 1 delivered order (₹899.00)
+    - 1 delivered order (₹699.00)
+    Graph tooltip must show: ₹1,598.00 and 2 orders.
+    Destination click navigation must return exactly those same 2 orders for ₹1,598.00 and 0 cancelled orders.
+    """
+    seller_test = setup_data["seller_b"]
+    buyer = db.query(User).filter(User.role == "CUSTOMER").first()
+
+    # Create boutique product
+    prod_test = Product(
+        name="Regression Test Smartphone",
+        price=Decimal(100),
+        stock_quantity=50,
+        seller_id=seller_test.seller_id,
+        category_id=setup_data["cat1_id"],
+        is_active=True,
+    )
+    db.add(prod_test)
+    db.flush()
+
+    # Nov 3 IST: 15:00:00 (UTC: 09:30:00)
+    dt_nov3 = datetime(2026, 11, 3, 9, 30, 0, tzinfo=timezone.utc)
+
+    # 1. Cancelled order
+    ord_cancelled = Order(
+        buyer_id=buyer.id,
+        customer_name="Cancelled Buyer",
+        customer_email="cancelled@example.com",
+        shipping_address="Cancelled St",
+        total_amount=Decimal("699.00"),
+        status="CONFIRMED",
+        payment_status="PENDING",
+        created_at=dt_nov3,
+    )
+    db.add(ord_cancelled)
+    db.flush()
+    item_cancelled = OrderItem(
+        order_id=ord_cancelled.id,
+        product_id=prod_test.id,
+        quantity=1,
+        price_at_purchase=Decimal("699.00"),
+        subtotal=Decimal("699.00"),
+        seller_id=seller_test.seller_id,
+        fulfillment_status="CANCELLED",
+    )
+    db.add(item_cancelled)
+
+    # 2. Delivered order A (899.00)
+    ord_del_a = Order(
+        buyer_id=buyer.id,
+        customer_name="Delivered Buyer A",
+        customer_email="del_a@example.com",
+        shipping_address="Delivered St A",
+        total_amount=Decimal("899.00"),
+        status="CONFIRMED",
+        payment_status="PAID",
+        created_at=dt_nov3,
+    )
+    db.add(ord_del_a)
+    db.flush()
+    item_del_a = OrderItem(
+        order_id=ord_del_a.id,
+        product_id=prod_test.id,
+        quantity=1,
+        price_at_purchase=Decimal("899.00"),
+        subtotal=Decimal("899.00"),
+        seller_id=seller_test.seller_id,
+        fulfillment_status="DELIVERED",
+    )
+    db.add(item_del_a)
+
+    # 3. Delivered order B (699.00)
+    ord_del_b = Order(
+        buyer_id=buyer.id,
+        customer_name="Delivered Buyer B",
+        customer_email="del_b@example.com",
+        shipping_address="Delivered St B",
+        total_amount=Decimal("699.00"),
+        status="CONFIRMED",
+        payment_status="PAID",
+        created_at=dt_nov3,
+    )
+    db.add(ord_del_b)
+    db.flush()
+    item_del_b = OrderItem(
+        order_id=ord_del_b.id,
+        product_id=prod_test.id,
+        quantity=1,
+        price_at_purchase=Decimal("699.00"),
+        subtotal=Decimal("699.00"),
+        seller_id=seller_test.seller_id,
+        fulfillment_status="DELIVERED",
+    )
+    db.add(item_del_b)
+    db.flush()
+
+    # Step A: Check Analytics Sales Trend for custom range covering 2026-11-03
+    analytics = get_seller_analytics(
+        period="custom",
+        start_date="2026-11-03",
+        end_date="2026-11-03",
+        seller=seller_test,
+        db=db,
+    )
+    sales_trend = analytics.get("sales_trend", [])
+    assert len(sales_trend) == 1
+    point = sales_trend[0]
+    assert point["date"] == "2026-11-03"
+    assert point["sales"] == 1598.00  # 899.00 + 699.00
+    assert point["orders"] == 2  # excludes cancelled order
+
+    # Step B: Check Destination Orders Page query with date and status=NON_CANCELLED
+    orders_res = list_seller_orders(
+        order_date="2026-11-03",
+        status="NON_CANCELLED",
+        seller=seller_test,
+        db=db,
+    )
+    assert orders_res["total"] == 2
+    assert len(orders_res["orders"]) == 2
+
+    # Verify orders are exactly the 2 contributing orders
+    returned_order_ids = {o["order_id"] for o in orders_res["orders"]}
+    assert ord_del_a.id in returned_order_ids
+    assert ord_del_b.id in returned_order_ids
+    assert ord_cancelled.id not in returned_order_ids
+
+    # Verify matching revenue
+    total_returned_rev = sum(o["total_item_price"] for o in orders_res["orders"])
+    assert total_returned_rev == 1598.00
+

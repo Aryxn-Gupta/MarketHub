@@ -470,7 +470,7 @@ export function AdminSellerProductsTab({
                           {p.shop_name || 'Boutique'}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                          {p.seller_name || `Merchant #${p.seller_id}`}
+                          {p.seller_name || `Merchant ${p.seller_id}`}
                         </div>
                       </div>
                     </td>

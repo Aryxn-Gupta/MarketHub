@@ -1,23 +1,21 @@
 import React, { useState, useId, useMemo, useEffect } from 'react'
 import type {
   InventoryItem,
-  InventoryAdjustmentItem,
   InventoryAdjustmentPayload,
   SellerInventoryResponse,
 } from '../../types/seller'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 import { formatPrice } from '../../utils/currency'
-import { formatDateTime } from '../../utils/date'
 import { SellerInventoryForecasting } from './SellerInventoryForecasting'
 
 interface SellerInventoryTabProps {
   inventory: InventoryItem[]
   inventoryMeta: SellerInventoryResponse | null
-  adjustments: InventoryAdjustmentItem[]
   isLoading: boolean
   error: string | null
   targetFilter?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null
+  targetSearch?: string | null
   onAdjustStock: (productId: number, payload: InventoryAdjustmentPayload) => Promise<void>
   onInventoryQuery: (page: number, search: string, stockStatus: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK') => Promise<void>
 }
@@ -25,32 +23,37 @@ interface SellerInventoryTabProps {
 export function SellerInventoryTab({
   inventory,
   inventoryMeta,
-  adjustments,
   isLoading,
   error,
   targetFilter: initialTargetFilter,
+  targetSearch: initialTargetSearch,
   onAdjustStock,
   onInventoryQuery,
 }: SellerInventoryTabProps) {
   const [subTab, setSubTab] = useState<'stock' | 'forecast'>('stock')
-  const [searchTerm, setSearchTerm] = useState('')
+  const [searchTerm, setSearchTerm] = useState(initialTargetSearch || '')
   const [filterMode, setFilterMode] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'>(initialTargetFilter || 'ALL')
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
   const [adjustingItem, setAdjustingItem] = useState<InventoryItem | null>(null)
-  const [isViewingHistory, setIsViewingHistory] = useState(false)
-  const [historyPage, setHistoryPage] = useState(1)
-  const historyPageSize = 8
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
   // Sync with external target filter navigation during render
-  const [prevTargetFilter, setPrevTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(initialTargetFilter || null)
-  if (initialTargetFilter !== prevTargetFilter) {
-    setPrevTargetFilter(initialTargetFilter || null)
-    if (initialTargetFilter) {
-      setFilterMode(initialTargetFilter)
-      setCurrentPage(1)
-    }
+  const normalizedTargetFilter = initialTargetFilter || null
+  const [prevTargetFilter, setPrevTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(normalizedTargetFilter)
+  if (normalizedTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(normalizedTargetFilter)
+    setFilterMode(normalizedTargetFilter || 'ALL')
+    setCurrentPage(1)
+  }
+
+  // Sync with external target search navigation during render
+  const normalizedTargetSearch = initialTargetSearch || null
+  const [prevTargetSearch, setPrevTargetSearch] = useState<string | null>(normalizedTargetSearch)
+  if (normalizedTargetSearch !== prevTargetSearch) {
+    setPrevTargetSearch(normalizedTargetSearch)
+    setSearchTerm(normalizedTargetSearch || '')
+    setCurrentPage(1)
   }
 
   useEffect(() => {
@@ -166,12 +169,6 @@ export function SellerInventoryTab({
     return filteredList
   }, [filteredList])
 
-  const historyTotalPages = Math.ceil(adjustments.length / historyPageSize) || 1
-  const pagedAdjustments = useMemo(() => {
-    const startIndex = (historyPage - 1) * historyPageSize
-    return adjustments.slice(startIndex, startIndex + historyPageSize)
-  }, [adjustments, historyPage, historyPageSize])
-
   return (
     <div className="seller-inventory">
       <SellerNotification
@@ -254,17 +251,6 @@ export function SellerInventoryTab({
                 </button>
               </div>
             </div>
-
-            <button
-              type="button"
-              className="seller-btn-secondary"
-              onClick={() => {
-                setIsViewingHistory(true)
-                setHistoryPage(1)
-              }}
-            >
-              Audit History ({adjustments.length})
-            </button>
           </div>
 
           {/* Inventory Table */}
@@ -348,13 +334,31 @@ export function SellerInventoryTab({
                           </span>
                         </td>
                         <td style={{ textAlign: 'right' }}>
-                          <button
-                            type="button"
-                            className="seller-btn-secondary seller-btn-sm"
-                            onClick={() => handleOpenAdjust(item)}
-                          >
-                            Adjust Stock
-                          </button>
+                          {item.has_variants ? (
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                fontSize: '0.75rem',
+                                padding: '0.25rem 0.5rem',
+                                borderRadius: '4px',
+                                background: 'var(--bg-tertiary, #f1f5f9)',
+                                color: 'var(--text-muted, #64748b)',
+                                fontWeight: 500,
+                                border: '1px solid var(--border-subtle, rgba(0, 0, 0, 0.08))'
+                              }}
+                              title="Product stock is managed at the variant level in Products → Variants"
+                            >
+                              Managed in Variants
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="seller-btn-secondary seller-btn-sm"
+                              onClick={() => handleOpenAdjust(item)}
+                            >
+                              Adjust Stock
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -509,115 +513,6 @@ export function SellerInventoryTab({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Audit History Modal */}
-      {isViewingHistory && (
-        <div className="seller-modal-overlay">
-          <div className="seller-modal-dialog" style={{ maxWidth: '780px' }}>
-            <div className="seller-modal-header">
-              <h3 className="seller-modal-title">Inventory Adjustment History</h3>
-              <button
-                type="button"
-                className="seller-modal-close"
-                onClick={() => setIsViewingHistory(false)}
-              >
-                &times;
-              </button>
-            </div>
-
-            <div className="seller-modal-body">
-              {adjustments.length === 0 ? (
-                <div className="seller-empty-state">
-                  <p>No inventory adjustments logged yet.</p>
-                </div>
-              ) : (
-                <>
-                  <div className="seller-table-container">
-                    <table className="seller-table">
-                      <thead>
-                        <tr>
-                          <th>Date &amp; Time</th>
-                          <th>Product</th>
-                          <th>Change</th>
-                          <th>Reason</th>
-                          <th>Notes</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {pagedAdjustments.map((adj) => (
-                          <tr key={adj.id}>
-                            <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                              {adj.created_at ? formatDateTime(adj.created_at) : 'N/A'}
-                            </td>
-                            <td>
-                              <div style={{ fontWeight: 600 }}>{adj.product_name}</div>
-                              {adj.sku && (
-                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{adj.sku}</div>
-                              )}
-                            </td>
-                            <td>
-                              <span
-                                style={{
-                                  fontWeight: 800,
-                                  color: adj.change_quantity > 0
-                                    ? 'var(--status-success-text, #10B981)'
-                                    : 'var(--status-danger-text, #EF4444)',
-                                }}
-                              >
-                                {adj.change_quantity > 0 ? `+${adj.change_quantity}` : adj.change_quantity}
-                              </span>
-                            </td>
-                            <td>
-                              <span className="seller-pill-badge">{adj.reason}</span>
-                            </td>
-                            <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                              {adj.notes || '—'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {historyTotalPages > 1 && (
-                    <div className="seller-pagination" style={{ marginTop: '1rem' }}>
-                      <button
-                        type="button"
-                        className="seller-btn-secondary seller-btn-sm"
-                        onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                        disabled={historyPage === 1}
-                      >
-                        Previous
-                      </button>
-                      <span className="seller-pagination-info">
-                        Page {historyPage} of {historyTotalPages}
-                      </span>
-                      <button
-                        type="button"
-                        className="seller-btn-secondary seller-btn-sm"
-                        onClick={() => setHistoryPage((p) => Math.min(historyTotalPages, p + 1))}
-                        disabled={historyPage === historyTotalPages}
-                      >
-                        Next
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="seller-modal-footer">
-              <button
-                type="button"
-                className="seller-btn-secondary"
-                onClick={() => setIsViewingHistory(false)}
-              >
-                Close
-              </button>
-            </div>
           </div>
         </div>
       )}

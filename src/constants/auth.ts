@@ -71,7 +71,7 @@ export const SUPPORT_ENDPOINTS = {
 
 export const PUBLIC_ENDPOINTS = {
   CATEGORIES: `${API_BASE_URL}/api/categories`,
-  PRODUCTS: (categoryId?: number, search?: string, limit = 20, offset = 0, page?: number) => {
+  PRODUCTS: (categoryId?: number, search?: string, limit = 10, offset = 0, page?: number) => {
     const params = new URLSearchParams()
     if (categoryId) params.append('category_id', String(categoryId))
     if (search && search.trim()) params.append('search', search.trim())
@@ -136,7 +136,7 @@ export const SELLER_ENDPOINTS = {
   UPLOAD_IMAGE: `${API_BASE_URL}/api/seller/upload-image`,
 
   // Products CRUD
-  PRODUCTS: (categoryId?: number, isActive?: boolean, search?: string, limit = 50, offset = 0) => {
+  PRODUCTS: (categoryId?: number, isActive?: boolean, search?: string, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
     if (categoryId) params.append('category_id', String(categoryId))
     if (isActive !== undefined) params.append('is_active', String(isActive))
@@ -147,6 +147,7 @@ export const SELLER_ENDPOINTS = {
   },
   PRODUCT_ITEM: (id: number) => `${API_BASE_URL}/api/seller/products/${id}`,
   BULK_PRICE_UPDATE: `${API_BASE_URL}/api/seller/products/bulk-price-update`,
+  BULK_PRICE_PREVIEW: `${API_BASE_URL}/api/seller/products/bulk-price-preview`,
   PRODUCT_VARIANTS: (productId: number) => `${API_BASE_URL}/api/seller/products/${productId}/variants`,
   VARIANT_ITEM: (variantId: number) => `${API_BASE_URL}/api/seller/variants/${variantId}`,
 
@@ -160,21 +161,31 @@ export const SELLER_ENDPOINTS = {
   },
 
   // Inventory & Stock
-  INVENTORY: (page = 1, limit = 20, search?: string, stockStatus?: string) => {
+  INVENTORY: (page = 1, limit = 10, search?: string, stockStatus?: string) => {
     const params = new URLSearchParams({ page: String(page), limit: String(limit) })
     if (search?.trim()) params.append('search', search.trim())
     if (stockStatus && stockStatus !== 'ALL') params.append('stock_status', stockStatus)
     return `${API_BASE_URL}/api/seller/inventory?${params.toString()}`
   },
   INVENTORY_ADJUST: (id: number) => `${API_BASE_URL}/api/seller/inventory/${id}/adjust`,
-  INVENTORY_LOGS: (limit = 50, offset = 0) => `${API_BASE_URL}/api/seller/inventory/adjustments?limit=${limit}&offset=${offset}`,
+  INVENTORY_LOGS: (limit = 10, offset = 0) => `${API_BASE_URL}/api/seller/inventory/adjustments?limit=${limit}&offset=${offset}`,
 
   // Orders & Fulfillment
-  ORDERS: (status?: string, search?: string, limit = 50, offset = 0, paymentStatus?: string) => {
+  ORDERS: (
+    status?: string,
+    search?: string,
+    limit = 10,
+    offset = 0,
+    paymentStatus?: string,
+    startDate?: string,
+    endDate?: string
+  ) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
     if (paymentStatus && paymentStatus !== 'ALL') params.append('payment_status', paymentStatus)
     if (search && search.trim()) params.append('search', search.trim())
+    if (startDate && startDate.trim()) params.append('start_date', startDate.trim())
+    if (endDate && endDate.trim()) params.append('end_date', endDate.trim())
     params.append('limit', String(limit))
     params.append('offset', String(offset))
     return `${API_BASE_URL}/api/seller/orders?${params.toString()}`
@@ -182,7 +193,7 @@ export const SELLER_ENDPOINTS = {
   ORDER_FULFILLMENT: (id: number) => `${API_BASE_URL}/api/seller/orders/${id}/fulfillment`,
 
   // Returns & Refunds
-  RETURNS: (status?: string, requestType?: string, limit = 25, offset = 0) => {
+  RETURNS: (status?: string, requestType?: string, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
     if (requestType && requestType !== 'ALL') params.append('request_type', requestType)
@@ -195,7 +206,7 @@ export const SELLER_ENDPOINTS = {
   RETURN_PICKUP_STATUS: (id: number) => `${API_BASE_URL}/api/seller/returns/${id}/pickup`,
   RETURN_INSPECTION: (id: number) => `${API_BASE_URL}/api/seller/returns/${id}/inspection`,
   REPLACEMENT_DISPATCH: (id: number) => `${API_BASE_URL}/api/seller/returns/${id}/replacement-dispatch`,
-  REFUNDS: (status?: string, limit = 25, offset = 0) => {
+  REFUNDS: (status?: string, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
     params.append('limit', String(limit))
@@ -205,7 +216,7 @@ export const SELLER_ENDPOINTS = {
   REFUND_REVIEW: (id: number) => `${API_BASE_URL}/api/seller/refunds/${id}`,
 
   // Reviews & Inquiries
-  REVIEWS: (rating?: number, search?: string, limit = 25, offset = 0) => {
+  REVIEWS: (rating?: number, search?: string, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
     if (rating !== undefined && rating !== null) params.append('rating', String(rating))
     if (search && search.trim()) params.append('search', search.trim())
@@ -214,7 +225,7 @@ export const SELLER_ENDPOINTS = {
     return `${API_BASE_URL}/api/seller/reviews?${params.toString()}`
   },
   REVIEW_REPLY: (reviewId: number) => `${API_BASE_URL}/api/seller/reviews/${reviewId}/reply`,
-  INQUIRIES: (status?: string, limit = 25, offset = 0, search?: string) => {
+  INQUIRIES: (status?: string, limit = 10, offset = 0, search?: string) => {
     const params = new URLSearchParams()
     if (status && status !== 'ALL') params.append('status', status)
     if (search && search.trim()) params.append('search', search.trim())
@@ -230,7 +241,7 @@ export const SELLER_ENDPOINTS = {
   COUPON_TOGGLE: (id: number) => `${API_BASE_URL}/api/seller/coupons/${id}/toggle`,
 
   // Notifications
-  NOTIFICATIONS: (category?: string, unreadOnly = false, page = 1, limit = 20) => {
+  NOTIFICATIONS: (category?: string, unreadOnly = false, page = 1, limit = 10) => {
     const params = new URLSearchParams()
     if (category && category !== 'ALL') params.append('category', category)
     if (unreadOnly) params.append('unread_only', 'true')
@@ -277,24 +288,8 @@ export const SELLER_ENDPOINTS = {
     return `${API_BASE_URL}/api/seller/analytics/customers?${params.toString()}`
   },
 
-  // Reports Export
-  EXPORT_ORDERS: (startDate?: string, endDate?: string, status?: string) => {
-    const params = new URLSearchParams()
-    if (startDate) params.append('start_date', startDate)
-    if (endDate) params.append('end_date', endDate)
-    if (status && status !== 'ALL') params.append('status_filter', status)
-    return `${API_BASE_URL}/api/seller/reports/orders/export?${params.toString()}`
-  },
-  EXPORT_INVENTORY: `${API_BASE_URL}/api/seller/reports/inventory/export`,
-  EXPORT_SALES: (startDate?: string, endDate?: string) => {
-    const params = new URLSearchParams()
-    if (startDate) params.append('start_date', startDate)
-    if (endDate) params.append('end_date', endDate)
-    return `${API_BASE_URL}/api/seller/reports/sales/export?${params.toString()}`
-  },
-
   // Store Activity History
-  AUDIT_LOGS: (category?: string, action?: string, search?: string, page = 1, limit = 20) => {
+  AUDIT_LOGS: (category?: string, action?: string, search?: string, page = 1, limit = 10) => {
     const params = new URLSearchParams()
     if (category && category !== 'ALL') params.append('category', category)
     if (action && action !== 'ALL') params.append('action', action)
@@ -526,7 +521,7 @@ export const WISHLIST_ENDPOINTS = {
 export const ORDER_ENDPOINTS = {
   CHECKOUT_SUMMARY: `${API_BASE_URL}/api/checkout/summary`,
   CREATE: `${API_BASE_URL}/api/orders`,
-  LIST: (page = 1, limit = 20) => `${API_BASE_URL}/api/orders?page=${page}&limit=${limit}`,
+  LIST: (page = 1, limit = 10) => `${API_BASE_URL}/api/orders?page=${page}&limit=${limit}`,
   ITEM: (id: number) => `${API_BASE_URL}/api/orders/${id}`,
   CANCEL: (id: number) => `${API_BASE_URL}/api/orders/${id}/cancel`,
   RETURN_ITEM: (itemId: number) => `${API_BASE_URL}/api/orders/items/${itemId}/return`,

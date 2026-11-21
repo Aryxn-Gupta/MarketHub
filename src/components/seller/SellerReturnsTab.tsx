@@ -93,12 +93,11 @@ export function SellerReturnsTab({
   const [prevTargetFilter, setPrevTargetFilter] = useState<string | null>(initialTargetFilter || null)
 
   // Sync with incoming target filter during render
-  if (initialTargetFilter !== prevTargetFilter) {
-    setPrevTargetFilter(initialTargetFilter || null)
-    if (initialTargetFilter) {
-      setStatusFilter(initialTargetFilter)
-      setCurrentPage(1)
-    }
+  const normalizedTargetFilter = initialTargetFilter || null
+  if (normalizedTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(normalizedTargetFilter)
+    setStatusFilter(normalizedTargetFilter || 'ALL')
+    setCurrentPage(1)
   }
   const pageSize = 10
   const [reviewingItem, setReviewingItem] = useState<SellerReturnItem | null>(null)

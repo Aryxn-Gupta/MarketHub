@@ -23,7 +23,6 @@ import type {
   SellerCategory,
   SellerProduct,
   InventoryItem,
-  InventoryAdjustmentItem,
   SellerOrderItem,
   SellerReturnItem,
   SellerRefundItem,
@@ -41,6 +40,7 @@ import type {
   UpdateSellerProfilePayload,
   SellerApplicationStatusResponse,
   CustomerReviewItem,
+  SellerReviewsSummary,
   SellerInquiryItem,
   SellerInventoryResponse
 } from '../../types/seller';
@@ -54,7 +54,6 @@ import {
   deleteSellerProduct,
   getSellerInventory,
   adjustInventory,
-  getInventoryAdjustments,
   getSellerOrders,
   updateOrderFulfillment,
   getSellerReturns,
@@ -195,7 +194,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [totalProducts, setTotalProducts] = useState<number>(0);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [inventoryMeta, setInventoryMeta] = useState<SellerInventoryResponse | null>(null);
-  const [adjustments, setAdjustments] = useState<InventoryAdjustmentItem[]>([]);
   const [orders, setOrders] = useState<SellerOrderItem[]>([]);
   const [totalOrders, setTotalOrders] = useState<number>(0);
   const [returns, setReturns] = useState<SellerReturnItem[]>([]);
@@ -204,6 +202,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [totalRefunds, setTotalRefunds] = useState<number>(0);
   const [reviews, setReviews] = useState<CustomerReviewItem[]>([]);
   const [totalReviews, setTotalReviews] = useState<number>(0);
+  const [reviewsSummary, setReviewsSummary] = useState<SellerReviewsSummary | null>(null);
   const [inquiries, setInquiries] = useState<SellerInquiryItem[]>([]);
   const [totalInquiries, setTotalInquiries] = useState<number>(0);
   const [profile, setProfile] = useState<SellerShopProfile | null>(null);
@@ -212,11 +211,18 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [ordersTargetStatus, setOrdersTargetStatus] = useState<string | null>(null);
   const [ordersTargetPaymentStatus, setOrdersTargetPaymentStatus] = useState<string | null>(null);
   const [ordersTargetSearch, setOrdersTargetSearch] = useState<string | null>(null);
+  const [ordersTargetStartDate, setOrdersTargetStartDate] = useState<string | null>(null);
+  const [ordersTargetEndDate, setOrdersTargetEndDate] = useState<string | null>(null);
+  const [ordersNavTimestamp, setOrdersNavTimestamp] = useState<number>(0);
   const [analyticsTargetSubTab, setAnalyticsTargetSubTab] = useState<'overview' | 'profitability' | 'demand' | 'shipping' | 'customers' | null>(null);
   const [inventoryTargetFilter, setInventoryTargetFilter] = useState<'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK' | null>(null);
+  const [inventoryTargetSearch, setInventoryTargetSearch] = useState<string | null>(null);
   const [productsTargetStatus, setProductsTargetStatus] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | null>(null);
+  const [productsTargetSearch, setProductsTargetSearch] = useState<string | null>(null);
   const [inquiriesTargetFilter, setInquiriesTargetFilter] = useState<string | null>(null);
+  const [inquiriesTargetSearch, setInquiriesTargetSearch] = useState<string | null>(null);
   const [returnsTargetStatus, setReturnsTargetStatus] = useState<string | null>(null);
+  const [refundsTargetStatus, setRefundsTargetStatus] = useState<string | null>(null);
 
   // Add Product modal state controlled by header or overview button
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
@@ -269,7 +275,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     page = 1,
     status = 'ALL',
     search = '',
-    paymentStatus = 'ALL'
+    paymentStatus = 'ALL',
+    startDate?: string | null,
+    endDate?: string | null
   ) => {
     setIsLoading(true);
     try {
@@ -280,7 +288,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         search.trim() ? search.trim() : undefined,
         limit,
         offset,
-        paymentStatus === 'ALL' ? undefined : paymentStatus
+        paymentStatus === 'ALL' ? undefined : paymentStatus,
+        startDate || undefined,
+        endDate || undefined
       );
       setOrders(res.orders);
       setTotalOrders(res.total);
@@ -326,7 +336,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   ) => {
     setIsLoading(true);
     try {
-      const limit = 8;
+      const limit = 10;
       const offset = (page - 1) * limit;
       const res = await getSellerReviews(
         rating === 'ALL' || rating === undefined ? undefined : rating,
@@ -336,6 +346,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       );
       setReviews(res.reviews);
       setTotalReviews(res.total);
+      if (res.summary) setReviewsSummary(res.summary);
       setError(null);
     } catch (err: unknown) {
       console.error('Failed to load reviews:', err);
@@ -437,8 +448,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           break;
         }
         case 'inventory': {
-          const adjData = await getInventoryAdjustments();
-          setAdjustments(adjData);
+          await loadInventoryPage(1, '', 'ALL');
           break;
         }
         case 'orders': {
@@ -486,7 +496,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     } catch (err: unknown) {
       console.error(`Error loading data for tab ${tab}:`, err);
     }
-  }, [loadOrdersPage, loadReturnsPage, loadReviewsPage, loadProductsPage, loadRefundsPage, loadInquiriesPage]);
+  }, [loadOrdersPage, loadReturnsPage, loadReviewsPage, loadProductsPage, loadRefundsPage, loadInquiriesPage, loadInventoryPage]);
 
   // Initial load on mount (only for approved sellers)
   useEffect(() => {
@@ -525,42 +535,60 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       setReturnsSubTab(options.subTab);
     }
     if (tab === 'returns' || tab === 'refunds') {
-      const retStatus = options?.returnStatus;
-      if (retStatus) {
-        setReturnsTargetStatus(retStatus);
-        void loadReturnsPage(1, retStatus, 'ALL');
+      if (options?.subTab === 'refunds' || tab === 'refunds') {
+        setReturnsSubTab('refunds');
+        const refStatus = options?.refundStatus ?? options?.status ?? 'ALL';
+        setRefundsTargetStatus(refStatus);
       } else {
-        setReturnsTargetStatus('ALL');
-        void loadTabSpecificData(tab);
+        setReturnsSubTab('returns');
+        const retStatus = options?.returnStatus ?? options?.status ?? 'ALL';
+        setReturnsTargetStatus(retStatus);
       }
     } else if (tab === 'orders') {
-      const status = options?.orderStatus ?? 'ALL';
+      const status = options?.orderStatus ?? options?.status ?? 'ALL';
       const search = options?.search ?? '';
       const paymentStatus = options?.paymentStatus ?? 'ALL';
+      const startDate = options?.startDate ?? null;
+      const endDate = options?.endDate ?? null;
       setOrdersTargetStatus(status);
       setOrdersTargetSearch(search || null);
       setOrdersTargetPaymentStatus(paymentStatus !== 'ALL' ? paymentStatus : null);
-      void loadOrdersPage(1, status, search, paymentStatus);
+      setOrdersTargetStartDate(startDate);
+      setOrdersTargetEndDate(endDate);
+      setOrdersNavTimestamp(Date.now());
     } else if (tab === 'analytics') {
       if (options?.analyticsSubTab) {
         setAnalyticsTargetSubTab(options.analyticsSubTab);
       }
-      void loadTabSpecificData(tab);
     } else if (tab === 'inventory') {
-      const stock = options?.stockFilter ?? options?.inventoryStatus ?? 'ALL';
-      setInventoryTargetFilter(stock);
-      void loadInventoryPage(1, '', stock);
-      void getInventoryAdjustments().then(setAdjustments).catch(() => { });
+      const stock = options?.stockFilter ?? options?.inventoryStatus ?? (options?.status === 'LOW_STOCK' || options?.status === 'OUT_OF_STOCK' ? options.status : 'ALL');
+      const search = options?.search ?? '';
+      setInventoryTargetFilter(stock as 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK');
+      setInventoryTargetSearch(search || null);
     } else if (tab === 'products') {
-      const prodStatus = options?.productStatus ?? 'ALL';
+      const prodStatus = options?.productStatus ?? (options?.status === 'ACTIVE' || options?.status === 'INACTIVE' ? options.status : 'ALL');
+      const search = options?.search ?? '';
       setProductsTargetStatus(prodStatus);
-      void loadTabSpecificData(tab);
+      setProductsTargetSearch(search || null);
     } else if (tab === 'inquiries') {
-      const inqFilter = options?.inquiryFilter ?? 'ALL';
+      const inqFilter = options?.inquiryFilter ?? options?.status ?? 'ALL';
+      const search = options?.search ?? '';
       setInquiriesTargetFilter(inqFilter);
-      void loadTabSpecificData(tab);
-    } else {
-      void loadTabSpecificData(tab);
+      setInquiriesTargetSearch(search || null);
+    } else if (tab === 'profile') {
+      void getSellerProfile().then((profData) => {
+        if (profData) setProfile(profData);
+      }).catch(() => {});
+    } else if (tab === 'overview') {
+      void Promise.all([
+        getSellerOverviewStats().catch(() => null),
+        getSellerCategories().catch(() => []),
+        getSellerProfile().catch(() => null)
+      ]).then(([stats, cats, prof]) => {
+        if (stats) setOverviewStats(stats);
+        if (cats && cats.length > 0) setCategories(cats);
+        if (prof) setProfile(prof);
+      }).catch(() => {});
     }
   };
 
@@ -595,7 +623,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const handleAdjustStock = async (productId: number, payload: InventoryAdjustmentPayload): Promise<void> => {
     await adjustInventory(productId, payload);
     await Promise.all([
-      getInventoryAdjustments().then(setAdjustments),
+      loadInventoryPage(inventoryMeta?.page || 1, inventoryTargetSearch || '', inventoryTargetFilter || 'ALL'),
       loadDashboardData(true),
     ]);
   };
@@ -990,7 +1018,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           (overviewStats?.new_orders || 0) + (overviewStats?.processing_orders || 0)
         }
         pendingReturnsCount={overviewStats?.pending_returns || 0}
-        pendingRefundsCount={refunds.filter((r) => r.status === 'REQUESTED').length}
+        pendingRefundsCount={overviewStats?.pending_refunds ?? 0}
         onLogout={onLogout}
         isOpenMobile={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -1095,6 +1123,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   isLoading={isLoading}
                   error={error}
                   targetStatus={productsTargetStatus}
+                  targetSearch={productsTargetSearch}
                   onCreateProduct={handleCreateProduct}
                   onUpdateProduct={handleUpdateProduct}
                   onDeleteProduct={handleDeleteProduct}
@@ -1109,10 +1138,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 <SellerInventoryTab
                   inventory={inventory}
                   inventoryMeta={inventoryMeta}
-                  adjustments={adjustments}
                   isLoading={isLoading}
                   error={error}
                   targetFilter={inventoryTargetFilter}
+                  targetSearch={inventoryTargetSearch}
                   onAdjustStock={handleAdjustStock}
                   onInventoryQuery={loadInventoryPage}
                 />
@@ -1127,6 +1156,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   targetStatus={ordersTargetStatus}
                   targetPaymentStatus={ordersTargetPaymentStatus}
                   targetSearch={ordersTargetSearch}
+                  targetStartDate={ordersTargetStartDate}
+                  targetEndDate={ordersTargetEndDate}
+                  targetNavTimestamp={ordersNavTimestamp}
                   onUpdateFulfillment={handleUpdateFulfillment}
                   onOrdersQuery={loadOrdersPage}
                 />
@@ -1157,7 +1189,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                       className={`seller-filter-tab ${returnsSubTab === 'refunds' ? 'is-active' : ''}`}
                       onClick={() => {
                         setReturnsSubTab('refunds');
-                        void loadRefundsPage(1, 10, 'ALL');
                       }}
                       style={{ fontSize: '0.85rem', padding: '0.5rem 1rem' }}
                     >
@@ -1185,6 +1216,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                       totalRefunds={totalRefunds}
                       isLoading={isLoading}
                       error={error}
+                      targetStatus={refundsTargetStatus}
                       onReviewRefund={handleReviewRefund}
                       onRefundsQuery={loadRefundsPage}
                     />
@@ -1196,6 +1228,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 <SellerReviewsTab
                   reviews={reviews}
                   totalReviews={totalReviews}
+                  summary={reviewsSummary || undefined}
                   shopName={profile?.shop_name || overviewStats?.shop_name}
                   isLoading={isLoading}
                   onReplyReview={handleReplyReview}
@@ -1209,6 +1242,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   totalInquiries={totalInquiries}
                   isLoading={isLoading}
                   targetFilter={inquiriesTargetFilter}
+                  targetSearch={inquiriesTargetSearch}
                   onReply={handleReplyInquiry}
                   onInquiriesQuery={loadInquiriesPage}
                 />

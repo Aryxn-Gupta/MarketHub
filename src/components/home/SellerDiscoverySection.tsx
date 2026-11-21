@@ -38,7 +38,7 @@ export function SellerDiscoverySection({
         } else {
           map.set(p.seller_id, {
             sellerId: p.seller_id,
-            storeName: p.store_name || `Merchant Studio #${p.seller_id}`,
+            storeName: p.store_name || `Merchant Studio ${p.seller_id}`,
             productCount: 1,
             sampleProducts: [p],
             categories: [catName],

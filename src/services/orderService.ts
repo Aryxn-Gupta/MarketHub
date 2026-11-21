@@ -130,7 +130,7 @@ export async function submitOrder(payload: OrderCreatePayload): Promise<OrderRes
   })
 }
 
-export async function fetchBuyerOrders(page = 1, limit = 20): Promise<OrderListResponse> {
+export async function fetchBuyerOrders(page = 1, limit = 10): Promise<OrderListResponse> {
   return authFetch<OrderListResponse>(ORDER_ENDPOINTS.LIST(page, limit))
 }
 

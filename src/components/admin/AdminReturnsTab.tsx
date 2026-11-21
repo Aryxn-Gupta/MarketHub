@@ -469,7 +469,7 @@ export function AdminReturnsTab({
                     id="admin-refund-disbursement-notes"
                     type="text"
                     className="admin-search-input"
-                    placeholder="e.g. UTR# 29384719283 / Inspection confirmed"
+                    placeholder="e.g. UTR 29384719283 / Inspection confirmed"
                     value={refundNotes}
                     onChange={(e) => setRefundNotes(e.target.value)}
                     disabled={isUpdatingAction}

@@ -673,6 +673,7 @@ class ProductVariantCreate(BaseModel):
 
 class ProductVariantUpdate(BaseModel):
     """Payload to update an existing variant."""
+    sku: str | None = Field(None, min_length=2, max_length=100)
     title: str | None = Field(None, min_length=2, max_length=150)
     attributes: dict[str, Any] | None = None
     price: Decimal | None = Field(None, gt=Decimal("0"), decimal_places=2)
@@ -1102,7 +1103,11 @@ class SellerOverviewStatsResponse(BaseModel):
     pending_refunds: int
     total_sales: Money
     gross_sales: Money = Decimal("0.00")
+    gross_sales_mtd: Money = Decimal("0.00")
+    gross_sales_all_time: Money = Decimal("0.00")
     paid_revenue: Money = Decimal("0.00")
+    paid_revenue_mtd: Money = Decimal("0.00")
+    paid_revenue_all_time: Money = Decimal("0.00")
     refunds_amount: Money = Decimal("0.00")
     net_earnings: Money = Decimal("0.00")
     recent_orders: list[SellerOrderItemResponse]

@@ -66,7 +66,7 @@ export interface SellerOverviewTabProps {
   currentUser?: AuthUser
 }
 
-type TrendPeriod = '30d' | '7d' | 'quarter'
+type TrendPeriod = 'today' | '7d' | '30d'
 
 export function SellerOverviewTab({
   stats,
@@ -86,9 +86,8 @@ export function SellerOverviewTab({
   // Fetch real analytics trend data
   useEffect(() => {
     let isMounted = true
-    const apiPeriod = trendPeriod === 'quarter' ? '90d' : trendPeriod
 
-    getSellerAnalytics(apiPeriod)
+    getSellerAnalytics(trendPeriod)
       .then((data) => {
         if (!isMounted) return
         if (data && Array.isArray(data.sales_trend) && data.sales_trend.length > 0) {
@@ -122,13 +121,13 @@ export function SellerOverviewTab({
     if (trendPoints.length > 0) {
       return trendPoints
     }
-    const count = trendPeriod === '7d' ? 7 : trendPeriod === 'quarter' ? 12 : 10
+    const count = trendPeriod === 'today' ? 1 : trendPeriod === '7d' ? 7 : 30
     const now = new Date()
     const baseline: SalesTrendPoint[] = []
 
     for (let i = count - 1; i >= 0; i--) {
       const d = new Date()
-      d.setDate(now.getDate() - i * (trendPeriod === 'quarter' ? 7 : 3))
+      d.setDate(now.getDate() - i)
       baseline.push({
         date: d.toISOString().split('T')[0],
         sales: 0,
@@ -198,8 +197,8 @@ export function SellerOverviewTab({
               width: 48,
               height: 48,
               borderRadius: 8,
-              backgroundColor: '#0F172A',
-              color: '#FFFFFF',
+              backgroundColor: 'var(--seller-sidebar-active-bg, #0F172A)',
+              color: 'var(--seller-sidebar-active-text, #FFFFFF)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -281,43 +280,47 @@ export function SellerOverviewTab({
             >
               {stats.active_products} active
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('products', { productStatus: 'INACTIVE' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('products', { productStatus: 'INACTIVE' })
-                }
-              }}
-              title="Click to filter inactive/draft products"
-            >
-              {stats.inactive_products} inactive
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('products', { productStatus: 'INACTIVE' })
+                  }
+                }}
+                title="Click to filter inactive/draft products"
+              >
+                {stats.inactive_products} inactive
+              </span>
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('inventory', { stockFilter: 'ALL' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('inventory', { stockFilter: 'ALL' })
-                }
-              }}
-              title="Click to view total inventory units"
-            >
-              {stats.total_inventory ?? 0} units
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('inventory', { stockFilter: 'ALL' })
+                  }
+                }}
+                title="Click to view total inventory units"
+              >
+                {stats.total_inventory ?? 0} units
+              </span>
             </span>
           </div>
         </div>
@@ -369,25 +372,27 @@ export function SellerOverviewTab({
             >
               {stats.completed_orders} delivered
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              role="button"
-              tabIndex={0}
-              title="Click to view cancelled orders"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('orders', { orderStatus: 'CANCELLED', paymentStatus: 'ALL' })
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                role="button"
+                tabIndex={0}
+                title="Click to view cancelled orders"
+                onClick={(e) => {
                   e.stopPropagation()
-                  e.preventDefault()
                   onNavigateTab('orders', { orderStatus: 'CANCELLED', paymentStatus: 'ALL' })
-                }
-              }}
-            >
-              {stats.cancelled_orders ?? 0} cancelled
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    e.preventDefault()
+                    onNavigateTab('orders', { orderStatus: 'CANCELLED', paymentStatus: 'ALL' })
+                  }
+                }}
+              >
+                {stats.cancelled_orders ?? 0} cancelled
+              </span>
             </span>
           </div>
         </div>
@@ -436,43 +441,47 @@ export function SellerOverviewTab({
             >
               {stats.new_orders} new
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('orders', { orderStatus: 'PROCESSING' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('orders', { orderStatus: 'PROCESSING' })
-                }
-              }}
-              title="Click to view packing in progress orders"
-            >
-              {stats.processing_orders} packing
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('orders', { orderStatus: 'PROCESSING' })
+                  }
+                }}
+                title="Click to view packing in progress orders"
+              >
+                {stats.processing_orders} packing
+              </span>
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('orders', { orderStatus: 'SHIPPED' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('orders', { orderStatus: 'SHIPPED' })
-                }
-              }}
-              title="Click to view shipped orders"
-            >
-              {stats.shipped_orders ?? 0} shipped
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('orders', { orderStatus: 'SHIPPED' })
+                  }
+                }}
+                title="Click to view shipped orders"
+              >
+                {stats.shipped_orders ?? 0} shipped
+              </span>
             </span>
           </div>
         </div>
@@ -569,43 +578,47 @@ export function SellerOverviewTab({
             >
               {stats.pending_returns} returns
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('returns', { subTab: 'returns', returnStatus: 'PICKUP_IN_PROGRESS' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('returns', { subTab: 'returns', returnStatus: 'PICKUP_IN_PROGRESS' })
-                }
-              }}
-              title="Click to view returns in transit"
-            >
-              in transit
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('returns', { subTab: 'returns', returnStatus: 'PICKUP_IN_PROGRESS' })
+                  }
+                }}
+                title="Click to view returns in transit"
+              >
+                in transit
+              </span>
             </span>
-            <span>&bull;</span>
-            <span
-              className="seller-kpi-sublink"
-              onClick={(e) => {
-                e.stopPropagation()
-                onNavigateTab('returns', { subTab: 'refunds' })
-              }}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', whiteSpace: 'nowrap' }}>
+              <span>&bull;</span>
+              <span
+                className="seller-kpi-sublink"
+                onClick={(e) => {
                   e.stopPropagation()
                   onNavigateTab('returns', { subTab: 'refunds' })
-                }
-              }}
-              title="Click to view refunds under review"
-            >
-              {stats.pending_refunds} refunds
+                }}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.stopPropagation()
+                    onNavigateTab('returns', { subTab: 'refunds' })
+                  }
+                }}
+                title="Click to view refunds under review"
+              >
+                {stats.pending_refunds} refunds
+              </span>
             </span>
           </div>
         </div>
@@ -664,10 +677,10 @@ export function SellerOverviewTab({
             <div className="seller-filter-tabs">
               <button
                 type="button"
-                className={`seller-filter-tab ${trendPeriod === '30d' ? 'is-active' : ''}`}
-                onClick={() => setTrendPeriod('30d')}
+                className={`seller-filter-tab ${trendPeriod === 'today' ? 'is-active' : ''}`}
+                onClick={() => setTrendPeriod('today')}
               >
-                Last 30 Days
+                Today
               </button>
               <button
                 type="button"
@@ -678,10 +691,10 @@ export function SellerOverviewTab({
               </button>
               <button
                 type="button"
-                className={`seller-filter-tab ${trendPeriod === 'quarter' ? 'is-active' : ''}`}
-                onClick={() => setTrendPeriod('quarter')}
+                className={`seller-filter-tab ${trendPeriod === '30d' ? 'is-active' : ''}`}
+                onClick={() => setTrendPeriod('30d')}
               >
-                This Quarter
+                Last 30 Days
               </button>
             </div>
 
@@ -709,14 +722,14 @@ export function SellerOverviewTab({
               {formatPrice(periodGrossRevenue)}
             </span>
           </div>
-          <div style={{ width: 1, backgroundColor: 'var(--border-subtle, rgba(0,0,0,0.08))' }} />
+          <div className="seller-trend-metric-divider" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Average Order Value</span>
             <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
               {formatPrice(periodAov)}
             </span>
           </div>
-          <div style={{ width: 1, backgroundColor: 'var(--border-subtle, rgba(0,0,0,0.08))' }} />
+          <div className="seller-trend-metric-divider" />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Period Orders</span>
             <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>
@@ -732,35 +745,61 @@ export function SellerOverviewTab({
               No activity for the selected period.
             </div>
           ) : (
-            <div className="seller-bar-chart">
+            <div
+              className="seller-bar-chart"
+              style={{
+                justifyContent: displayTrendData.length <= 3 ? 'center' : 'space-between',
+                gap: displayTrendData.length <= 3 ? '2rem' : '0.25rem',
+              }}
+            >
               {displayTrendData.map((item, idx, arr) => {
                 const barHeight = item.sales > 0 ? Math.max(Math.round((item.sales / maxTrendSales) * 140), 6) : 0
                 const isVisibleLabel = visibleDateIndices.has(idx)
                 const formattedDate = formatChartDate(item.date)
                 const tooltipDate = formatTooltipDate(item.date)
-                const isFirst = idx <= 1
-                const isLast = idx >= arr.length - 2
+                const isSingle = arr.length <= 1
+                const edgeThreshold = Math.max(1, Math.ceil(arr.length * 0.15))
+                const isNearLeft = !isSingle && idx < edgeThreshold
+                const isNearRight = !isSingle && idx >= arr.length - edgeThreshold
+                const isClickable = item.orders > 0
 
                 return (
                   <div
                     key={item.date}
-                    className="seller-chart-bar-group is-clickable"
-                    onClick={() => onNavigateTab('orders', { orderStatus: 'ALL', search: item.date })}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        onNavigateTab('orders', { orderStatus: 'ALL', search: item.date })
+                    className={`seller-chart-bar-group ${isClickable ? 'is-clickable' : ''}`}
+                    onClick={() => {
+                      if (isClickable) {
+                        onNavigateTab('orders', {
+                          orderStatus: 'NON_CANCELLED',
+                          startDate: item.date,
+                          endDate: item.date,
+                        })
                       }
                     }}
-                    title={`Click to view orders for ${tooltipDate}`}
+                    role={isClickable ? 'button' : undefined}
+                    tabIndex={isClickable ? 0 : undefined}
+                    onKeyDown={(e) => {
+                      if (isClickable && (e.key === 'Enter' || e.key === ' ')) {
+                        onNavigateTab('orders', {
+                          orderStatus: 'NON_CANCELLED',
+                          startDate: item.date,
+                          endDate: item.date,
+                        })
+                      }
+                    }}
+                    title={
+                      isClickable
+                        ? `Click to view ${item.orders} order${item.orders === 1 ? '' : 's'} for ${tooltipDate}`
+                        : `${tooltipDate}: No orders`
+                    }
+                    style={{ cursor: isClickable ? 'pointer' : 'default' }}
                   >
                     <div
-                      className="seller-chart-tooltip"
+                      className={`seller-chart-tooltip ${isNearLeft ? 'is-near-left' : isNearRight ? 'is-near-right' : ''}`}
                       style={{
-                        left: isFirst ? '0' : isLast ? 'auto' : '50%',
-                        right: isLast ? '0' : 'auto',
-                        transform: isFirst || isLast ? 'none' : 'translateX(-50%)',
+                        left: isNearLeft ? '0' : isNearRight ? 'auto' : '50%',
+                        right: isNearRight ? '0' : 'auto',
+                        transform: isNearLeft || isNearRight ? 'none' : 'translateX(-50%)',
                       }}
                     >
                       {tooltipDate}: {formatPrice(item.sales)} · {item.orders} {item.orders === 1 ? 'order' : 'orders'}

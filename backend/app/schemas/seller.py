@@ -133,6 +133,12 @@ class SellerAuditLogListResponse(BaseModel):
     total: int
     page: int
     limit: int
+    total_pages: int
+    has_next: bool
+    has_previous: bool
+    page_size: int | None = None
+    total_records: int | None = None
+    has_prev: bool | None = None
 
 
 __all__ = [

@@ -24,7 +24,6 @@ interface AdminUsersTabProps {
   onDateRangeChange?: (start: string, end: string) => void
   currentPage: number
   pageSize: number
-  onPageSizeChange?: (pageSize: number) => void
   onPageChange: (page: number) => void
   onReview: (
     applicationId: number,

@@ -135,11 +135,11 @@ export function AdminSellerAnalyticsTab({
                   Active Merchant Spotlight
                 </span>
                 <span style={{ fontSize: '0.82rem', color: 'var(--admin-text-muted, #64748B)' }}>
-                  Seller ID: #{selectedSellerId}
+                  Seller ID: {selectedSellerId}
                 </span>
               </div>
               <h3 style={{ margin: '0 0 0.35rem 0', fontSize: '1.15rem', color: 'var(--admin-text-primary, #0F172A)' }}>
-                {selectedSeller?.shop_name || `Merchant #${selectedSellerId}`}
+                {selectedSeller?.shop_name || `Merchant ${selectedSellerId}`}
               </h3>
               <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--admin-text-muted, #64748B)' }}>
                 Merchant: <strong>{selectedSeller?.seller_name || 'Registered Seller'}</strong>
@@ -359,7 +359,7 @@ export function AdminSellerAnalyticsTab({
                     >
                       <td>
                         <span style={{ fontWeight: 700, color: idx === 0 ? '#F59E0B' : 'var(--text-muted)' }}>
-                          #{idx + 1}
+                          {idx + 1}
                         </span>
                       </td>
                       <td>

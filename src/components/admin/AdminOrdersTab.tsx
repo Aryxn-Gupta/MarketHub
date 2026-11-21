@@ -227,7 +227,7 @@ export function AdminOrdersTab({
               <tbody>
                 {orders.map((order) => (
                   <tr key={order.id}>
-                    <td>{order.order_number || `#${order.id}`}</td>
+                    <td>{order.order_number || String(order.id)}</td>
                     <td><div>{order.customer_name}</div><small>{order.customer_email}</small></td>
                     <td>{order.seller_groups.length}</td>
                     <td><span className={`admin-status-pill admin-status-${order.status}`}>{order.status}</span></td>

@@ -608,11 +608,12 @@ def create_customer_order(
 @router.get("/api/orders", response_model=OrderListResponse)
 def list_buyer_orders(
     page: int = Query(1, ge=1, description="1-based page number"),
-    limit: int = Query(20, ge=1, le=100, description="Orders per page (max 100)"),
+    limit: int = Query(10, ge=1, le=10, description="Orders per page (fixed at 10)"),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Retrieve a page of order history for the authenticated buyer."""
+    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     buyer_orders = db.query(Order).filter(Order.buyer_id == current_user.id)
     total = buyer_orders.count()
     orders = buyer_orders.order_by(Order.created_at.desc(), Order.id.desc()).offset((page - 1) * limit).limit(limit).all()

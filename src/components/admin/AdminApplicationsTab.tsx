@@ -605,7 +605,7 @@ export function AdminApplicationsTab({
                   {detailApp.shop_name || 'Untitled Store Draft'}
                 </h3>
                 <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  Application #{detailApp.id} • {detailApp.status === 'DRAFT' ? 'Draft Saved' : 'Submitted'} {formatDateTime(detailApp.created_at)}
+                  Application {detailApp.id} • {detailApp.status === 'DRAFT' ? 'Draft Saved' : 'Submitted'} {formatDateTime(detailApp.created_at)}
                 </span>
               </div>
               <button

@@ -7,6 +7,7 @@ import type {
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 import { formatPrice } from '../../utils/currency'
+import { formatDate } from '../../utils/date'
 
 interface SellerOrdersTabProps {
   orders: SellerOrderItem[]
@@ -16,8 +17,18 @@ interface SellerOrdersTabProps {
   targetStatus?: string | null
   targetPaymentStatus?: string | null
   targetSearch?: string | null
+  targetStartDate?: string | null
+  targetEndDate?: string | null
+  targetNavTimestamp?: number
   onUpdateFulfillment: (orderItemId: number, payload: FulfillmentUpdatePayload) => Promise<void>
-  onOrdersQuery?: (page: number, status: string, search: string, paymentStatus?: string) => Promise<void>
+  onOrdersQuery?: (
+    page: number,
+    status: string,
+    search: string,
+    paymentStatus?: string,
+    startDate?: string | null,
+    endDate?: string | null
+  ) => Promise<void>
 }
 
 export function SellerOrdersTab({
@@ -28,27 +39,47 @@ export function SellerOrdersTab({
   targetStatus: initialTargetStatus,
   targetPaymentStatus: initialTargetPaymentStatus,
   targetSearch: initialTargetSearch,
+  targetStartDate: initialTargetStartDate,
+  targetEndDate: initialTargetEndDate,
+  targetNavTimestamp,
   onUpdateFulfillment,
   onOrdersQuery,
 }: SellerOrdersTabProps) {
   const [statusFilter, setStatusFilter] = useState<string>(initialTargetStatus || 'ALL')
   const [paymentFilter, setPaymentFilter] = useState<string>(initialTargetPaymentStatus || 'ALL')
   const [searchTerm, setSearchTerm] = useState(initialTargetSearch || '')
+  const [startDateFilter, setStartDateFilter] = useState<string | null>(initialTargetStartDate || null)
+  const [endDateFilter, setEndDateFilter] = useState<string | null>(initialTargetEndDate || null)
+  const [hasContributingTab, setHasContributingTab] = useState<boolean>(() =>
+    Boolean(initialTargetStatus === 'NON_CANCELLED' || initialTargetStartDate || initialTargetEndDate)
+  )
   const [currentPage, setCurrentPage] = useState(1)
   const pageSize = 10
   const [updatingItem, setUpdatingItem] = useState<SellerOrderItem | null>(null)
   const [printingItem, setPrintingItem] = useState<SellerOrderItem | null>(null)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
 
+  // Sync with external target navigation timestamp (forces reset even if status was already set)
+  const [prevNavTimestamp, setPrevNavTimestamp] = useState<number>(targetNavTimestamp || 0)
+  if (targetNavTimestamp && targetNavTimestamp !== prevNavTimestamp) {
+    setPrevNavTimestamp(targetNavTimestamp)
+    setStatusFilter(initialTargetStatus || 'ALL')
+    setPaymentFilter(initialTargetPaymentStatus || 'ALL')
+    setSearchTerm(initialTargetSearch || '')
+    setStartDateFilter(initialTargetStartDate || null)
+    setEndDateFilter(initialTargetEndDate || null)
+    setHasContributingTab(Boolean(initialTargetStatus === 'NON_CANCELLED' || initialTargetStartDate || initialTargetEndDate))
+    setCurrentPage(1)
+  }
+
   // Sync with external target status navigation during render
   const normalizedTargetStatus = initialTargetStatus || null
   const [prevTargetStatus, setPrevTargetStatus] = useState<string | null>(normalizedTargetStatus)
   if (normalizedTargetStatus !== prevTargetStatus) {
     setPrevTargetStatus(normalizedTargetStatus)
-    if (normalizedTargetStatus) {
-      setStatusFilter(normalizedTargetStatus)
-      setCurrentPage(1)
-    }
+    setStatusFilter(normalizedTargetStatus || 'ALL')
+    setHasContributingTab(Boolean(normalizedTargetStatus === 'NON_CANCELLED' || startDateFilter || endDateFilter))
+    setCurrentPage(1)
   }
 
   // Sync with external target payment status navigation during render
@@ -56,10 +87,8 @@ export function SellerOrdersTab({
   const [prevTargetPaymentStatus, setPrevTargetPaymentStatus] = useState<string | null>(normalizedTargetPaymentStatus)
   if (normalizedTargetPaymentStatus !== prevTargetPaymentStatus) {
     setPrevTargetPaymentStatus(normalizedTargetPaymentStatus)
-    if (normalizedTargetPaymentStatus) {
-      setPaymentFilter(normalizedTargetPaymentStatus)
-      setCurrentPage(1)
-    }
+    setPaymentFilter(normalizedTargetPaymentStatus || 'ALL')
+    setCurrentPage(1)
   }
 
   // Sync with external target search navigation during render
@@ -67,20 +96,37 @@ export function SellerOrdersTab({
   const [prevTargetSearch, setPrevTargetSearch] = useState<string | null>(normalizedTargetSearch)
   if (normalizedTargetSearch !== prevTargetSearch) {
     setPrevTargetSearch(normalizedTargetSearch)
-    if (normalizedTargetSearch) {
-      setSearchTerm(normalizedTargetSearch)
-      setCurrentPage(1)
-    }
+    setSearchTerm(normalizedTargetSearch || '')
+    setCurrentPage(1)
   }
 
-  // Trigger server-side query on page, status filter, payment filter, or debounced search term changes
+  // Sync with external target date navigation during render
+  const normalizedTargetStartDate = initialTargetStartDate || null
+  const [prevTargetStartDate, setPrevTargetStartDate] = useState<string | null>(normalizedTargetStartDate)
+  if (normalizedTargetStartDate !== prevTargetStartDate) {
+    setPrevTargetStartDate(normalizedTargetStartDate)
+    setStartDateFilter(normalizedTargetStartDate || null)
+    setHasContributingTab(Boolean(statusFilter === 'NON_CANCELLED' || normalizedTargetStartDate || endDateFilter))
+    setCurrentPage(1)
+  }
+
+  const normalizedTargetEndDate = initialTargetEndDate || null
+  const [prevTargetEndDate, setPrevTargetEndDate] = useState<string | null>(normalizedTargetEndDate)
+  if (normalizedTargetEndDate !== prevTargetEndDate) {
+    setPrevTargetEndDate(normalizedTargetEndDate)
+    setEndDateFilter(normalizedTargetEndDate || null)
+    setHasContributingTab(Boolean(statusFilter === 'NON_CANCELLED' || startDateFilter || normalizedTargetEndDate))
+    setCurrentPage(1)
+  }
+
+  // Trigger server-side query on page, status filter, payment filter, dates, or debounced search term changes
   useEffect(() => {
     if (!onOrdersQuery) return
     const timer = window.setTimeout(() => {
-      void onOrdersQuery(currentPage, statusFilter, searchTerm, paymentFilter)
+      void onOrdersQuery(currentPage, statusFilter, searchTerm, paymentFilter, startDateFilter, endDateFilter)
     }, searchTerm ? 250 : 0)
     return () => window.clearTimeout(timer)
-  }, [currentPage, statusFilter, paymentFilter, searchTerm, onOrdersQuery])
+  }, [currentPage, statusFilter, paymentFilter, searchTerm, startDateFilter, endDateFilter, onOrdersQuery])
 
   // Modal form states
   const [targetStatus, setTargetStatus] = useState<FulfillmentStatus>('PROCESSING')
@@ -151,6 +197,9 @@ export function SellerOrdersTab({
   }
 
   const filteredOrders = useMemo(() => {
+    if (onOrdersQuery) {
+      return orders
+    }
     return orders.filter((o) => {
       if (paymentFilter !== 'ALL' && (o.payment_status || '').toUpperCase() !== paymentFilter.toUpperCase()) {
         return false
@@ -159,8 +208,24 @@ export function SellerOrdersTab({
         if (o.fulfillment_status !== 'PENDING' && o.fulfillment_status !== 'PROCESSING' && o.fulfillment_status !== 'READY_TO_SHIP') {
           return false
         }
+      } else if (statusFilter === 'NON_CANCELLED') {
+        if ((o.fulfillment_status || '').toUpperCase() === 'CANCELLED') {
+          return false
+        }
       } else if (statusFilter !== 'ALL' && o.fulfillment_status !== statusFilter) {
         return false
+      }
+      if (startDateFilter || endDateFilter) {
+        let orderDateStr: string | null = null
+        if (o.order_date) {
+          try {
+            orderDateStr = new Date(o.order_date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+          } catch {
+            orderDateStr = o.order_date.split('T')[0]
+          }
+        }
+        if (startDateFilter && orderDateStr && orderDateStr < startDateFilter) return false
+        if (endDateFilter && orderDateStr && orderDateStr > endDateFilter) return false
       }
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase()
@@ -172,7 +237,7 @@ export function SellerOrdersTab({
       }
       return true
     })
-  }, [orders, statusFilter, paymentFilter, searchTerm])
+  }, [orders, statusFilter, paymentFilter, searchTerm, startDateFilter, endDateFilter, onOrdersQuery])
 
   const totalRecords = totalOrders !== undefined ? totalOrders : filteredOrders.length
   const totalPages = Math.ceil(totalRecords / pageSize) || 1
@@ -200,8 +265,22 @@ export function SellerOrdersTab({
     }
   }
 
+  const hasActiveFilters = statusFilter !== 'ALL' || paymentFilter !== 'ALL' || Boolean(searchTerm.trim()) || Boolean(startDateFilter) || Boolean(endDateFilter)
+
+  const handleResetFilters = () => {
+    setStatusFilter('ALL')
+    setPaymentFilter('ALL')
+    setSearchTerm('')
+    setStartDateFilter(null)
+    setEndDateFilter(null)
+    setHasContributingTab(false)
+    setCurrentPage(1)
+  }
+
+  const showContributingTab = hasContributingTab || statusFilter === 'NON_CANCELLED' || Boolean(startDateFilter)
   const filterTabs = [
     { key: 'ALL', label: 'All Orders' },
+    ...(showContributingTab ? [{ key: 'NON_CANCELLED', label: 'Contributing Orders' }] : []),
     { key: 'AWAITING_FULFILLMENT', label: 'Awaiting Shipment' },
     { key: 'PENDING', label: 'Pending' },
     { key: 'PROCESSING', label: 'Processing' },
@@ -219,63 +298,143 @@ export function SellerOrdersTab({
         onClose={clearNotification}
       />
       <div className="seller-card">
-        {/* Filter Bar */}
-        <div className="seller-filter-bar">
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="seller-search-box">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8D9088" strokeWidth="2">
-                <circle cx="11" cy="11" r="8" />
-                <path d="m21 21-4.3-4.3" />
+        {/* Filter Toolbar: Search, Payment, Date, Reset */}
+        <div className="seller-orders-filter-toolbar">
+          {/* Search Box */}
+          <div className="seller-search-box">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="text"
+              placeholder="Search by order ID, customer name, email, product..."
+              value={searchTerm}
+              onChange={(e) => {
+                setSearchTerm(e.target.value)
+                setCurrentPage(1)
+              }}
+            />
+          </div>
+
+          {/* Payment Filter */}
+          <div className="seller-filter-select-wrap">
+            <label htmlFor="seller-order-payment-filter" className="seller-filter-field-label">
+              Payment:
+            </label>
+            <select
+              id="seller-order-payment-filter"
+              className="seller-filter-select"
+              value={paymentFilter}
+              onChange={(e) => {
+                setPaymentFilter(e.target.value)
+                setCurrentPage(1)
+              }}
+            >
+              <option value="ALL">All Payments</option>
+              <option value="PAID">Paid Only</option>
+              <option value="PENDING">Pending</option>
+              <option value="FAILED">Failed</option>
+              <option value="REFUNDED">Refunded</option>
+            </select>
+          </div>
+
+          {/* Compact Calendar-Style Date Picker */}
+          <div className="seller-date-picker-wrap">
+            <label htmlFor="seller-order-start-date" className="seller-filter-field-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginRight: '0.25rem', verticalAlign: '-2px' }}>
+                <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
+                <line x1="16" y1="2" x2="16" y2="6" />
+                <line x1="8" y1="2" x2="8" y2="6" />
+                <line x1="3" y1="10" x2="21" y2="10" />
               </svg>
+              Date:
+            </label>
+            <div className="seller-date-inputs-group">
               <input
-                type="text"
-                placeholder="Search by order ID, customer name, email, product..."
-                value={searchTerm}
+                id="seller-order-start-date"
+                type="date"
+                className="seller-date-picker-input"
+                value={startDateFilter || ''}
                 onChange={(e) => {
-                  setSearchTerm(e.target.value)
+                  const val = e.target.value || null
+                  setStartDateFilter(val)
+                  if (!endDateFilter || (val && endDateFilter < val)) {
+                    setEndDateFilter(val)
+                  }
+                  if (val) setHasContributingTab(true)
                   setCurrentPage(1)
                 }}
+                aria-label="Start Date"
               />
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <label htmlFor="seller-order-payment-filter" style={{ fontSize: '0.78rem', color: 'var(--seller-text-secondary, #64748B)', fontWeight: 600 }}>
-                Payment:
-              </label>
-              <select
-                id="seller-order-payment-filter"
-                className="seller-select"
-                style={{ padding: '0.4rem 0.65rem', fontSize: '0.8rem', borderRadius: '6px', border: '1px solid var(--border-subtle, rgba(0,0,0,0.12))' }}
-                value={paymentFilter}
+              <span className="seller-date-range-sep">to</span>
+              <input
+                id="seller-order-end-date"
+                type="date"
+                className="seller-date-picker-input"
+                value={endDateFilter || ''}
+                min={startDateFilter || undefined}
                 onChange={(e) => {
-                  setPaymentFilter(e.target.value)
+                  const val = e.target.value || null
+                  setEndDateFilter(val)
+                  if (!startDateFilter && val) {
+                    setStartDateFilter(val)
+                  }
+                  if (val) setHasContributingTab(true)
                   setCurrentPage(1)
                 }}
-              >
-                <option value="ALL">All Payments</option>
-                <option value="PAID">Paid Only</option>
-                <option value="PENDING">Pending</option>
-                <option value="FAILED">Failed</option>
-                <option value="REFUNDED">Refunded</option>
-              </select>
+                aria-label="End Date"
+              />
+              {(startDateFilter || endDateFilter) && (
+                <button
+                  type="button"
+                  className="seller-date-clear-icon-btn"
+                  onClick={() => {
+                    setStartDateFilter(null)
+                    setEndDateFilter(null)
+                    setHasContributingTab(false)
+                    if (statusFilter === 'NON_CANCELLED') {
+                      setStatusFilter('ALL')
+                    }
+                    setCurrentPage(1)
+                  }}
+                  title="Clear date filter"
+                  aria-label="Clear date filter"
+                >
+                  ×
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="seller-filter-tabs">
-            {filterTabs.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                className={`seller-filter-tab ${statusFilter === tab.key ? 'is-active' : ''}`}
-                onClick={() => {
-                  setStatusFilter(tab.key)
-                  setCurrentPage(1)
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+          {/* Reset Filters */}
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="seller-btn-secondary seller-btn-sm seller-reset-filters-btn"
+              onClick={handleResetFilters}
+              title="Reset all search, date, status, and payment filters"
+            >
+              Reset Filters
+            </button>
+          )}
+        </div>
+
+        {/* Status Navigation Tabs with Horizontal Scrolling */}
+        <div className="seller-filter-tabs" style={{ marginBottom: '1.25rem' }}>
+          {filterTabs.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className={`seller-filter-tab ${statusFilter === tab.key ? 'is-active' : ''}`}
+              onClick={() => {
+                setStatusFilter(tab.key)
+                setCurrentPage(1)
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         {/* Orders Table */}
@@ -322,10 +481,10 @@ export function SellerOrdersTab({
                     <tr key={item.id}>
                       <td>
                         <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {item.order_id}
+                          {item.order_number || item.order_id}
                         </div>
                         <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                          {item.order_date || 'Recent'}
+                          {formatDate(item.order_date)}
                         </div>
                       </td>
                       <td>
@@ -339,9 +498,9 @@ export function SellerOrdersTab({
                       <td>
                         <div style={{ fontWeight: 500, fontSize: '0.84rem' }}>{item.customer_name}</div>
                         <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{item.customer_email}</div>
-                        {item.shipping_address && (
+                        {([item.shipping_address, item.shipping_city, item.shipping_state].filter(Boolean).join(', ')) && (
                           <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
-                            {item.shipping_address}
+                            {[item.shipping_address, item.shipping_city, item.shipping_state].filter(Boolean).join(', ')}
                           </div>
                         )}
                       </td>
@@ -522,31 +681,31 @@ export function SellerOrdersTab({
             </div>
 
             <div className="seller-modal-body" id="printable-packing-slip">
-              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid #0F172A', paddingBottom: '0.85rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '2px solid var(--seller-border-subtle, #0F172A)', paddingBottom: '0.85rem' }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 800 }}>MarketHub Merchant Dispatch</h2>
-                  <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: '0.2rem' }}>Order Date: {printingItem.order_date || 'Today'}</div>
+                  <div style={{ fontSize: '0.8rem', color: 'var(--seller-text-muted, #64748B)', marginTop: '0.2rem' }}>Order Date: {printingItem.order_date || 'Today'}</div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 700, fontFamily: 'monospace' }}>#MH-{printingItem.order_id}</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748B' }}>Fulfillment: {printingItem.fulfillment_status}</div>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 700, fontFamily: 'monospace' }}>MH-{printingItem.order_id}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--seller-text-muted, #64748B)' }}>Fulfillment: {printingItem.fulfillment_status}</div>
                 </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', margin: '1rem 0' }}>
-                <div style={{ padding: '0.75rem', backgroundColor: '#F8FAFC', borderRadius: '8px' }}>
+                <div style={{ padding: '0.75rem', backgroundColor: 'var(--seller-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, transparent)' }}>
                   <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: '0.25rem' }}>Deliver To:</strong>
                   <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>{printingItem.customer_name}</div>
-                  <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '0.2rem' }}>{printingItem.shipping_address}</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.2rem' }}>{printingItem.customer_email}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--seller-text-secondary, #475569)', marginTop: '0.2rem' }}>{printingItem.shipping_address}</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--seller-text-muted, #64748B)', marginTop: '0.2rem' }}>{printingItem.customer_email}</div>
                 </div>
-                <div style={{ padding: '0.75rem', backgroundColor: '#F8FAFC', borderRadius: '8px' }}>
+                <div style={{ padding: '0.75rem', backgroundColor: 'var(--seller-surface-hover, #F8FAFC)', borderRadius: '8px', border: '1px solid var(--seller-border-subtle, transparent)' }}>
                   <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: '0.25rem' }}>Logistics:</strong>
                   <div style={{ fontSize: '0.82rem' }}>Carrier: {printingItem.carrier_name || 'BlueDart Express'}</div>
                   <div style={{ fontSize: '0.82rem', fontFamily: 'monospace', marginTop: '0.2rem' }}>
                     AWB: {printingItem.tracking_number || 'Pending Generation'}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '0.2rem' }}>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--seller-text-muted, #64748B)', marginTop: '0.2rem' }}>
                     Payment: {printingItem.payment_status}
                   </div>
                 </div>
@@ -554,7 +713,7 @@ export function SellerOrdersTab({
 
               <table style={{ width: '100%', borderCollapse: 'collapse', margin: '1rem 0' }}>
                 <thead>
-                  <tr style={{ borderBottom: '1px solid #CBD5E1', fontSize: '0.75rem', color: '#64748B', textAlign: 'left' }}>
+                  <tr style={{ borderBottom: '1px solid var(--seller-border-subtle, #CBD5E1)', fontSize: '0.75rem', color: 'var(--seller-text-muted, #64748B)', textAlign: 'left' }}>
                     <th style={{ padding: '0.5rem 0' }}>Item</th>
                     <th style={{ padding: '0.5rem 0', textAlign: 'center' }}>Qty</th>
                     <th style={{ padding: '0.5rem 0', textAlign: 'right' }}>Rate</th>
@@ -562,10 +721,10 @@ export function SellerOrdersTab({
                   </tr>
                 </thead>
                 <tbody>
-                  <tr style={{ borderBottom: '1px solid #E2E8F0', fontSize: '0.84rem' }}>
+                  <tr style={{ borderBottom: '1px solid var(--seller-border-subtle, #E2E8F0)', fontSize: '0.84rem' }}>
                     <td style={{ padding: '0.6rem 0' }}>
                       <strong>{printingItem.product_name}</strong>
-                      <div style={{ fontSize: '0.72rem', color: '#64748B' }}>SKU: ART-CER-{printingItem.product_id}</div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--seller-text-muted, #64748B)' }}>SKU: ART-CER-{printingItem.product_id}</div>
                     </td>
                     <td style={{ padding: '0.6rem 0', textAlign: 'center', fontWeight: 700 }}>{printingItem.quantity}</td>
                     <td style={{ padding: '0.6rem 0', textAlign: 'right' }}>{formatPrice(printingItem.price_at_purchase)}</td>

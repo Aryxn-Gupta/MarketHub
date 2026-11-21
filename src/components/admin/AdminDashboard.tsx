@@ -115,7 +115,7 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
   const [statsError, setStatsError] = useState<string | null>(null)
 
   // 2. Users Tab Data & Filter State
-  const [userPageSize, setUserPageSize] = useState(10)
+  const userPageSize = 10
   const [usersData, setUsersData] = useState<AdminUsersListResponse | null>(null)
   const [isLoadingUsers, setIsLoadingUsers] = useState(false)
   const [usersError, setUsersError] = useState<string | null>(null)
@@ -668,11 +668,6 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
                 setUserPage(1)
                 setIsLoadingUsers(true)
               }}
-              onPageSizeChange={(pageSize) => {
-                setUserPageSize(pageSize)
-                setUserPage(1)
-                setIsLoadingUsers(true)
-              }}
               onPageChange={(page) => {
                 setUserPage(page)
                 setIsLoadingUsers(true)
@@ -739,11 +734,6 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
               onDateRangeChange={(start, end) => {
                 setUserStartDate(start)
                 setUserEndDate(end)
-                setUserPage(1)
-                setIsLoadingUsers(true)
-              }}
-              onPageSizeChange={(pageSize) => {
-                setUserPageSize(pageSize)
                 setUserPage(1)
                 setIsLoadingUsers(true)
               }}

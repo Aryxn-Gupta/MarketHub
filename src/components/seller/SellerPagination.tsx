@@ -18,13 +18,12 @@ export interface SellerPaginationProps {
   totalPages?: number;
   totalRecords?: number;
   totalCount?: number;
-  pageSize: number;
-  pageSizeOptions?: number[];
+  pageSize?: number;
   onPageChange: (page: number) => void;
-  onPageSizeChange?: (size: number) => void;
   recordLabel?: string;
   itemLabel?: string;
   isLoading?: boolean;
+  displayedCount?: number;
 }
 
 export const SellerPagination: React.FC<SellerPaginationProps> = ({
@@ -32,13 +31,12 @@ export const SellerPagination: React.FC<SellerPaginationProps> = ({
   totalPages: propTotalPages,
   totalRecords: propTotalRecords,
   totalCount,
-  pageSize,
-  pageSizeOptions = [10, 25, 50],
+  pageSize = 10,
   onPageChange,
-  onPageSizeChange,
   recordLabel = 'records',
   itemLabel,
   isLoading = false,
+  displayedCount,
 }) => {
   const totalRecords = propTotalRecords ?? totalCount ?? 0;
   const totalPages = propTotalPages ?? (pageSize > 0 ? Math.max(1, Math.ceil(totalRecords / pageSize)) : 1);
@@ -48,8 +46,16 @@ export const SellerPagination: React.FC<SellerPaginationProps> = ({
     return null;
   }
 
-  const startRecord = Math.min((currentPage - 1) * pageSize + 1, totalRecords);
-  const endRecord = Math.min(currentPage * pageSize, totalRecords);
+  const startRecord =
+    totalRecords === 0 || (displayedCount !== undefined && displayedCount === 0)
+      ? 0
+      : Math.min((currentPage - 1) * pageSize + 1, totalRecords);
+  const endRecord =
+    displayedCount !== undefined
+      ? totalRecords === 0
+        ? 0
+        : Math.min((currentPage - 1) * pageSize + displayedCount, totalRecords)
+      : Math.min(currentPage * pageSize, totalRecords);
   const pageNumbers = getPageNumbers(currentPage, Math.max(1, totalPages));
 
   return (
@@ -58,24 +64,6 @@ export const SellerPagination: React.FC<SellerPaginationProps> = ({
         <span>
           Showing <strong>{totalRecords === 0 ? 0 : `${startRecord}–${endRecord}`}</strong> of <strong>{totalRecords}</strong> {activeRecordLabel}
         </span>
-        {onPageSizeChange && pageSizeOptions.length > 0 && (
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', marginLeft: '0.5rem' }}>
-            <span style={{ fontSize: '0.78rem' }}>Show:</span>
-            <select
-              className="seller-pagination-select"
-              value={pageSize}
-              onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              disabled={isLoading}
-              aria-label={`Select ${recordLabel} per page`}
-            >
-              {pageSizeOptions.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt} per page
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
 
       <div className="seller-pagination-controls">

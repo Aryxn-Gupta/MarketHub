@@ -11,6 +11,7 @@ interface SellerRefundsTabProps {
   totalRefunds?: number
   isLoading: boolean
   error: string | null
+  targetStatus?: string | null
   onReviewRefund: (refundId: number, payload: RefundReviewPayload) => Promise<void>
   onRefundsQuery?: (page: number, pageSize: number, status?: string) => Promise<void>
 }
@@ -20,14 +21,24 @@ export function SellerRefundsTab({
   totalRefunds,
   isLoading,
   error,
+  targetStatus: initialTargetStatus,
   onReviewRefund,
   onRefundsQuery,
 }: SellerRefundsTabProps) {
-  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [statusFilter, setStatusFilter] = useState<string>(initialTargetStatus || 'ALL')
   const [currentPage, setCurrentPage] = useState(1)
-  const [pageSize, setPageSize] = useState(10)
+  const pageSize = 10
   const [reviewingItem, setReviewingItem] = useState<SellerRefundItem | null>(null)
   const { notification, showSuccess, showError, clearNotification } = useAutoDismissNotification(3000)
+
+  // Sync with incoming target status navigation during render
+  const normalizedTargetStatus = initialTargetStatus || null
+  const [prevTargetStatus, setPrevTargetStatus] = useState<string | null>(normalizedTargetStatus)
+  if (normalizedTargetStatus !== prevTargetStatus) {
+    setPrevTargetStatus(normalizedTargetStatus)
+    setStatusFilter(normalizedTargetStatus || 'ALL')
+    setCurrentPage(1)
+  }
 
   // Trigger server-side query when statusFilter, currentPage, or pageSize changes
   useEffect(() => {
@@ -80,7 +91,7 @@ export function SellerRefundsTab({
       await onReviewRefund(reviewingItem.id, {
         notes: recNote,
       })
-      showSuccess(`Refund recommendation recorded for claim #${reviewingItem.id}.`)
+      showSuccess(`Refund recommendation recorded for claim ${reviewingItem.id}.`)
       setReviewingItem(null)
       if (onRefundsQuery) {
         await onRefundsQuery(currentPage, pageSize, statusFilter)
@@ -246,11 +257,6 @@ export function SellerRefundsTab({
               totalCount={totalCount}
               pageSize={pageSize}
               onPageChange={(page) => setCurrentPage(page)}
-              onPageSizeChange={(newSize) => {
-                setPageSize(newSize)
-                setCurrentPage(1)
-              }}
-              pageSizeOptions={[10, 25, 50]}
               itemLabel="refund claims"
             />
           )}

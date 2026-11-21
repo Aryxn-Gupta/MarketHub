@@ -10,6 +10,7 @@ interface SellerInquiriesTabProps {
   totalInquiries?: number;
   isLoading?: boolean;
   targetFilter?: string | null;
+  targetSearch?: string | null;
   onReply: (queryId: number, message: string) => Promise<void>;
   onInquiriesQuery?: (page: number, pageSize: number, status?: string, search?: string) => Promise<void>;
 }
@@ -19,14 +20,15 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
   totalInquiries,
   isLoading = false,
   targetFilter: initialTargetFilter,
+  targetSearch: initialTargetSearch,
   onReply,
   onInquiriesQuery,
 }) => {
   const [filterStatus, setFilterStatus] = useState<string>(initialTargetFilter || 'ALL');
-  const [searchTerm, setSearchTerm] = useState<string>('');
-  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState<string>('');
+  const [searchTerm, setSearchTerm] = useState<string>(initialTargetSearch || '');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState<string>(initialTargetSearch || '');
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const pageSize = 10;
   const [replyTextMap, setReplyTextMap] = useState<Record<number, string>>({});
   const [submittingId, setSubmittingId] = useState<number | null>(null);
   const [replyError, setReplyError] = useState<{ id: number; msg: string } | null>(null);
@@ -41,13 +43,22 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
   }, [searchTerm]);
 
   // Sync with external target filter navigation during render
-  const [prevTargetFilter, setPrevTargetFilter] = useState<string | null>(initialTargetFilter || null);
-  if (initialTargetFilter !== prevTargetFilter) {
-    setPrevTargetFilter(initialTargetFilter || null);
-    if (initialTargetFilter) {
-      setFilterStatus(initialTargetFilter);
-      setCurrentPage(1);
-    }
+  const normalizedTargetFilter = initialTargetFilter || null;
+  const [prevTargetFilter, setPrevTargetFilter] = useState<string | null>(normalizedTargetFilter);
+  if (normalizedTargetFilter !== prevTargetFilter) {
+    setPrevTargetFilter(normalizedTargetFilter);
+    setFilterStatus(normalizedTargetFilter || 'ALL');
+    setCurrentPage(1);
+  }
+
+  // Sync with external target search navigation during render
+  const normalizedTargetSearch = initialTargetSearch || null;
+  const [prevTargetSearch, setPrevTargetSearch] = useState<string | null>(normalizedTargetSearch);
+  if (normalizedTargetSearch !== prevTargetSearch) {
+    setPrevTargetSearch(normalizedTargetSearch);
+    setSearchTerm(normalizedTargetSearch || '');
+    setDebouncedSearchTerm(normalizedTargetSearch || '');
+    setCurrentPage(1);
   }
 
   // Trigger server-side query when status, search, or pagination changes
@@ -325,11 +336,6 @@ export const SellerInquiriesTab: React.FC<SellerInquiriesTabProps> = ({
             totalCount={totalCount}
             pageSize={pageSize}
             onPageChange={(page) => setCurrentPage(page)}
-            onPageSizeChange={(newSize) => {
-              setPageSize(newSize);
-              setCurrentPage(1);
-            }}
-            pageSizeOptions={[10, 25, 50]}
             itemLabel="inquiries"
           />
         )}

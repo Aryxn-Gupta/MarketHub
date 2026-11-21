@@ -207,6 +207,20 @@ def create_seller_notification(
     return notif
 
 
+def _sanitize_audit_values(obj):
+    from decimal import Decimal
+    from datetime import datetime, date
+    if isinstance(obj, dict):
+        return {k: _sanitize_audit_values(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [_sanitize_audit_values(v) for v in obj]
+    elif isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    elif isinstance(obj, Decimal):
+        return float(obj)
+    return obj
+
+
 def log_seller_activity(
     db: Session,
     seller_id: int,
@@ -224,16 +238,28 @@ def log_seller_activity(
     user_agent: str | None = None,
 ):
     from app.models.seller import SellerAuditLog
+
+    safe_entity_id = None
+    if entity_id is not None:
+        try:
+            safe_entity_id = int(entity_id)
+        except (ValueError, TypeError):
+            safe_entity_id = None
+
+    safe_entity_name = str(entity_name)[:200] if entity_name is not None else None
+    safe_prev = _sanitize_audit_values(previous_values) if previous_values else None
+    safe_new = _sanitize_audit_values(new_values) if new_values else None
+
     entry = SellerAuditLog(
         seller_id=seller_id,
         actor_id=actor_id,
         category=category.upper(),
         action=action.upper(),
         entity_type=entity_type,
-        entity_id=str(entity_id) if entity_id is not None else None,
-        entity_name=entity_name,
-        previous_values=previous_values,
-        new_values=new_values,
+        entity_id=safe_entity_id,
+        entity_name=safe_entity_name,
+        previous_values=safe_prev,
+        new_values=safe_new,
         status=status,
         reason=reason,
         ip_address=ip_address,

@@ -607,7 +607,7 @@ export function AdminCategoriesTab() {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
               <h3 id="category-modal-title" style={{ margin: 0, fontSize: '1.2rem', color: 'var(--text-primary)' }}>
-                {editingCategory ? `Edit Category #${editingCategory.id}` : 'Create New Category'}
+                {editingCategory ? `Edit Category ${editingCategory.id}` : 'Create New Category'}
               </h3>
               <button
                 type="button"

@@ -18,12 +18,16 @@ export type SellerActiveTab =
 export interface SellerNavigateOptions {
   orderStatus?: string
   paymentStatus?: string
+  startDate?: string
+  endDate?: string
   stockFilter?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
   inventoryStatus?: 'ALL' | 'LOW_STOCK' | 'OUT_OF_STOCK'
   productStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE'
   inquiryFilter?: 'ALL' | 'UNANSWERED' | 'OPEN' | 'RESOLVED'
   subTab?: 'returns' | 'refunds'
   returnStatus?: string
+  refundStatus?: string
+  status?: string
   analyticsSubTab?: 'overview' | 'profitability' | 'demand' | 'shipping' | 'customers'
   search?: string
 }
@@ -49,6 +53,7 @@ export interface CustomerReviewItem {
 export interface PaginatedSellerReviews {
   total: number
   reviews: CustomerReviewItem[]
+  summary?: SellerReviewsSummary
 }
 
 export interface SalesTrendPoint {
@@ -467,6 +472,7 @@ export type FulfillmentStatus = 'PENDING' | 'PROCESSING' | 'READY_TO_SHIP' | 'SH
 export interface SellerOrderItem {
   id: number
   order_id: number
+  order_number?: string | null
   product_id: number
   product_name: string
   product_image?: string | null
@@ -480,6 +486,8 @@ export interface SellerOrderItem {
   customer_name: string
   customer_email: string
   shipping_address: string
+  shipping_city?: string | null
+  shipping_state?: string | null
   payment_status: string
   updated_at?: string | null
 }
@@ -639,7 +647,11 @@ export interface SellerOverviewStats {
   pending_refunds: number
   total_sales: number
   gross_sales?: number
+  gross_sales_mtd?: number
+  gross_sales_all_time?: number
   paid_revenue?: number
+  paid_revenue_mtd?: number
+  paid_revenue_all_time?: number
   refunds_amount?: number
   net_earnings?: number
   recent_orders: SellerOrderItem[]
@@ -886,4 +898,32 @@ export interface SellerAuditLogResponse {
   total: number
   page: number
   limit: number
+  total_pages: number
+  has_next: boolean
+  has_previous: boolean
+  page_size?: number
+  total_records?: number
+  has_prev?: boolean
 }
+
+export interface BulkPricePreviewItem {
+  id: number
+  name: string
+  sku: string | null
+  image_url: string | null
+  category_name: string
+  category_id: number | null
+  current_price: number
+  new_price: number
+  diff: number
+  is_invalid: boolean
+  variants_count: number
+}
+
+export interface BulkPricePreviewResponse {
+  total_affected: number
+  items: BulkPricePreviewItem[]
+  has_invalid_price: boolean
+  invalid_count: number
+}
+
