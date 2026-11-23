@@ -751,6 +751,33 @@ class HybridSearchCoordinator:
 
         # Case B: Meilisearch succeeded and semantic produced no results (or disabled) -> keyword mode
         if meili_response is not None:
+            if meili_response.total > 0:
+                meili_response.search_mode = "keyword"
+                return meili_response
+
+            # If Meilisearch returned 0 hits, query PostgreSQL fallback
+            # to protect against index desynchronization or unindexed items.
+            pg_resp = self.postgres_retriever.search(
+                db=db,
+                analysis=analysis,
+                category_id=category_id,
+                min_price=min_price,
+                max_price=max_price,
+                in_stock=in_stock,
+                seller_id=seller_id,
+                sort=sort,
+                page=page,
+                limit=limit,
+            )
+            if pg_resp.total > 0:
+                logger.info(
+                    "Meilisearch returned 0 hits for query '%s', but PostgreSQL fallback found %d products. Serving fallback.",
+                    analysis.raw_query,
+                    pg_resp.total,
+                )
+                pg_resp.search_mode = "postgresql_fallback"
+                return pg_resp
+
             meili_response.search_mode = "keyword"
             return meili_response
 

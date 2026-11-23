@@ -71,3 +71,28 @@ def _sync_parent_stock_from_variants(db: Session, product: Product) -> int | Non
     )
     product.stock_quantity = int(active_stock or 0)
     return product.stock_quantity
+
+
+def _sync_parent_price_from_variants(db: Session, product: Product):
+    """Keep parent Product.price as the minimum active variant price when variants exist."""
+    db.flush()
+    variant_count = (
+        db.query(func.count(ProductVariant.id))
+        .filter(ProductVariant.product_id == product.id)
+        .scalar()
+    )
+    if not variant_count:
+        return None
+    min_variant_price = (
+        db.query(func.min(ProductVariant.price))
+        .filter(
+            ProductVariant.product_id == product.id,
+            ProductVariant.is_active.is_(True),
+            ProductVariant.price > 0,
+        )
+        .scalar()
+    )
+    if min_variant_price is not None:
+        product.price = min_variant_price
+        return product.price
+    return None

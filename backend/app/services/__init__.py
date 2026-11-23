@@ -4,6 +4,7 @@ from app.services.product_service import (
     detect_image_type,
     cleanup_orphaned_product_image,
     _sync_parent_stock_from_variants,
+    _sync_parent_price_from_variants,
 )
 from app.services.order_service import (
     _restore_order_item_inventory,

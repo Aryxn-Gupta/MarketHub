@@ -45,10 +45,19 @@ export function ProductCard({
     setIsWishlisted(res.inWishlist)
   }
 
-  const sellingPrice =
+  // Determine if product has active variants and calculate starting variant price
+  const activeVariants = (product.variants || []).filter((v) => v.is_active && Number(v.price) > 0)
+  const hasVariants = activeVariants.length > 0
+  const minVariantPrice = hasVariants
+    ? Math.min(...activeVariants.map((v) => Number(v.price)))
+    : null
+
+  const basePrice =
     typeof product.price === 'number'
       ? product.price
       : parseFloat(String(product.price)) || 0
+
+  const sellingPrice = minVariantPrice ?? basePrice
 
   // Genuine discount detection: only inspect genuine database specifications
   const mrpRaw =
@@ -268,7 +277,9 @@ export function ProductCard({
 
         <div className="product-footer">
           <div className="product-price-stack">
-            <span className="product-price">{formatPrice(sellingPrice)}</span>
+            <span className="product-price">
+              {hasVariants && minVariantPrice !== null ? `From ${formatPrice(minVariantPrice)}` : formatPrice(sellingPrice)}
+            </span>
             {hasGenuineDiscount && originalPrice && (
               <span className="product-original-price">{formatPrice(originalPrice)}</span>
             )}

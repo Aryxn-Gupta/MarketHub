@@ -33,6 +33,7 @@ from app.core.dependencies import (
 )
 from app.services.product_service import (
     _sync_parent_stock_from_variants,
+    _sync_parent_price_from_variants,
     detect_image_type,
     cleanup_orphaned_product_image,
 )
@@ -1354,14 +1355,25 @@ def list_seller_products(
     rows = query.order_by(desc(Product.id)).offset(offset).limit(limit).all()
 
     prod_ids = [p.id for p, _ in rows]
-    variant_counts = {}
+    variant_stats = {}
     if prod_ids:
-        variant_counts = dict(
-            db.query(ProductVariant.product_id, func.count(ProductVariant.id))
+        v_rows = (
+            db.query(
+                ProductVariant.product_id,
+                func.count(ProductVariant.id).label("count"),
+                func.min(case((ProductVariant.is_active.is_(True), ProductVariant.price), else_=None)).label("min_price"),
+                func.max(case((ProductVariant.is_active.is_(True), ProductVariant.price), else_=None)).label("max_price"),
+            )
             .filter(ProductVariant.product_id.in_(prod_ids))
             .group_by(ProductVariant.product_id)
             .all()
         )
+        for r in v_rows:
+            variant_stats[r.product_id] = {
+                "count": r.count,
+                "min_price": float(r.min_price) if r.min_price is not None else None,
+                "max_price": float(r.max_price) if r.max_price is not None else None,
+            }
 
     products = [
         {
@@ -1371,12 +1383,18 @@ def list_seller_products(
             "category_name": cat_name,
             "name": p.name,
             "description": p.description,
-            "price": p.price,
+            "price": (
+                variant_stats.get(p.id, {}).get("min_price")
+                if variant_stats.get(p.id, {}).get("min_price") is not None
+                else p.price
+            ),
             "sku": p.sku,
             "image_url": p.image_url,
             "stock_quantity": p.stock_quantity,
             "is_active": p.is_active,
-            "variants_count": variant_counts.get(p.id, 0),
+            "variants_count": variant_stats.get(p.id, {}).get("count", 0),
+            "min_variant_price": variant_stats.get(p.id, {}).get("min_price"),
+            "max_variant_price": variant_stats.get(p.id, {}).get("max_price"),
             "moderation_status": getattr(p, "moderation_status", "APPROVED") or "APPROVED",
             "moderation_reason": getattr(p, "moderation_reason", None),
             "created_at": p.created_at.isoformat() if p.created_at else None,
@@ -1653,6 +1671,7 @@ def update_seller_product(
                 detail="This product uses variant inventory; adjust stock on its variants instead",
             )
         _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
     elif update_data.stock_quantity is not None:
         if update_data.stock_quantity < 0:
             raise HTTPException(
@@ -1877,6 +1896,18 @@ def bulk_price_update_preview(
         is_invalid = bool(has_change and new_price <= 0)
 
         variants = db.query(ProductVariant).filter(ProductVariant.product_id == prod.id).all()
+        active_vars = [v for v in variants if v.is_active and v.price is not None and v.price > 0]
+        if active_vars:
+            current_price = min(float(v.price) for v in active_vars)
+            if pct is not None and pct != 0:
+                new_price = round(current_price * (1 + pct / 100.0), 2)
+            elif fix is not None and fix != 0:
+                new_price = round(current_price + fix, 2)
+            else:
+                new_price = current_price
+            diff = round(new_price - current_price, 2) if has_change else 0.0
+            is_invalid = bool(has_change and new_price <= 0)
+
         for var in variants:
             if var.price is not None and has_change:
                 v_curr = float(var.price)
@@ -1968,6 +1999,12 @@ def bulk_update_product_prices(
                         detail=f"Adjustment results in zero or negative price (₹{v_new:.2f}) for variant '{var.title or var.sku}'. Operation cancelled.",
                     )
                 variant_updates.append((var, v_new))
+
+        # For variant-backed products, parent price must represent the minimum active variant price
+        if variant_updates:
+            active_v_prices = [v_new for var, v_new in variant_updates if var.is_active and v_new > 0]
+            if active_v_prices:
+                new_price = min(active_v_prices)
 
         validated_updates.append((prod, new_price, variant_updates))
 
@@ -3826,6 +3863,7 @@ def create_product_variant(
     )
     db.add(new_var)
     _sync_parent_stock_from_variants(db, prod)
+    _sync_parent_price_from_variants(db, prod)
     if new_var.stock_quantity:
         db.add(
             InventoryAdjustment(
@@ -3968,6 +4006,7 @@ def update_product_variant(
             )
         )
     _sync_parent_stock_from_variants(db, product)
+    _sync_parent_price_from_variants(db, product)
     search_sync.enqueue_product_sync(db, product.id)
     log_seller_activity(
         db=db,
@@ -4066,6 +4105,7 @@ def delete_product_variant(
     remaining = _sync_parent_stock_from_variants(db, product)
     if remaining is None:
         product.stock_quantity = 0
+    _sync_parent_price_from_variants(db, product)
     search_sync.enqueue_product_sync(db, product_id)
     log_seller_activity(
         db=db,

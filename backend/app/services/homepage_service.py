@@ -367,7 +367,18 @@ def serialize_homepage_section(
             )
             products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
         elif sec.section_key == "categories":
-            all_cats = db.query(Category).order_by(Category.name.asc()).limit(limit).all()
+            all_cats = (
+                db.query(Category)
+                .filter(
+                    ~Category.name.ilike("%test%"),
+                    ~Category.slug.ilike("%test%"),
+                    ~Category.name.ilike("%audit%"),
+                    ~Category.slug.ilike("%audit%"),
+                )
+                .order_by(Category.name.asc())
+                .limit(limit)
+                .all()
+            )
             categories_resp = [serialize_category_model(c, cat_counts) for c in all_cats]
         elif sec.section_key == "featured":
             auto_prods = (

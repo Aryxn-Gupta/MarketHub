@@ -202,7 +202,8 @@ def test_variant_editing_and_parent_isolation(db, setup_seller_data):
     assert updated_prod.name == "Royal Oxford Button-Down Shirt"
     assert updated_prod.description == "Updated description with cotton luxury weave."
     assert updated_prod.category_id == cat2.id
-    assert updated_prod.price == Decimal("2499.00")
+    # Under Phase 2 pricing consistency rules, parent Product.price represents the minimum active variant price
+    assert updated_prod.price == Decimal("1899.00")
 
     # Verify variants retain their specific prices and stock
     refreshed_var_a = db.query(ProductVariant).filter(ProductVariant.id == var_a.id).first()

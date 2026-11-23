@@ -1035,7 +1035,13 @@ export function SellerProductsTab({
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{p.category_name || 'N/A'}</td>
                     <td style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>{p.sku || '—'}</td>
-                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>{formatPrice(p.price)}</td>
+                    <td style={{ fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                      {p.variants_count && p.variants_count > 0 && p.min_variant_price != null
+                        ? p.min_variant_price !== p.max_variant_price
+                          ? `${formatPrice(p.min_variant_price)} – ${formatPrice(p.max_variant_price!)}`
+                          : formatPrice(p.min_variant_price)
+                        : formatPrice(p.price)}
+                    </td>
                     <td>
                       <span
                         className={`status-pill ${p.stock_quantity === 0 ? 'danger' : p.stock_quantity <= 5 ? 'warning' : 'neutral'

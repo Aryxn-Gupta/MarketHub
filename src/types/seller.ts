@@ -372,6 +372,8 @@ export interface SellerProduct {
   stock_quantity: number
   is_active: boolean
   variants_count?: number
+  min_variant_price?: number | null
+  max_variant_price?: number | null
   variants?: SellerProductVariant[]
   moderation_status?: 'APPROVED' | 'SUSPENDED'
   moderation_reason?: string | null

@@ -168,10 +168,13 @@ export function SearchResultsPage({
 
         // Validate query consistency to ensure an older response never overwrites newer results
         const currentTrimmed = query.trim().toLowerCase()
-        const returnedQuery = response.original_query ?? response.normalized_query
-        if (returnedQuery !== undefined && returnedQuery !== null) {
-          const respTrimmed = returnedQuery.trim().toLowerCase()
-          if (currentTrimmed !== '' && respTrimmed !== currentTrimmed) {
+        const returnedOrig = (response.original_query ?? '').trim().toLowerCase()
+        const returnedNorm = (response.normalized_query ?? '').trim().toLowerCase()
+        if (currentTrimmed !== '') {
+          const matchesOrig = returnedOrig !== '' && returnedOrig === currentTrimmed
+          const matchesNorm = returnedNorm !== '' && returnedNorm === currentTrimmed
+          // If neither original nor normalized query matches current input, drop stale response
+          if (response.original_query !== undefined && !matchesOrig && !matchesNorm) {
             return // Dropped outdated response from an older query
           }
         }

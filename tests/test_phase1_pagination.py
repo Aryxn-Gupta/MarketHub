@@ -3,15 +3,23 @@ import sys
 import uuid
 from decimal import Decimal
 
-import pytest
-from fastapi.testclient import TestClient
-
+# Ensure backend directory is in sys.path and test isolation is active
 backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+if "TESTING" not in os.environ:
+    os.environ["TESTING"] = "true"
+if "DATABASE_URL" not in os.environ or "markethub" in os.environ.get("DATABASE_URL", "").lower():
+    if os.environ.get("ALLOW_OPERATIONAL_DB_TESTING") != "true":
+        os.environ["DATABASE_URL"] = "sqlite:///./test_temp.db"
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
 from auth import create_access_token, hash_password
-from database import SessionLocal, engine
+from database import SessionLocal, engine, get_db
 from main import app as fastapi_app
 from app.db.session import Base
 import app.models as app_models
@@ -25,7 +33,19 @@ client = TestClient(fastapi_app)
 
 @pytest.fixture
 def pagination_data():
-    db = SessionLocal()
+    connection = engine.connect()
+    transaction = connection.begin()
+    TestSession = sessionmaker(bind=connection, autocommit=False, autoflush=False)
+    db = TestSession()
+
+    def override_get_db():
+        try:
+            yield db
+        finally:
+            pass
+
+    fastapi_app.dependency_overrides[get_db] = override_get_db
+
     suffix = uuid.uuid4().hex[:10]
     admin = models.User(name="Audit Admin", email=f"admin-{suffix}@example.test", hashed_password=hash_password("test-password"), role="ADMIN")
     buyer = models.User(name="Audit Buyer", email=f"buyer-{suffix}@example.test", hashed_password=hash_password("test-password"), role="BUYER")
@@ -59,7 +79,7 @@ def pagination_data():
     ]
     foreign_order = models.Order(order_number=f"P1-OTHER-{suffix}", buyer_id=other_buyer.id, customer_name=other_buyer.name, customer_email=other_buyer.email, shipping_address="Test", total_amount=Decimal("10"))
     db.add_all(orders + [foreign_order])
-    db.commit()
+    db.flush()
     data = {
         "suffix": suffix,
         "buyer_headers": {"Authorization": f"Bearer {create_access_token(buyer.id)}"},
@@ -79,15 +99,10 @@ def pagination_data():
     try:
         yield data
     finally:
-        db.rollback()
-        db.query(models.OrderItem).filter(models.OrderItem.order_id.in_(data["order_ids"])).delete(synchronize_session=False)
-        db.query(models.Order).filter(models.Order.id.in_(data["order_ids"])).delete(synchronize_session=False)
-        db.query(models.Product).filter(models.Product.id.in_(data["product_ids"])).delete(synchronize_session=False)
-        db.query(models.SellerApplication).filter(models.SellerApplication.user_id.in_(data["user_ids"])).delete(synchronize_session=False)
-        db.query(models.User).filter(models.User.id.in_(data["user_ids"])).delete(synchronize_session=False)
-        db.query(models.Category).filter(models.Category.id == data["category_id"]).delete(synchronize_session=False)
-        db.commit()
         db.close()
+        transaction.rollback()
+        connection.close()
+        fastapi_app.dependency_overrides.pop(get_db, None)
 
 
 def test_buyer_order_history_paginates_and_is_scoped(pagination_data):

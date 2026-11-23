@@ -81,6 +81,8 @@ def list_public_categories(db: Session = Depends(get_db)):
         .filter(
             ~Category.name.ilike("%test%"),
             ~Category.slug.ilike("%test%"),
+            ~Category.name.ilike("%audit%"),
+            ~Category.slug.ilike("%audit%"),
         )
         .order_by(Category.name.asc())
         .all()
