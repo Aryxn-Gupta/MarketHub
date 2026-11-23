@@ -202,17 +202,19 @@ export function StorefrontRoutes({
                 )
               }
               case 'featured': {
+                const isCurated = selectedCategoryId === 'ALL' && sec.products && sec.products.length > 0
+                const prodsToUse = isCurated ? sec.products : storefrontProducts
                 return (
                   <FeaturedProductsSection
                     key={sec.section_key}
-                    products={storefrontProducts}
+                    products={prodsToUse}
                     categories={categories}
                     selectedCategoryId={selectedCategoryId}
-                    totalMatchingCount={totalStorefrontProducts}
+                    totalMatchingCount={isCurated ? sec.products.length : totalStorefrontProducts}
                     totalCatalogCount={totalCatalogCount}
                     isLoading={isLoadingProducts}
                     isLoadingMore={isLoadingMoreProducts}
-                    hasMore={storefrontProducts.length < totalStorefrontProducts}
+                    hasMore={isCurated ? false : storefrontProducts.length < totalStorefrontProducts}
                     error={productsError}
                     activeCategory={activeCategory}
                     onFilterCategory={onFilterCategory}

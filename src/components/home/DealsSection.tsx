@@ -29,7 +29,10 @@ function getDealProducts(products: PublicProduct[]): PublicProduct[] {
 }
 
 export function DealsSection({ products, onSelectProduct, onAddToCart, title, subtitle }: DealsSectionProps) {
-  const dealProducts = getDealProducts(products)
+  const dealProducts =
+    products.length > 0 && products.some((p) => p.specifications?.badge || p.specifications?.original_price)
+      ? products.slice(0, 8)
+      : getDealProducts(products)
 
   if (dealProducts.length === 0) return null
 
@@ -66,7 +69,7 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, title, su
               product={product}
               onSelectProduct={onSelectProduct}
               onAddToCart={onAddToCart}
-              badgeText="Deal"
+              badgeText={(product.specifications?.badge as string) || "Deal"}
               showQuickAdd={true}
             />
           ))}

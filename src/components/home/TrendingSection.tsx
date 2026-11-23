@@ -112,7 +112,7 @@ export function TrendingSection({
                 product={product}
                 onSelectProduct={onSelectProduct}
                 onAddToCart={onAddToCart}
-                badgeText="Trending"
+                badgeText={(product.specifications?.badge as string) || "Trending"}
                 showQuickAdd={true}
               />
             </div>

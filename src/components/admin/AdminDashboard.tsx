@@ -16,6 +16,7 @@ import { AdminReturnsTab } from './AdminReturnsTab'
 import { AdminQueriesTab } from './AdminQueriesTab'
 import { AdminSellerProductsTab } from './AdminSellerProductsTab'
 import { AdminCategoriesTab } from './AdminCategoriesTab'
+import { AdminHomepageTab } from './AdminHomepageTab'
 import { AdminAuditLogsTab } from './AdminAuditLogsTab'
 import { AdminSettingsTab } from './AdminSettingsTab'
 import { AdminNotificationMonitoring } from './AdminNotificationMonitoring'
@@ -52,6 +53,8 @@ function getTabTitle(tab: AdminActiveTab): string {
       return 'Seller Products'
     case 'categories':
       return 'Category Management'
+    case 'homepage':
+      return 'Homepage Storefront & Layout Controller'
     case 'reviews':
       return 'Reviews & Ratings'
     case 'refunds':
@@ -847,6 +850,9 @@ export function AdminDashboard({ currentUser, onLogout }: AdminDashboardProps) {
 
           {/* TAB 6: CATEGORIES */}
           {activeTab === 'categories' && <AdminCategoriesTab />}
+
+          {/* TAB: HOMEPAGE STOREFRONT CONTROLLER */}
+          {activeTab === 'homepage' && <AdminHomepageTab />}
 
           {/* TAB: REVIEWS & RATINGS */}
           {activeTab === 'reviews' && <AdminReviewsTab />}

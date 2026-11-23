@@ -540,4 +540,23 @@ export const STORE_ENDPOINTS = {
 
 export const HOMEPAGE_ENDPOINTS = {
   PUBLIC: `${API_BASE_URL}/api/homepage`,
+  ADMIN_DRAFT: `${API_BASE_URL}/api/admin/homepage`,
+  ADMIN_SECTION: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}`,
+  ADMIN_SECTION_ITEMS: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items`,
+  ADMIN_SECTION_ITEM: (sectionKey: string, itemId: number) =>
+    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/${itemId}`,
+  ADMIN_SECTION_ITEMS_REORDER: (sectionKey: string) =>
+    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/reorder`,
+  ADMIN_REORDER: `${API_BASE_URL}/api/admin/homepage/reorder`,
+  ADMIN_PUBLISH: `${API_BASE_URL}/api/admin/homepage/publish`,
+  ADMIN_DISCARD: `${API_BASE_URL}/api/admin/homepage/discard-draft`,
+  ADMIN_CATALOG_PRODUCTS: (search?: string, categoryId?: number, limit = 20, offset = 0) => {
+    const params = new URLSearchParams()
+    if (search && search.trim()) params.append('search', search.trim())
+    if (categoryId) params.append('category_id', String(categoryId))
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/admin/homepage/catalog/products?${params.toString()}`
+  },
+  ADMIN_CATALOG_CATEGORIES: `${API_BASE_URL}/api/admin/homepage/catalog/categories`,
 } as const

@@ -292,6 +292,7 @@ export type AdminActiveTab =
   // Catalog Management
   | 'products'
   | 'categories'
+  | 'homepage'
   | 'reviews'
   // Payments & Finance
   | 'refunds'

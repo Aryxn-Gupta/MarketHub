@@ -422,7 +422,66 @@ def serialize_homepage_section(
 
 
 def check_has_unpublished_changes(db: Session) -> bool:
-    """Always False now that Admin Homepage CMS has been removed."""
+    """Determines whether the admin draft configuration differs from the published live state."""
+    draft_secs = (
+        db.query(HomepageSection)
+        .filter(HomepageSection.is_published == False)
+        .order_by(HomepageSection.display_order.asc(), HomepageSection.id.asc())
+        .all()
+    )
+    pub_secs = (
+        db.query(HomepageSection)
+        .filter(HomepageSection.is_published == True)
+        .order_by(HomepageSection.display_order.asc(), HomepageSection.id.asc())
+        .all()
+    )
+
+    if len(draft_secs) != len(pub_secs):
+        return True
+
+    pub_dict = {p.section_key: p for p in pub_secs}
+    for ds in draft_secs:
+        ps = pub_dict.get(ds.section_key)
+        if not ps:
+            return True
+        if (
+            ds.title != ps.title
+            or ds.subtitle != ps.subtitle
+            or ds.is_enabled != ps.is_enabled
+            or ds.display_order != ps.display_order
+            or ds.mode != ps.mode
+            or ds.max_items != ps.max_items
+        ):
+            return True
+
+        d_items = (
+            db.query(HomepageSectionItem)
+            .filter(HomepageSectionItem.section_id == ds.id)
+            .order_by(HomepageSectionItem.display_order.asc(), HomepageSectionItem.id.asc())
+            .all()
+        )
+        p_items = (
+            db.query(HomepageSectionItem)
+            .filter(HomepageSectionItem.section_id == ps.id)
+            .order_by(HomepageSectionItem.display_order.asc(), HomepageSectionItem.id.asc())
+            .all()
+        )
+        if len(d_items) != len(p_items):
+            return True
+
+        for di, pi in zip(d_items, p_items):
+            if (
+                di.product_id != pi.product_id
+                or di.category_id != pi.category_id
+                or di.display_order != pi.display_order
+                or di.badge_text != pi.badge_text
+                or di.original_price != pi.original_price
+                or di.deal_price != pi.deal_price
+                or di.discount_percentage != pi.discount_percentage
+                or di.is_active != pi.is_active
+            ):
+                return True
+
     return False
 
 

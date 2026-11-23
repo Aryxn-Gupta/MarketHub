@@ -1,8 +1,14 @@
 import type { StorefrontCategory } from '../../types/product'
+import { resolveProductImageUrl } from '../../services/productService'
 
 interface CollectionsSectionProps {
   categories: StorefrontCategory[]
   onSelectCategory: (category: StorefrontCategory) => void
+}
+
+function getCategoryImg(c?: StorefrontCategory | null): string {
+  if (!c) return ''
+  return c.image || resolveProductImageUrl((c as unknown as { image_url?: string }).image_url)
 }
 
 export function CollectionsSection({ categories, onSelectCategory }: CollectionsSectionProps) {
@@ -11,6 +17,10 @@ export function CollectionsSection({ categories, onSelectCategory }: Collections
   const mainCategory = categories[0]
   const sideCategory1 = categories[1]
   const sideCategory2 = categories[2]
+
+  const mainImg = getCategoryImg(mainCategory)
+  const side1Img = getCategoryImg(sideCategory1)
+  const side2Img = getCategoryImg(sideCategory2)
 
   return (
     <section id="collections" className="homepage-section section-collections">
@@ -48,9 +58,9 @@ export function CollectionsSection({ categories, onSelectCategory }: Collections
             aria-label={`View ${mainCategory.name} collection`}
           >
             <div className="collection-media">
-              {mainCategory.image ? (
+              {mainImg ? (
                 <img
-                  src={mainCategory.image}
+                  src={mainImg}
                   alt={mainCategory.name}
                   loading="lazy"
                   decoding="async"
@@ -92,9 +102,9 @@ export function CollectionsSection({ categories, onSelectCategory }: Collections
               aria-label={`View ${sideCategory1.name} collection`}
             >
               <div className="collection-media">
-                {sideCategory1.image ? (
+                {side1Img ? (
                   <img
-                    src={sideCategory1.image}
+                    src={side1Img}
                     alt={sideCategory1.name}
                     loading="lazy"
                     decoding="async"
@@ -137,7 +147,7 @@ export function CollectionsSection({ categories, onSelectCategory }: Collections
               aria-label={`View ${sideCategory2.name} collection`}
             >
               <div className="collection-media">
-                {sideCategory2.image ? (
+                {side2Img ? (
                   <img
                     src={sideCategory2.image}
                     alt={sideCategory2.name}

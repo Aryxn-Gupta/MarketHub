@@ -17,11 +17,8 @@ export function NewArrivalsSection({
   title,
   subtitle,
 }: NewArrivalsSectionProps) {
-  // Sort by product ID descending to display newest additions first
   const newArrivals = useMemo(() => {
-    return [...products]
-      .sort((a, b) => b.id - a.id)
-      .slice(0, 8)
+    return products.slice(0, 8)
   }, [products])
 
   if (newArrivals.length === 0) return null
@@ -57,7 +54,7 @@ export function NewArrivalsSection({
               product={product}
               onSelectProduct={onSelectProduct}
               onAddToCart={onAddToCart}
-              badgeText="New Drop"
+              badgeText={(product.specifications?.badge as string) || "New Drop"}
               showQuickAdd={true}
             />
           ))}

@@ -60,3 +60,51 @@ export interface CatalogProductsResponse {
   items: PublicProduct[]
 }
 
+export interface HomepageSectionUpdatePayload {
+  title?: string
+  subtitle?: string
+  is_enabled?: boolean
+  display_order?: number
+  mode?: HomepageSectionMode
+  max_items?: number
+}
+
+export interface HomepageItemCreatePayload {
+  product_id?: number
+  category_id?: number
+  display_order?: number
+  badge_text?: string
+  original_price?: number
+  deal_price?: number
+  discount_percentage?: number
+  start_date?: string
+  end_date?: string
+  is_active?: boolean
+}
+
+export interface HomepageItemUpdatePayload {
+  display_order?: number
+  badge_text?: string | null
+  original_price?: number | null
+  deal_price?: number | null
+  discount_percentage?: number | null
+  start_date?: string | null
+  end_date?: string | null
+  is_active?: boolean
+}
+
+export interface HomepageReorderSectionsPayload {
+  section_orders: Array<{
+    section_key: string
+    display_order: number
+  }>
+}
+
+export interface HomepageReorderItemsPayload {
+  item_orders: Array<{
+    id: number
+    display_order: number
+  }>
+}
+
+

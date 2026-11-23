@@ -1,5 +1,5 @@
 import type { StorefrontCategory, PublicProduct } from '../../types/product'
-import { calculateCategoryCounts, formatProductCount } from '../../services/productService'
+import { calculateCategoryCounts, formatProductCount, resolveProductImageUrl } from '../../services/productService'
 
 interface CategoryShowcaseProps {
   categories: StorefrontCategory[]
@@ -50,6 +50,7 @@ export function CategoryShowcase({
           {categories.map((category) => {
             const count = category.product_count ?? categoryCounts[category.id] ?? 0
             const countStr = count > 0 ? formatProductCount(count) : 'Explore Department'
+            const catImage = category.image || resolveProductImageUrl((category as unknown as { image_url?: string }).image_url)
 
             return (
               <div
@@ -67,9 +68,9 @@ export function CategoryShowcase({
                 }}
               >
                 <div className="category-showcase-media">
-                  {category.image ? (
+                  {catImage ? (
                     <img
-                      src={category.image}
+                      src={catImage}
                       alt={category.name}
                       className="category-showcase-img"
                       width={400}

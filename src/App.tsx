@@ -390,13 +390,23 @@ function App() {
     loadCategories(controller.signal)
 
     const handleCategoriesUpdated = () => {
+      storefrontCacheRef.current.clear()
+      loadCategories()
+    }
+    const handleHomepageUpdated = () => {
+      storefrontCacheRef.current.clear()
+      getPublicHomepage()
+        .then((cfg) => setHomepageConfig(cfg))
+        .catch((err) => console.warn('Unable to refresh homepage config:', err))
       loadCategories()
     }
     window.addEventListener('markethub:categories-updated', handleCategoriesUpdated)
+    window.addEventListener('markethub:homepage-updated', handleHomepageUpdated)
 
     return () => {
       controller.abort()
       window.removeEventListener('markethub:categories-updated', handleCategoriesUpdated)
+      window.removeEventListener('markethub:homepage-updated', handleHomepageUpdated)
     }
   }, [loadCategories])
 

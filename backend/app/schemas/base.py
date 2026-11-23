@@ -1865,3 +1865,49 @@ class HomepageConfigResponse(BaseModel):
     published_at: datetime | None = None
 
 
+class HomepageSectionUpdatePayload(BaseModel):
+    """Admin payload to update section-level settings."""
+    title: str | None = Field(None, max_length=100)
+    subtitle: str | None = Field(None, max_length=255)
+    is_enabled: bool | None = None
+    display_order: int | None = Field(None, ge=0)
+    mode: Literal["MANUAL", "AUTOMATIC"] | None = None
+    max_items: int | None = Field(None, ge=1, le=50)
+
+
+class HomepageItemCreatePayload(BaseModel):
+    """Admin payload to associate a product or category with a homepage section."""
+    product_id: int | None = None
+    category_id: int | None = None
+    display_order: int | None = None
+    badge_text: str | None = Field(None, max_length=50)
+    original_price: float | None = None
+    deal_price: float | None = None
+    discount_percentage: int | None = Field(None, ge=1, le=99)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+
+
+class HomepageItemUpdatePayload(BaseModel):
+    """Admin payload to edit an existing homepage section item."""
+    display_order: int | None = None
+    badge_text: str | None = Field(None, max_length=50)
+    original_price: float | None = None
+    deal_price: float | None = None
+    discount_percentage: int | None = Field(None, ge=1, le=99)
+    start_date: datetime | None = None
+    end_date: datetime | None = None
+    is_active: bool | None = None
+
+
+class HomepageReorderSectionsPayload(BaseModel):
+    """Admin payload to reorder multiple homepage sections at once."""
+    section_orders: list[dict[str, Any]]
+
+
+class HomepageReorderItemsPayload(BaseModel):
+    """Admin payload to reorder items within a section."""
+    item_orders: list[dict[str, Any]]
+
+
+
