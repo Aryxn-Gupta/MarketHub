@@ -127,6 +127,8 @@ def startup_environment_validation():
 
 _worker_instance = None
 _worker_thread = None
+_ranking_worker_instance = None
+_ranking_worker_thread = None
 
 
 @app.on_event("startup")
@@ -177,6 +179,29 @@ def startup_meilisearch_initialization():
         logger.info("Background thread launched for Meilisearch index auto-initialization.")
 
 
+@app.on_event("startup")
+def startup_homepage_ranking_worker():
+    """Start embedded periodic homepage ranking refresh worker if enabled (default: true)."""
+    global _ranking_worker_instance, _ranking_worker_thread
+    if (
+        os.getenv("ENABLE_EMBEDDED_RANKING_WORKER", "true").lower() in ("true", "1", "yes")
+        and not os.getenv("TESTING")
+        and "pytest" not in sys.modules
+    ):
+        try:
+            from ranking_worker import HomepageRankingWorker
+            _ranking_worker_instance = HomepageRankingWorker()
+            _ranking_worker_thread = threading.Thread(
+                target=_ranking_worker_instance.run_forever,
+                daemon=True,
+                name="EmbeddedHomepageRankingWorkerThread",
+            )
+            _ranking_worker_thread.start()
+            logger.info("Embedded HomepageRankingWorker thread started.")
+        except Exception as exc:
+            logger.error("Failed to start embedded HomepageRankingWorker: %s", exc)
+
+
 @app.on_event("shutdown")
 def shutdown_search_sync_worker():
     """Signal embedded worker to stop gracefully on application shutdown."""
@@ -187,6 +212,18 @@ def shutdown_search_sync_worker():
             logger.info("Embedded SearchSyncWorker signaled to stop.")
         except Exception as exc:
             logger.warning("Error stopping embedded SearchSyncWorker: %s", exc)
+
+
+@app.on_event("shutdown")
+def shutdown_homepage_ranking_worker():
+    """Signal embedded ranking worker to stop gracefully on application shutdown."""
+    global _ranking_worker_instance
+    if _ranking_worker_instance:
+        try:
+            _ranking_worker_instance.stop()
+            logger.info("Embedded HomepageRankingWorker signaled to stop.")
+        except Exception as exc:
+            logger.warning("Error stopping embedded HomepageRankingWorker: %s", exc)
 
 
 # -----------------------------------------------------------------------------

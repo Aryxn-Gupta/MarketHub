@@ -64,6 +64,7 @@ from app.services.homepage_service import (
     serialize_homepage_section,
     check_has_unpublished_changes,
 )
+from app.services.offer_service import get_effective_pricing
 from app.db.session import get_db
 from app.models import *
 from app.schemas import *
@@ -297,6 +298,7 @@ def create_customer_order(
     items_to_process.sort(key=lambda item: (item[0], item[1] or 0))
 
     # 3. Lock eligible products and variants & Validate Inventory.
+    now = datetime.now(timezone.utc)
     order_line_items_data = []
     grand_subtotal = Decimal("0.00")
 
@@ -334,7 +336,7 @@ def create_customer_order(
                 detail=f"Insufficient inventory for {item_name}. Only {available_stock} item(s) available.",
             )
 
-        unit_price = Decimal(str(var.price)) if var else Decimal(str(prod.price))
+        base_price, unit_price, active_offer, discount_pct = get_effective_pricing(db, prod, var, now=now)
         line_subtotal = unit_price * Decimal(str(qty))
         grand_subtotal += line_subtotal
 
@@ -358,52 +360,6 @@ def create_customer_order(
 
     shipping_fee = Decimal("0.00")
     discount_amount = Decimal("0.00")
-    applied_coupon: SellerCoupon | None = None
-
-    if payload.coupon_code and payload.coupon_code.strip():
-        c_code = payload.coupon_code.strip().upper()
-        active_coupons = (
-            db.query(SellerCoupon)
-            .filter(func.upper(SellerCoupon.code) == c_code, SellerCoupon.is_active == True)
-            .all()
-        )
-        if not active_coupons:
-            raise HTTPException(status_code=400, detail=f"Invalid or inactive coupon '{payload.coupon_code}'.")
-
-        seller_subtotals: dict[int, Decimal] = {}
-        for it in order_line_items_data:
-            s_id = it["product"].seller_id
-            seller_subtotals[s_id] = seller_subtotals.get(s_id, Decimal("0.00")) + it["subtotal"]
-
-        applied_coupon = next((c for c in active_coupons if c.seller_id in seller_subtotals), None)
-        if not applied_coupon:
-            raise HTTPException(status_code=400, detail=f"Coupon '{c_code}' does not apply to any items in this order.")
-
-        if applied_coupon.valid_from:
-            vf = applied_coupon.valid_from if applied_coupon.valid_from.tzinfo else applied_coupon.valid_from.replace(tzinfo=timezone.utc)
-            if now < vf:
-                raise HTTPException(status_code=400, detail="This coupon is not active yet.")
-        if applied_coupon.valid_until:
-            vu = applied_coupon.valid_until if applied_coupon.valid_until.tzinfo else applied_coupon.valid_until.replace(tzinfo=timezone.utc)
-            if now > vu:
-                raise HTTPException(status_code=400, detail="This coupon has expired.")
-        if applied_coupon.usage_limit is not None and (applied_coupon.used_count or 0) >= applied_coupon.usage_limit:
-            raise HTTPException(status_code=400, detail="This coupon has reached its maximum usage limit.")
-
-        s_sub = seller_subtotals[applied_coupon.seller_id]
-        min_val = Decimal(str(applied_coupon.min_order_value or 0))
-        if s_sub < min_val:
-            raise HTTPException(status_code=400, detail=f"Minimum store order value of ₹{min_val:.2f} required for coupon '{c_code}'.")
-
-        if (applied_coupon.discount_type or "").upper() == "FIXED":
-            discount_amount = min(Decimal(str(applied_coupon.discount_value)), s_sub)
-        else:
-            discount_amount = (s_sub * Decimal(str(applied_coupon.discount_value))) / Decimal("100")
-            if applied_coupon.max_discount_amount is not None:
-                discount_amount = min(discount_amount, Decimal(str(applied_coupon.max_discount_amount)))
-        discount_amount = round(discount_amount, 2)
-        applied_coupon.used_count = (applied_coupon.used_count or 0) + 1
-
     total_amount = max(Decimal("0.00"), grand_subtotal + shipping_fee - discount_amount)
 
     # 5. Create Parent Order

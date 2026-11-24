@@ -41,6 +41,9 @@ export function CartDrawer({
 
   const totalCount = cartItems.reduce((acc, item) => acc + item.quantity, 0)
   const subtotal = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0)
+  const hasUnavailableItems = cartItems.some(
+    (item) => item.isAvailable === false || item.maxStock <= 0
+  )
 
   // Group items by store / seller
   const groupedByStore = cartItems.reduce((acc, item) => {
@@ -143,6 +146,11 @@ export function CartDrawer({
                         {item.variant && (
                           <span className="cart-item-variant">Variant: {item.variant}</span>
                         )}
+                        {(item.isAvailable === false || item.maxStock <= 0) && (
+                          <span style={{ color: '#ef4444', fontSize: '0.75rem', fontWeight: 600, display: 'block', marginTop: '2px' }}>
+                            Unavailable / Out of Stock
+                          </span>
+                        )}
                         <div className="cart-item-price-row">
                           <span className="cart-item-price">{formatPrice(item.price * item.quantity)}</span>
                           <div className="cart-item-qty-control">
@@ -201,9 +209,15 @@ export function CartDrawer({
               <span>Estimated Total</span>
               <span className="cart-drawer-total-amount">{formatPrice(subtotal)}</span>
             </div>
+            {hasUnavailableItems && (
+              <div style={{ color: '#ef4444', fontSize: '0.8rem', padding: '6px 0', textAlign: 'center', fontWeight: 500 }}>
+                Please remove unavailable item(s) before checkout.
+              </div>
+            )}
             <button
               type="button"
               className="cart-btn-checkout"
+              disabled={hasUnavailableItems}
               onClick={handleProceed}
             >
               <span>Proceed to Checkout</span>

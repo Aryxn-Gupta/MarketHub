@@ -18,6 +18,7 @@ export interface CartItem {
   variant?: string | null
   quantity: number
   maxStock: number
+  isAvailable?: boolean
   sellerId?: number
   storeName?: string | null
   addedAt: string
@@ -157,7 +158,12 @@ class CartService {
             .map((item) => {
               const currentItem = currentById.get(item.id)
               return currentItem
-                ? { ...item, ...currentItem, backendItemId: item.backendItemId }
+                ? {
+                    ...currentItem,
+                    ...item,
+                    quantity: currentItem.quantity,
+                    backendItemId: item.backendItemId,
+                  }
                 : item
             })
           for (const item of currentCart) {
@@ -522,6 +528,7 @@ class CartService {
       variant: item.variant_title,
       quantity: item.quantity,
       maxStock: item.max_stock,
+      isAvailable: item.is_available,
       sellerId: item.seller_id,
       storeName: item.store_name,
       addedAt: new Date().toISOString(),

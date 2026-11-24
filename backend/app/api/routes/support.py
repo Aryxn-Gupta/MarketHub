@@ -113,7 +113,7 @@ def submit_support_query(
 
     # Resolve authenticated user_id if valid Bearer token was provided
     resolved_user_id = query_data.user_id
-    if credentials and credentials.credentials:
+    if credentials and hasattr(credentials, "credentials") and credentials.credentials:
         try:
             payload = decode_access_token(credentials.credentials)
             user_id_raw = payload.get("sub")
@@ -179,6 +179,25 @@ def submit_support_query(
                 "status": "OPEN",
             },
         )
+    elif resolved_user_id:
+        user_rec = db.query(User).filter(User.id == resolved_user_id).first()
+        if user_rec and user_rec.role == "SELLER":
+            from app.services.seller_service import log_seller_activity
+            log_seller_activity(
+                db=db,
+                seller_id=user_rec.id,
+                actor_id=user_rec.id,
+                category="INQUIRY",
+                action="SUBMIT_SUPPORT_TICKET",
+                entity_type="SupportQuery",
+                entity_id=new_query.id,
+                entity_name=f"Support Ticket #{new_query.id}: {clean_subject[:100]}",
+                new_values={
+                    "subject": clean_subject,
+                    "message": clean_message[:500],
+                    "status": "OPEN",
+                },
+            )
     db.commit()
     db.refresh(new_query)
 

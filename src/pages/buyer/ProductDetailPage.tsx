@@ -125,7 +125,13 @@ export function ProductDetailPage({
   })
 
   // 2. Real Database-Backed Variant Selection State
-  const [selectedVariantId, setSelectedVariantId] = useState<number | null>(null)
+  const [selectedVariantId, setSelectedVariantId] = useState<number | null>(() => {
+    if (initialProduct?.variants && initialProduct.variants.length > 0) {
+      const firstInStock = initialProduct.variants.find((v) => v.stock_quantity > 0) || initialProduct.variants[0]
+      return firstInStock.id
+    }
+    return null
+  })
   const [quantity, setQuantity] = useState<number>(1)
   const [variantError, setVariantError] = useState<boolean>(false)
   const [isWishlisted, setIsWishlisted] = useState<boolean>(() => {
@@ -135,8 +141,6 @@ export function ProductDetailPage({
   // 3. Multi-Image Gallery State
   const [activeImageIndex, setActiveImageIndex] = useState<number>(0)
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false)
-  const [isZooming, setIsZooming] = useState<boolean>(false)
-  const [zoomCoords, setZoomCoords] = useState<{ x: number; y: number }>({ x: 50, y: 50 })
   const [imageError, setImageError] = useState<boolean>(false)
 
   // 4. Delivery Pincode & COD Serviceability State
@@ -376,9 +380,20 @@ export function ProductDetailPage({
     return product.variants.find((v) => v.id === selectedVariantId) || product.variants[0]
   }, [product, selectedVariantId])
 
+  // Effective SKU from selected variant or parent product
+  const effectiveSku = selectedVariant?.sku || (product as unknown as { sku?: string })?.sku || null
+
   const specificationEntries = useMemo(() => {
     const entries = new Map<string, { key: string; label: string; value: string }>()
     const sources = [product?.specifications ?? {}, selectedVariant?.attributes ?? {}]
+
+    if (effectiveSku) {
+      entries.set('sku', {
+        key: 'sku',
+        label: 'SKU / Identifier',
+        value: String(effectiveSku),
+      })
+    }
 
     sources.forEach((source) => {
       Object.entries(source).forEach(([key, value]) => {
@@ -396,13 +411,39 @@ export function ProductDetailPage({
     })
 
     return Array.from(entries.values())
-  }, [product?.specifications, selectedVariant])
+  }, [product?.specifications, selectedVariant, effectiveSku])
 
   const highlightedSpecifications = specificationEntries.slice(0, 3)
   const remainingSpecifications = specificationEntries.slice(3)
 
-  // Real Database-Backed Image Gallery
+  // Real Database-Backed Image Gallery with Variant Priority & Parent Fallback
   const galleryImages = useMemo(() => {
+    // 1. If variant is selected or genuine single variant exists, check for variant-specific images
+    const activeVar = selectedVariant || (product?.variants && product.variants.length === 1 ? product.variants[0] : null)
+    if (activeVar) {
+      // Check variant.images array first
+      if (activeVar.images && Array.isArray(activeVar.images) && activeVar.images.length > 0) {
+        return activeVar.images.map((url, idx) => ({
+          label: `Variant View ${idx + 1}`,
+          url: resolveProductImageUrl(url),
+        }))
+      }
+      // Check attributes.images array
+      const attrImgs = activeVar.attributes?.images
+      if (attrImgs && Array.isArray(attrImgs) && attrImgs.length > 0) {
+        return (attrImgs as string[]).map((url, idx) => ({
+          label: `Variant View ${idx + 1}`,
+          url: resolveProductImageUrl(url),
+        }))
+      }
+      // Check single image attribute
+      const singleAttrImg = (activeVar.attributes?.image_url as string | undefined) || (activeVar.attributes?.image as string | undefined)
+      if (singleAttrImg) {
+        return [{ label: 'Variant View 1', url: resolveProductImageUrl(singleAttrImg) }]
+      }
+    }
+
+    // 2. Fallback to Parent Product images
     if (product?.images && Array.isArray(product.images) && product.images.length > 0) {
       return product.images.map((url, idx) => ({
         label: `View ${idx + 1}`,
@@ -411,11 +452,21 @@ export function ProductDetailPage({
     }
     const single = resolveProductImageUrl(product?.image_url)
     return single ? [{ label: 'Primary View', url: single }] : []
-  }, [product])
+  }, [product, selectedVariant])
 
   // Effective price based on selected variant or base product
   const priceMetrics = useMemo(() => {
-    if (!product) return { sellingPrice: '0.00', formattedPrice: '₹0.00' }
+    if (!product) {
+      return {
+        sellingPrice: '0.00',
+        formattedPrice: '₹0.00',
+        originalPrice: null as number | null,
+        hasDiscount: false,
+        discountPercent: 0,
+        savings: 0,
+        badge: null as string | null,
+      }
+    }
     const sellingPrice = selectedVariant
       ? typeof selectedVariant.price === 'number'
         ? selectedVariant.price
@@ -424,9 +475,60 @@ export function ProductDetailPage({
       ? product.price
       : parseFloat(String(product.price)) || 0
 
+    // Inspect genuine MRP / original price from variant attributes or product specifications
+    const mrpRaw = selectedVariant
+      ? (selectedVariant.attributes?.original_price ??
+          selectedVariant.attributes?.mrp ??
+          selectedVariant.attributes?.regular_price)
+      : (product.specifications?.original_price ??
+          product.specifications?.mrp ??
+          product.specifications?.deal_original_price ??
+          product.specifications?.regular_price)
+
+    const originalPrice =
+      typeof mrpRaw === 'number'
+        ? mrpRaw
+        : typeof mrpRaw === 'string'
+        ? parseFloat(mrpRaw)
+        : null
+
+    const hasDiscount = originalPrice !== null && !isNaN(originalPrice) && originalPrice > sellingPrice
+    const discountPercent = hasDiscount
+      ? Math.round(((originalPrice - sellingPrice) / originalPrice) * 100)
+      : 0
+    const savings = hasDiscount ? originalPrice - sellingPrice : 0
+
+    const badge =
+      (selectedVariant?.attributes?.badge as string) ||
+      (product.specifications?.badge as string) ||
+      (hasDiscount ? `${discountPercent}% OFF` : null)
+
+    const activeVars = (product.variants || []).filter((v) => v.is_active && Number(v.price) > 0)
+    const isMultiVariant = Boolean(product.has_variants ?? (activeVars.length > 1))
+    const minVariantPrice = typeof product.min_price === 'number'
+      ? product.min_price
+      : activeVars.length > 0
+      ? Math.min(...activeVars.map((v) => Number(v.price)))
+      : null
+    const maxVariantPrice = typeof product.max_price === 'number'
+      ? product.max_price
+      : activeVars.length > 0
+      ? Math.max(...activeVars.map((v) => Number(v.price)))
+      : null
+
+    const hasRange = isMultiVariant && minVariantPrice !== null && maxVariantPrice !== null && minVariantPrice !== maxVariantPrice
+    const priceRangeFormatted = hasRange ? `${formatPrice(minVariantPrice)} – ${formatPrice(maxVariantPrice)}` : null
+
     return {
       sellingPrice: sellingPrice.toFixed(2),
       formattedPrice: formatPrice(sellingPrice),
+      originalPrice,
+      hasDiscount,
+      discountPercent,
+      savings,
+      badge,
+      priceRangeFormatted,
+      isMultiVariant,
     }
   }, [product, selectedVariant])
 
@@ -435,13 +537,20 @@ export function ProductDetailPage({
   const isOutOfStock = effectiveStock <= 0 || (selectedVariant ? false : !product?.is_in_stock)
   const isLowStock = !isOutOfStock && effectiveStock <= 5
 
-  // Desktop Zoom Mouse Movement
-  const handleMouseMoveZoom = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = ((e.clientX - rect.left) / rect.width) * 100
-    const y = ((e.clientY - rect.top) / rect.height) * 100
-    setZoomCoords({ x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) })
-  }
+  // Clamp quantity if selected variant has less stock than current quantity
+  useEffect(() => {
+    if (effectiveStock > 0 && quantity > effectiveStock) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setQuantity(effectiveStock)
+    }
+  }, [effectiveStock, quantity])
+
+  // Reset active image index to 0 (primary image) when switching variants
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setActiveImageIndex(0)
+    setImageError(false)
+  }, [selectedVariant?.id])
 
   // Mobile Swipe
   const handleTouchStart = (e: React.TouchEvent) => {
@@ -529,6 +638,11 @@ export function ProductDetailPage({
     }
     setVariantError(false)
 
+    const variantImg =
+      (selectedVariant?.attributes?.image_url as string | undefined) ||
+      (selectedVariant?.attributes?.image as string | undefined) ||
+      product.image_url
+
     const res = cartService.addToCart({
       productId: product.id,
       variantId: selectedVariant?.id ?? null,
@@ -539,7 +653,7 @@ export function ProductDetailPage({
         : typeof product.price === 'number'
         ? product.price
         : parseFloat(String(product.price)) || 0,
-      imageUrl: product.image_url,
+      imageUrl: variantImg,
       variant: selectedVariant?.title || null,
       quantity,
       maxStock: effectiveStock,
@@ -858,18 +972,24 @@ export function ProductDetailPage({
                     aria-selected={idx === activeImageIndex}
                     aria-label={`View angle ${idx + 1}: ${img.label}`}
                   >
-                    <img src={img.url} alt="" className="pdp-thumb-img" loading="lazy" />
+                    <img
+                      src={img.url}
+                      alt=""
+                      className="pdp-thumb-img"
+                      loading="lazy"
+                      onError={(e) => {
+                        // In case of broken external URL, fallback thumbnail cleanly
+                        (e.currentTarget as HTMLImageElement).style.opacity = '0.3'
+                      }}
+                    />
                   </button>
                 ))}
               </div>
             )}
 
-            {/* Primary Visual Card with Desktop Zoom Lens & Mobile Swipe */}
+            {/* Primary Visual Card with Uncropped Image Presentation & Mobile Swipe */}
             <div
               className="pdp-main-image-card"
-              onMouseEnter={() => setIsZooming(true)}
-              onMouseLeave={() => setIsZooming(false)}
-              onMouseMove={handleMouseMoveZoom}
               onTouchStart={handleTouchStart}
               onTouchMove={handleTouchMove}
               onTouchEnd={handleTouchEnd}
@@ -924,19 +1044,6 @@ export function ProductDetailPage({
                     loading="eager"
                     onError={() => setImageError(true)}
                   />
-
-                  {/* Desktop Magnifying Lens Inspection Preview */}
-                  {isZooming && (
-                    <div
-                      className="pdp-zoom-lens"
-                      style={{
-                        backgroundImage: `url(${currentDisplayImage})`,
-                        backgroundPosition: `${zoomCoords.x}% ${zoomCoords.y}%`,
-                        backgroundSize: '250%',
-                      }}
-                      aria-hidden="true"
-                    />
-                  )}
                 </div>
               ) : (
                 <div className="product-detail-image-fallback" aria-hidden="true">
@@ -975,6 +1082,11 @@ export function ProductDetailPage({
                   </button>
                 ) : (
                   <span className="pdp-category-tag">{categoryTitle}</span>
+                )}
+                {effectiveSku && (
+                  <span className="pdp-sku-badge" title={`SKU: ${effectiveSku}`}>
+                    SKU: {effectiveSku}
+                  </span>
                 )}
               </div>
 
@@ -1074,7 +1186,28 @@ export function ProductDetailPage({
             <div className="pdp-pricing-card">
               <div className="pdp-price-row">
                 <span className="pdp-selling-price">{priceMetrics.formattedPrice}</span>
+                {priceMetrics.hasDiscount && priceMetrics.originalPrice && (
+                  <span className="pdp-original-price">{formatPrice(priceMetrics.originalPrice)}</span>
+                )}
+                {priceMetrics.hasDiscount && (
+                  <span className="pdp-discount-badge">{priceMetrics.discountPercent}% OFF</span>
+                )}
+                {priceMetrics.badge && (
+                  <span className="pdp-deal-pill">{priceMetrics.badge}</span>
+                )}
               </div>
+
+              {priceMetrics.priceRangeFormatted && (
+                <div className="pdp-price-range-callout" style={{ fontSize: '0.85rem', color: 'var(--color-text-muted, #64748b)', marginTop: '2px', marginBottom: '6px' }}>
+                  Available options: <strong>{priceMetrics.priceRangeFormatted}</strong>
+                </div>
+              )}
+
+              {priceMetrics.hasDiscount && priceMetrics.savings > 0 && (
+                <p className="pdp-savings-callout">
+                  You save <strong>{formatPrice(priceMetrics.savings)}</strong> ({priceMetrics.discountPercent}%)
+                </p>
+              )}
 
               {/* Stock Availability Indicator */}
               <div className="pdp-stock-indicator">
@@ -1088,8 +1221,8 @@ export function ProductDetailPage({
               </div>
             </div>
 
-            {/* Real Database-Backed Product Variants (Only rendered if variants exist in DB) */}
-            {product.variants && product.variants.length > 0 && (
+            {/* Real Database-Backed Product Variants (Only rendered if multiple variants exist in DB) */}
+            {product.variants && product.variants.length > 1 && (
               <div className="pdp-variant-block">
                 <div className="pdp-variant-header">
                   <span className="pdp-variant-label">
@@ -1608,7 +1741,12 @@ export function ProductDetailPage({
       {/* MOBILE STICKY PURCHASE BOTTOM BAR */}
       <div className="pdp-mobile-sticky-bar" aria-label="Quick purchase actions">
         <div className="pdp-sticky-price-box">
-          <span className="pdp-sticky-price">{priceMetrics.formattedPrice}</span>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.4rem' }}>
+            <span className="pdp-sticky-price">{priceMetrics.formattedPrice}</span>
+            {priceMetrics.hasDiscount && priceMetrics.originalPrice && (
+              <span className="pdp-sticky-original-price">{formatPrice(priceMetrics.originalPrice)}</span>
+            )}
+          </div>
         </div>
         <div className="pdp-sticky-cta-group">
           <button

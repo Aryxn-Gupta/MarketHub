@@ -31,6 +31,7 @@ export interface StorefrontLayoutProps {
   onNavigateToSeller: () => void
   onOpenSellerModal: () => void
   onNavigateWishlist: () => void
+  onNavigateDeals?: () => void
   onSelectProduct: (product: PublicProduct) => void
   onNavigateProduct?: (productId: number) => void
   onSelectCategory: (category: StorefrontCategory) => void
@@ -87,6 +88,7 @@ export function StorefrontLayout({
   onNavigateToSeller,
   onOpenSellerModal,
   onNavigateWishlist,
+  onNavigateDeals,
   onSelectProduct,
   onNavigateProduct,
   onSelectCategory,
@@ -137,6 +139,8 @@ export function StorefrontLayout({
         onOpenSellerModal={onOpenSellerModal}
         onNavigateToAdmin={onNavigateToAdmin}
         onNavigateToSeller={onNavigateToSeller}
+        onNavigateWishlist={onNavigateWishlist}
+        onNavigateDeals={onNavigateDeals}
         searchQuery={navbarSearchQuery}
         onSearchChange={onNavbarSearchChange}
         onSearchSubmit={onSearchSubmit}
@@ -154,7 +158,6 @@ export function StorefrontLayout({
           if (!currentUser) openAuth()
           else setIsAddressModalOpen(true)
         }}
-        onNavigateWishlist={onNavigateWishlist}
         onOpenSettings={onOpenSettings || (() => {
           if (!currentUser) openAuth()
           else setIsSettingsModalOpen?.(true)

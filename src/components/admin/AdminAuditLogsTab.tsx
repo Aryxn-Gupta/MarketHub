@@ -57,6 +57,19 @@ function formatReadableAction(action: string): { label: string; isSecurity: bool
       return { label: 'Category Updated', isSecurity: false }
     case 'category.deleted':
       return { label: 'Category Deleted', isSecurity: false }
+    case 'deal.paused':
+    case 'PAUSE_SELLER_DEAL':
+      return { label: 'Deal Paused', isSecurity: false }
+    case 'deal.resumed':
+    case 'RESUME_SELLER_DEAL':
+      return { label: 'Deal Resumed', isSecurity: false }
+    case 'deal.ended':
+    case 'END_SELLER_DEAL':
+      return { label: 'Deal Ended', isSecurity: false }
+    case 'APPROVE_SELLER_OFFER':
+      return { label: 'Offer Approved', isSecurity: false }
+    case 'REJECT_SELLER_OFFER':
+      return { label: 'Offer Rejected', isSecurity: false }
     case 'platform_setting.updated':
       return { label: 'Setting Updated', isSecurity: false }
     case 'product.moderated':
@@ -84,6 +97,8 @@ function formatEntityType(entityType: string): string {
       return 'Application'
     case 'category':
       return 'Category'
+    case 'seller_offer':
+      return 'Seller Deal'
     case 'product':
       return 'Product'
     case 'platform_setting':
@@ -291,6 +306,31 @@ function generateWhatHappenedSummary(entry: AdminAuditLogItem): string {
     case 'support_query.updated':
     case 'support_query.replied': {
       return `${admin} updated support ticket ${entityId}.`
+    }
+
+    case 'deal.paused':
+    case 'PAUSE_SELLER_DEAL': {
+      const reason = entry.reason ? `: "${entry.reason}"` : '.'
+      return `${admin} paused seller deal ${entityId}${reason}`
+    }
+
+    case 'deal.resumed':
+    case 'RESUME_SELLER_DEAL': {
+      return `${admin} resumed seller deal ${entityId}.`
+    }
+
+    case 'deal.ended':
+    case 'END_SELLER_DEAL': {
+      return `${admin} ended seller deal ${entityId}.`
+    }
+
+    case 'APPROVE_SELLER_OFFER': {
+      return `${admin} approved seller offer ${entityId}.`
+    }
+
+    case 'REJECT_SELLER_OFFER': {
+      const reason = entry.reason ? `: "${entry.reason}"` : '.'
+      return `${admin} rejected seller offer ${entityId}${reason}`
     }
 
     default: {

@@ -105,21 +105,10 @@ export async function fetchCheckoutSummary(params: {
   address_id?: number | null
   direct_buy_item?: DirectBuyItem | null
   shipping_pincode?: string
-  coupon_code?: string
 }): Promise<CheckoutSummaryResponse> {
   return authFetch<CheckoutSummaryResponse>(ORDER_ENDPOINTS.CHECKOUT_SUMMARY, {
     method: 'POST',
     body: JSON.stringify(params),
-  })
-}
-
-export async function applyCheckoutCoupon(
-  code: string,
-  directBuyItem?: DirectBuyItem | null
-): Promise<{ valid: boolean; code: string; seller_id: number; discount_amount: number; message: string }> {
-  return authFetch<{ valid: boolean; code: string; seller_id: number; discount_amount: number; message: string }>(ORDER_ENDPOINTS.APPLY_COUPON, {
-    method: 'POST',
-    body: JSON.stringify({ code, direct_buy_item: directBuyItem }),
   })
 }
 

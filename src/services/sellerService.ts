@@ -38,6 +38,10 @@ import type {
   RefundReviewPayload,
   SellerOverviewStats,
   SellerShopProfile,
+  SellerOfferItem,
+  SellerOfferCreatePayload,
+  SellerOfferUpdatePayload,
+  SellerOffersListResponse,
   UpdateSellerProfilePayload,
   CustomerReviewItem,
   PaginatedSellerReviews,
@@ -51,9 +55,6 @@ import type {
   ProductDemandResponse,
   ShippingAnalyticsResponse,
   CustomerInsightsResponse,
-  SellerCouponItem,
-  SellerCouponCreatePayload,
-  SellerCouponUpdatePayload,
   SellerAuditLogResponse,
 } from '../types/seller'
 
@@ -734,40 +735,6 @@ export async function getCustomerInsights(period = '30d', startDate?: string, en
 }
 
 // ==========================================
-// PHASE 4: DISCOUNT MANAGEMENT (COUPONS)
-// ==========================================
-
-export async function getSellerCoupons(): Promise<SellerCouponItem[]> {
-  return authFetch<SellerCouponItem[]>(SELLER_ENDPOINTS.COUPONS)
-}
-
-export async function createSellerCoupon(payload: SellerCouponCreatePayload): Promise<SellerCouponItem> {
-  return authFetch<SellerCouponItem>(SELLER_ENDPOINTS.COUPONS, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
-export async function updateSellerCoupon(id: number, payload: SellerCouponUpdatePayload): Promise<SellerCouponItem> {
-  return authFetch<SellerCouponItem>(SELLER_ENDPOINTS.COUPON_ITEM(id), {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  })
-}
-
-export async function deleteSellerCoupon(id: number): Promise<{ message: string; id: number }> {
-  return authFetch<{ message: string; id: number }>(SELLER_ENDPOINTS.COUPON_ITEM(id), {
-    method: 'DELETE',
-  })
-}
-
-export async function toggleSellerCoupon(id: number): Promise<{ id: number; code: string; is_active: boolean }> {
-  return authFetch<{ id: number; code: string; is_active: boolean }>(SELLER_ENDPOINTS.COUPON_TOGGLE(id), {
-    method: 'PATCH',
-  })
-}
-
-// ==========================================
 // PHASE 4: SELLER AUDIT LOGS
 // ==========================================
 
@@ -779,5 +746,69 @@ export async function getSellerAuditLogs(
   limit = 10
 ): Promise<SellerAuditLogResponse> {
   return authFetch<SellerAuditLogResponse>(SELLER_ENDPOINTS.AUDIT_LOGS(category, action, search, page, limit))
+}
+
+// ==========================================
+// PHASE 3: SELLER OFFERS & DEALS
+// ==========================================
+
+export async function getSellerOffers(
+  status?: string,
+  productId?: number,
+  search?: string,
+  limit = 50,
+  offset = 0
+): Promise<SellerOffersListResponse> {
+  return authFetch<SellerOffersListResponse>(SELLER_ENDPOINTS.OFFERS(status, productId, search, limit, offset))
+}
+
+export async function getSellerOfferDetail(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(SELLER_ENDPOINTS.OFFER_ITEM(id))
+}
+
+export async function createSellerOffer(payload: SellerOfferCreatePayload): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(`${API_BASE_URL}/api/seller/offers`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateSellerOffer(id: number, payload: SellerOfferUpdatePayload): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(SELLER_ENDPOINTS.OFFER_ITEM(id), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function submitSellerOfferForApproval(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(SELLER_ENDPOINTS.SUBMIT_OFFER(id), {
+    method: 'POST',
+  })
+}
+
+export async function publishSellerOffer(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(`${API_BASE_URL}/api/seller/offers/${id}/publish`, {
+    method: 'POST',
+  })
+}
+
+export async function pauseSellerOffer(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(SELLER_ENDPOINTS.PAUSE_OFFER(id), {
+    method: 'POST',
+  })
+}
+
+export async function resumeSellerOffer(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(SELLER_ENDPOINTS.RESUME_OFFER(id), {
+    method: 'POST',
+  })
+}
+
+export async function deleteSellerOffer(id: number): Promise<{ message: string }> {
+  return authFetch<{ message: string }>(SELLER_ENDPOINTS.OFFER_ITEM(id), {
+    method: 'DELETE',
+  })
 }
 

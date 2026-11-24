@@ -2219,6 +2219,11 @@
   color: #1A1D1F;
 }
 
+[data-theme="dark"] .admin-input option {
+  background-color: var(--bg-surface, #161B22);
+  color: var(--text-primary, #F0F6FC);
+}
+
 [data-theme="dark"] .admin-input {
   background-color: var(--bg-surface, #161B22);
   border-color: var(--border-medium, rgba(240, 246, 252, 0.15));

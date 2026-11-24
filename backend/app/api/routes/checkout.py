@@ -59,6 +59,7 @@ from app.services.homepage_service import (
     serialize_homepage_section,
     check_has_unpublished_changes,
 )
+from app.services.offer_service import get_effective_pricing
 from app.db.session import get_db
 from app.models import *
 from app.schemas import *
@@ -149,8 +150,9 @@ def get_checkout_summary(
     total_items = 0
     cod_eligible_all = True
 
+    now = datetime.now(timezone.utc)
     for prod, var, qty in items_to_checkout:
-        unit_price = Decimal(str(var.price)) if var else Decimal(str(prod.price))
+        base_price, unit_price, active_offer, discount_pct = get_effective_pricing(db, prod, var, now=now)
         max_stock = var.stock_quantity if var else prod.stock_quantity
         is_available = (max_stock >= qty) and bool(prod.is_active)
         if not prod.is_cod_eligible:
@@ -183,66 +185,10 @@ def get_checkout_summary(
 
     shipping_fee = Decimal("0.00")
     discount_amount = Decimal("0.00")
-    applied_coupon_code = None
-    applied_coupon_seller_id = None
-
-    if payload.coupon_code and payload.coupon_code.strip():
-        c_code = payload.coupon_code.strip().upper()
-        matching_coupons = (
-            db.query(SellerCoupon)
-            .filter(func.upper(SellerCoupon.code) == c_code, SellerCoupon.is_active == True)
-            .all()
-        )
-        if not matching_coupons:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid or inactive coupon code '{payload.coupon_code.strip()}'.",
-            )
-        
-        target_coupon = next((c for c in matching_coupons if c.seller_id in seller_map), None)
-        if not target_coupon:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Coupon '{c_code}' is not applicable to any items from this seller.",
-            )
-
-        now = datetime.now(timezone.utc)
-        if target_coupon.valid_from:
-            vf = target_coupon.valid_from if target_coupon.valid_from.tzinfo else target_coupon.valid_from.replace(tzinfo=timezone.utc)
-            if now < vf:
-                raise HTTPException(status_code=400, detail="This coupon is not active yet.")
-        if target_coupon.valid_until:
-            vu = target_coupon.valid_until if target_coupon.valid_until.tzinfo else target_coupon.valid_until.replace(tzinfo=timezone.utc)
-            if now > vu:
-                raise HTTPException(status_code=400, detail="This coupon has expired.")
-        if target_coupon.usage_limit is not None and (target_coupon.used_count or 0) >= target_coupon.usage_limit:
-            raise HTTPException(status_code=400, detail="This coupon has reached its maximum redemption limit.")
-
-        seller_subtotal = Decimal(str(sum(i.subtotal for i in seller_map[target_coupon.seller_id])))
-        min_req = Decimal(str(target_coupon.min_order_value or 0))
-        if seller_subtotal < min_req:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Minimum order value of ₹{min_req:.2f} from {seller_shop_names[target_coupon.seller_id]} required for this coupon.",
-            )
-
-        if (target_coupon.discount_type or "").upper() == "FIXED":
-            disc = min(Decimal(str(target_coupon.discount_value)), seller_subtotal)
-        else:
-            disc = (seller_subtotal * Decimal(str(target_coupon.discount_value))) / Decimal("100")
-            if target_coupon.max_discount_amount is not None:
-                disc = min(disc, Decimal(str(target_coupon.max_discount_amount)))
-
-        disc = round(disc, 2)
-        discount_amount = disc
-        applied_coupon_code = target_coupon.code
-        applied_coupon_seller_id = target_coupon.seller_id
 
     groups: list[CheckoutSellerGroup] = []
     for s_id, s_items in seller_map.items():
         g_subtotal = sum(i.subtotal for i in s_items)
-        g_disc = float(discount_amount) if s_id == applied_coupon_seller_id else 0.0
-        g_coupon = applied_coupon_code if s_id == applied_coupon_seller_id else None
         groups.append(
             CheckoutSellerGroup(
                 seller_id=s_id,
@@ -250,8 +196,7 @@ def get_checkout_summary(
                 items=s_items,
                 group_subtotal=float(round(Decimal(str(g_subtotal)), 2)),
                 group_shipping=0.0,
-                group_discount=g_disc,
-                coupon_applied=g_coupon,
+                group_discount=0.0,
             )
         )
 
@@ -265,34 +210,4 @@ def get_checkout_summary(
         discount_amount=float(round(discount_amount, 2)),
         total=float(round(final_total, 2)),
         cod_eligible_all=cod_eligible_all,
-        coupon_code=applied_coupon_code,
-        coupon_seller_id=applied_coupon_seller_id,
-        coupon_discount=float(discount_amount),
-    )
-
-
-@router.post("/api/checkout/apply-coupon", response_model=ApplyCouponResponse)
-def validate_and_apply_coupon(
-    payload: ApplyCouponRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Validate seller coupon against the user's active checkout cart or direct buy item."""
-    summary_req = CheckoutSummaryRequest(
-        direct_buy_item=payload.direct_buy_item,
-        coupon_code=payload.code,
-    )
-    summary = get_checkout_summary(summary_req, current_user, db)
-    if not summary.coupon_code or summary.discount_amount <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Coupon could not be applied.",
-        )
-
-    return ApplyCouponResponse(
-        valid=True,
-        code=summary.coupon_code,
-        seller_id=summary.coupon_seller_id or 0,
-        discount_amount=summary.discount_amount,
-        message=f"Coupon {summary.coupon_code} applied successfully! You save ₹{summary.discount_amount:.2f}.",
     )

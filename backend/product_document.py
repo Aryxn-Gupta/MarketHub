@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, Query
 
-from models import Product, ProductVariant, Category, User, SellerApplication
+from models import Product, ProductVariant, Category, User, SellerApplication, SellerOffer
 from product_visibility import public_product_filters
 
 logger = logging.getLogger("markethub.product_document")
@@ -122,6 +122,18 @@ def get_eligible_products_query(
                 ),
                 0,
             ).label("active_variant_stock"),
+            func.min(
+                case(
+                    ((ProductVariant.is_active.is_(True)) & (ProductVariant.price > 0), ProductVariant.price),
+                    else_=None,
+                )
+            ).label("min_variant_price"),
+            func.max(
+                case(
+                    ((ProductVariant.is_active.is_(True)) & (ProductVariant.price > 0), ProductVariant.price),
+                    else_=None,
+                )
+            ).label("max_variant_price"),
         )
         .group_by(ProductVariant.product_id)
         .subquery()
@@ -138,6 +150,8 @@ def get_eligible_products_query(
             SellerApplication.shop_name.label("shop_name"),
             variant_inventory.c.variant_count,
             variant_inventory.c.active_variant_stock,
+            variant_inventory.c.min_variant_price,
+            variant_inventory.c.max_variant_price,
         )
         .join(Category, Product.category_id == Category.id)
         .join(User, Product.seller_id == User.id)
@@ -171,6 +185,11 @@ def _format_row_to_document(
     shop_name: str | None,
     variant_count: int | None,
     active_variant_stock: int | None,
+    min_variant_price: Any = None,
+    max_variant_price: Any = None,
+    effective_price: float | None = None,
+    has_deal: bool = False,
+    original_price: float | None = None,
 ) -> dict[str, Any]:
     """Transform an unpacked database query row into a Meilisearch product document."""
     stock = (
@@ -189,11 +208,27 @@ def _format_row_to_document(
     clean_sku = product.sku.strip() if product.sku and product.sku.strip() else None
     clean_image = product.image_url.strip() if product.image_url and product.image_url.strip() else None
 
-    return {
+    v_count = int(variant_count or 0)
+    if v_count > 0 and min_variant_price is not None:
+        min_p = format_price(min_variant_price)
+        max_p = format_price(max_variant_price)
+        doc_price = min_p
+        has_vars = (v_count > 1)
+    else:
+        min_p = format_price(product.price)
+        max_p = format_price(product.price)
+        doc_price = effective_price if effective_price is not None else min_p
+        has_vars = False
+
+    doc = {
         "id": int(product.id),
         "name": str(product.name).strip(),
         "description": clean_desc,
-        "price": format_price(product.price),
+        "price": doc_price,
+        "min_price": min_p,
+        "max_price": max_p,
+        "has_variants": has_vars,
+        "variant_count": v_count,
         "category_id": int(category_id),
         "category_name": str(category_name),
         "category_slug": str(category_slug),
@@ -208,6 +243,12 @@ def _format_row_to_document(
         "updated_at": updated_at_ts,
     }
 
+    if has_deal and original_price is not None:
+        doc["has_deal"] = True
+        doc["original_price"] = format_price(original_price)
+
+    return doc
+
 
 def build_product_document(db: Session, product_id: int) -> dict[str, Any] | None:
     """Build a search document for a single product if it satisfies all eligibility criteria.
@@ -220,7 +261,30 @@ def build_product_document(db: Session, product_id: int) -> dict[str, Any] | Non
     if not row:
         return None
 
-    product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock = row
+    product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock, min_var_price, max_var_price = row
+
+    # Check for active promotional offer
+    now = datetime.now(timezone.utc)
+    active_offer = (
+        db.query(SellerOffer)
+        .filter(
+            SellerOffer.product_id == product.id,
+            SellerOffer.status.in_(["APPROVED", "ACTIVE"]),
+            SellerOffer.start_date <= now,
+            SellerOffer.end_date >= now,
+        )
+        .order_by(SellerOffer.offer_price.asc())
+        .first()
+    )
+
+    eff_price = None
+    has_deal = False
+    orig_price = None
+    if active_offer:
+        eff_price = format_price(active_offer.offer_price)
+        has_deal = True
+        orig_price = format_price(active_offer.original_price)
+
     return _format_row_to_document(
         product=product,
         category_id=cat_id,
@@ -231,6 +295,11 @@ def build_product_document(db: Session, product_id: int) -> dict[str, Any] | Non
         shop_name=shop_name,
         variant_count=variant_count,
         active_variant_stock=active_variant_stock,
+        min_variant_price=min_var_price,
+        max_variant_price=max_var_price,
+        effective_price=eff_price,
+        has_deal=has_deal,
+        original_price=orig_price,
     )
 
 
@@ -267,9 +336,35 @@ def build_product_documents(
         query = query.limit(limit)
 
     rows = query.all()
+    if not rows:
+        return []
+
+    p_ids = [r[0].id for r in rows]
+    now = datetime.now(timezone.utc)
+    active_offers = (
+        db.query(SellerOffer)
+        .filter(
+            SellerOffer.product_id.in_(p_ids),
+            SellerOffer.status.in_(["APPROVED", "ACTIVE"]),
+            SellerOffer.start_date <= now,
+            SellerOffer.end_date >= now,
+        )
+        .all()
+    )
+    offers_by_product: dict[int, SellerOffer] = {}
+    for off in active_offers:
+        curr = offers_by_product.get(off.product_id)
+        if curr is None or off.offer_price < curr.offer_price:
+            offers_by_product[off.product_id] = off
+
     documents: list[dict[str, Any]] = []
 
-    for product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock in rows:
+    for product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock, min_var_price, max_var_price in rows:
+        off = offers_by_product.get(product.id)
+        eff_price = format_price(off.offer_price) if off else None
+        has_deal = bool(off)
+        orig_price = format_price(off.original_price) if off else None
+
         doc = _format_row_to_document(
             product=product,
             category_id=cat_id,
@@ -280,6 +375,11 @@ def build_product_documents(
             shop_name=shop_name,
             variant_count=variant_count,
             active_variant_stock=active_variant_stock,
+            min_variant_price=min_var_price,
+            max_variant_price=max_var_price,
+            effective_price=eff_price,
+            has_deal=has_deal,
+            original_price=orig_price,
         )
         documents.append(doc)
 

@@ -10,7 +10,6 @@ import { TrendingSection } from '../components/home/TrendingSection'
 import { DealsSection } from '../components/home/DealsSection'
 import { FeaturedProductsSection } from '../components/home/FeaturedProductsSection'
 import { NewArrivalsSection } from '../components/home/NewArrivalsSection'
-import { CollectionsSection } from '../components/home/CollectionsSection'
 import { PopularPicksSection } from '../components/home/PopularPicksSection'
 import { SellerDiscoverySection } from '../components/home/SellerDiscoverySection'
 import { NewsletterSection } from '../components/home/NewsletterSection'
@@ -29,6 +28,9 @@ const SellerStorePage = lazy(() =>
 )
 const WishlistPage = lazy(() =>
   import('../../../pages/buyer/WishlistPage').then((m) => ({ default: m.WishlistPage }))
+)
+const DealsPage = lazy(() =>
+  import('../../../pages/buyer/DealsPage').then((m) => ({ default: m.DealsPage }))
 )
 
 export interface StorefrontRoutesProps {
@@ -55,6 +57,7 @@ export interface StorefrontRoutesProps {
   // Action handlers
   onSelectProduct: (product: PublicProduct) => void
   onNavigateHome: (hash?: string) => void
+  onNavigateDeals?: () => void
   onOpenAuthModal: () => void
   onClearSearch: () => void
   onSearchSubmit: (q: string) => void
@@ -89,6 +92,7 @@ export function StorefrontRoutes({
   homepageSections,
   onSelectProduct,
   onNavigateHome,
+  onNavigateDeals,
   onOpenAuthModal,
   onClearSearch,
   onSearchSubmit,
@@ -108,6 +112,12 @@ export function StorefrontRoutes({
           onNavigateHome={onNavigateHome}
           onOpenAuthModal={onOpenAuthModal}
           currentUser={currentUser}
+        />
+      ) : currentPath === '/deals' ? (
+        <DealsPage
+          onSelectProduct={onSelectProduct}
+          onAddToCart={onAddToCart}
+          onNavigateHome={onNavigateHome}
         />
       ) : currentPath === '/search' ? (
         <SearchResultsPage
@@ -198,6 +208,7 @@ export function StorefrontRoutes({
                     onAddToCart={onAddToCart}
                     title={sec.title}
                     subtitle={sec.subtitle || undefined}
+                    onNavigateDeals={onNavigateDeals}
                   />
                 )
               }
@@ -246,13 +257,7 @@ export function StorefrontRoutes({
             }
           })}
 
-          {/* 7. Explore Collections */}
-          <CollectionsSection
-            categories={categories}
-            onSelectCategory={onSelectCategory}
-          />
-
-          {/* 8. Popular Picks */}
+          {/* Popular Picks */}
           <PopularPicksSection
             products={storefrontProducts}
             onSelectProduct={onSelectProduct}

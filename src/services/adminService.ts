@@ -21,9 +21,10 @@ import type {
   AdminReviewModerationPayload,
   AdminReturnStatusUpdatePayload,
   AdminRefundStatusUpdatePayload,
+  AdminOfferReviewPayload,
 } from '../types/admin'
 import type { OrderListResponse, OrderResponse } from '../types/order'
-import type { SellerCategory } from '../types/seller'
+import type { SellerCategory, SellerOfferItem, SellerOffersListResponse } from '../types/seller'
 
 /**
  * Custom error class for Admin API failures.
@@ -620,6 +621,60 @@ export async function moderateAdminReview(
   return authFetch(ADMIN_ENDPOINTS.REVIEW_MODERATE(reviewId), {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  })
+}
+
+// ==========================================
+// PHASE 3: PROMOTIONAL OFFERS REVIEW
+// ==========================================
+
+export async function getAdminOffers(
+  status?: string,
+  sellerId?: number,
+  search?: string,
+  limit = 50,
+  offset = 0
+): Promise<SellerOffersListResponse> {
+  return authFetch<SellerOffersListResponse>(ADMIN_ENDPOINTS.OFFERS(status, sellerId, search, limit, offset))
+}
+
+export async function getAdminOfferDetail(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(ADMIN_ENDPOINTS.OFFER_ITEM(id))
+}
+
+export async function reviewAdminOffer(
+  id: number,
+  payload: AdminOfferReviewPayload
+): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(ADMIN_ENDPOINTS.REVIEW_OFFER(id), {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function pauseAdminOffer(
+  id: number,
+  reason: string
+): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(ADMIN_ENDPOINTS.PAUSE_OFFER(id), {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  })
+}
+
+export async function resumeAdminOffer(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(ADMIN_ENDPOINTS.RESUME_OFFER(id), {
+    method: 'POST',
+  })
+}
+
+export async function endAdminOffer(
+  id: number,
+  reason: string
+): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(ADMIN_ENDPOINTS.END_OFFER(id), {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
   })
 }
 

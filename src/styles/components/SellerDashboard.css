@@ -289,7 +289,7 @@
 }
 
 [data-theme="dark"] .seller-shop-name {
-  color: #0F172A;
+  color: var(--seller-text-primary, #F0F6FC);
 }
 
 .seller-logout-btn {
@@ -822,8 +822,8 @@
 }
 
 [data-theme="dark"] .seller-nav-badge {
-  background-color: rgba(15, 23, 42, 0.08);
-  color: #0F172A;
+  background-color: rgba(240, 246, 252, 0.12);
+  color: var(--seller-sidebar-text-hover, #F0F6FC);
 }
 
 [data-theme="dark"] .seller-nav-badge.is-alert {

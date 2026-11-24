@@ -5,6 +5,7 @@ interface DealsSectionProps {
   products: PublicProduct[]
   onSelectProduct: (product: PublicProduct) => void
   onAddToCart?: (product: PublicProduct, message: string) => void
+  onNavigateDeals?: () => void
   title?: string
   subtitle?: string
 }
@@ -28,13 +29,22 @@ function getDealProducts(products: PublicProduct[]): PublicProduct[] {
     .slice(0, 8)
 }
 
-export function DealsSection({ products, onSelectProduct, onAddToCart, title, subtitle }: DealsSectionProps) {
+export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigateDeals, title, subtitle }: DealsSectionProps) {
   const dealProducts =
     products.length > 0 && products.some((p) => p.specifications?.badge || p.specifications?.original_price)
       ? products.slice(0, 8)
       : getDealProducts(products)
 
   if (dealProducts.length === 0) return null
+
+  const handleNavigateDeals = () => {
+    if (onNavigateDeals) {
+      onNavigateDeals()
+    } else {
+      window.history.pushState(null, '', '/deals')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
+  }
 
   return (
     <section id="deals" className="homepage-section section-deals">
@@ -54,6 +64,15 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, title, su
             <p className="deals-banner-subtitle">
               {subtitle || 'Authentic pricing direct from verified workshops. Genuine deals, no inflated markup.'}
             </p>
+            <div>
+              <button
+                type="button"
+                className="deals-view-all-btn"
+                onClick={handleNavigateDeals}
+              >
+                View All Deals &rarr;
+              </button>
+            </div>
           </div>
 
           <div className="deals-banner-badge">
@@ -73,6 +92,16 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, title, su
               showQuickAdd={true}
             />
           ))}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2.5rem' }}>
+          <button
+            type="button"
+            className="deals-view-all-btn-outline"
+            onClick={handleNavigateDeals}
+          >
+            Explore All Promotional Deals &rarr;
+          </button>
         </div>
       </div>
     </section>

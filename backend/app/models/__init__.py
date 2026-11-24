@@ -37,8 +37,7 @@ from app.models.wishlist import (
     WishlistItem,
 )
 from app.models.homepage import (
-    HomepageSection,
-    HomepageSectionItem,
+    HomepageRankingsCache,
 )
 from app.models.support import (
     SupportQuery,
@@ -50,8 +49,10 @@ from app.models.admin import (
 )
 from app.models.seller import (
     SellerNotification,
-    SellerCoupon,
     SellerAuditLog,
+)
+from app.models.seller_offer import (
+    SellerOffer,
 )
 
 __all__ = [
@@ -64,7 +65,6 @@ __all__ = [
     "VerificationCode",
     "UserAddress",
     "SellerNotification",
-    "SellerCoupon",
     "SellerAuditLog",
     "Category",
     "Product",
@@ -84,10 +84,10 @@ __all__ = [
     "CartItem",
     "Wishlist",
     "WishlistItem",
-    "HomepageSection",
-    "HomepageSectionItem",
+    "HomepageRankingsCache",
     "SupportQuery",
     "SupportQueryReply",
     "AdminAuditLog",
     "PlatformSetting",
+    "SellerOffer",
 ]

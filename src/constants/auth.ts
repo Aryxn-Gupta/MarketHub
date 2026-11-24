@@ -135,6 +135,22 @@ export const SELLER_ENDPOINTS = {
   STORE: `${API_BASE_URL}/api/seller/store`,
   UPLOAD_IMAGE: `${API_BASE_URL}/api/seller/upload-image`,
 
+  // Offers & Deals
+  OFFERS: (status?: string, productId?: number, search?: string, limit = 50, offset = 0) => {
+    const params = new URLSearchParams()
+    if (status && status !== 'ALL') params.append('status', status)
+    if (productId) params.append('product_id', String(productId))
+    if (search && search.trim()) params.append('search', search.trim())
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/seller/offers?${params.toString()}`
+  },
+  OFFER_ITEM: (id: number) => `${API_BASE_URL}/api/seller/offers/${id}`,
+  SUBMIT_OFFER: (id: number) => `${API_BASE_URL}/api/seller/offers/${id}/submit`,
+  PAUSE_OFFER: (id: number) => `${API_BASE_URL}/api/seller/offers/${id}/pause`,
+  RESUME_OFFER: (id: number) => `${API_BASE_URL}/api/seller/offers/${id}/resume`,
+
+
   // Products CRUD
   PRODUCTS: (categoryId?: number, isActive?: boolean, search?: string, limit = 10, offset = 0) => {
     const params = new URLSearchParams()
@@ -234,11 +250,6 @@ export const SELLER_ENDPOINTS = {
     return `${API_BASE_URL}/api/seller/inquiries?${params.toString()}`
   },
   INQUIRY_REPLY: (id: number) => `${API_BASE_URL}/api/seller/inquiries/${id}/replies`,
-
-  // Discounts & Coupons
-  COUPONS: `${API_BASE_URL}/api/seller/coupons`,
-  COUPON_ITEM: (id: number) => `${API_BASE_URL}/api/seller/coupons/${id}`,
-  COUPON_TOGGLE: (id: number) => `${API_BASE_URL}/api/seller/coupons/${id}/toggle`,
 
   // Notifications
   NOTIFICATIONS: (category?: string, unreadOnly = false, page = 1, limit = 10) => {
@@ -493,6 +504,22 @@ export const ADMIN_ENDPOINTS = {
     return `${API_BASE_URL}/api/admin/reviews?${params.toString()}`
   },
   REVIEW_MODERATE: (reviewId: number) => `${API_BASE_URL}/api/admin/reviews/${reviewId}/moderate`,
+
+  // Promotional Offers Review
+  OFFERS: (status?: string, sellerId?: number, search?: string, limit = 50, offset = 0) => {
+    const params = new URLSearchParams()
+    if (status && status !== 'ALL') params.append('status', status)
+    if (sellerId) params.append('seller_id', String(sellerId))
+    if (search && search.trim()) params.append('search', search.trim())
+    params.append('limit', String(limit))
+    params.append('offset', String(offset))
+    return `${API_BASE_URL}/api/admin/offers?${params.toString()}`
+  },
+  OFFER_ITEM: (id: number) => `${API_BASE_URL}/api/admin/offers/${id}`,
+  REVIEW_OFFER: (id: number) => `${API_BASE_URL}/api/admin/offers/${id}/review`,
+  PAUSE_OFFER: (id: number) => `${API_BASE_URL}/api/admin/offers/${id}/pause`,
+  RESUME_OFFER: (id: number) => `${API_BASE_URL}/api/admin/offers/${id}/resume`,
+  END_OFFER: (id: number) => `${API_BASE_URL}/api/admin/offers/${id}/end`,
 } as const
 
 export const ADDRESS_ENDPOINTS = {
@@ -529,7 +556,6 @@ export const ORDER_ENDPOINTS = {
   RETURN_EVIDENCE: `${API_BASE_URL}/api/orders/returns/evidence`,
   RETURNS: `${API_BASE_URL}/api/orders/returns`,
   RETURN_DETAIL: (id: number) => `${API_BASE_URL}/api/orders/returns/${id}`,
-  APPLY_COUPON: `${API_BASE_URL}/api/checkout/apply-coupon`,
 } as const
 
 export const STORE_ENDPOINTS = {
@@ -540,23 +566,4 @@ export const STORE_ENDPOINTS = {
 
 export const HOMEPAGE_ENDPOINTS = {
   PUBLIC: `${API_BASE_URL}/api/homepage`,
-  ADMIN_DRAFT: `${API_BASE_URL}/api/admin/homepage`,
-  ADMIN_SECTION: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}`,
-  ADMIN_SECTION_ITEMS: (sectionKey: string) => `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items`,
-  ADMIN_SECTION_ITEM: (sectionKey: string, itemId: number) =>
-    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/${itemId}`,
-  ADMIN_SECTION_ITEMS_REORDER: (sectionKey: string) =>
-    `${API_BASE_URL}/api/admin/homepage/sections/${sectionKey}/items/reorder`,
-  ADMIN_REORDER: `${API_BASE_URL}/api/admin/homepage/reorder`,
-  ADMIN_PUBLISH: `${API_BASE_URL}/api/admin/homepage/publish`,
-  ADMIN_DISCARD: `${API_BASE_URL}/api/admin/homepage/discard-draft`,
-  ADMIN_CATALOG_PRODUCTS: (search?: string, categoryId?: number, limit = 20, offset = 0) => {
-    const params = new URLSearchParams()
-    if (search && search.trim()) params.append('search', search.trim())
-    if (categoryId) params.append('category_id', String(categoryId))
-    params.append('limit', String(limit))
-    params.append('offset', String(offset))
-    return `${API_BASE_URL}/api/admin/homepage/catalog/products?${params.toString()}`
-  },
-  ADMIN_CATALOG_CATEGORIES: `${API_BASE_URL}/api/admin/homepage/catalog/categories`,
 } as const

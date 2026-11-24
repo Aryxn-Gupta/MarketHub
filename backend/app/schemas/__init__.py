@@ -135,13 +135,16 @@ from app.schemas.base import (
     WishlistResponse,
 )
 from app.schemas.seller import (
-    SellerCouponCreate,
-    SellerCouponUpdate,
-    SellerCouponResponse,
-    ApplyCouponRequest,
-    ApplyCouponResponse,
     SellerNotificationItem,
     SellerNotificationListResponse,
     SellerAuditLogItem,
     SellerAuditLogListResponse,
+)
+from app.schemas.seller_offer import (
+    SellerOfferCreate,
+    SellerOfferUpdate,
+    AdminOfferReviewRequest,
+    AdminOfferActionRequest,
+    SellerOfferResponse,
+    SellerOfferListResponse,
 )

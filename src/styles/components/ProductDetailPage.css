@@ -187,10 +187,13 @@
   border-radius: var(--radius-md, 10px);
   border: 2px solid transparent;
   background-color: var(--bg-surface);
-  padding: 3px;
+  padding: 4px;
   cursor: pointer;
   overflow: hidden;
   transition: all 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pdp-thumb-btn.is-active {
@@ -201,19 +204,22 @@
 .pdp-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  object-position: center;
   border-radius: calc(var(--radius-md, 10px) - 4px);
 }
 
 .pdp-main-image-card {
   position: relative;
   flex: 1;
-  background-color: var(--bg-muted);
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg, 16px);
   overflow: hidden;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
   aspect-ratio: 1 / 1;
+  width: 100%;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -227,29 +233,27 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  box-sizing: border-box;
 }
 
 .pdp-main-img {
-  width: 100%;
-  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
   object-fit: contain;
   object-position: center;
-  padding: clamp(0.75rem, 2vw, 2rem);
-  transition: opacity 0.2s ease, transform 0.3s ease;
+  display: block;
+  margin: auto;
+  transition: opacity 0.2s ease;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
-/* Desktop Hover Zoom Preview */
+/* Zoom Lens disabled by default to show complete uncropped, unmagnified product images */
 .pdp-zoom-lens {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-repeat: no-repeat;
-  background-size: 220%;
-  pointer-events: none;
-  z-index: 5;
-  transition: opacity 0.15s ease;
+  display: none !important;
 }
 
 /* Floating Action Buttons */
@@ -495,6 +499,65 @@
   font-weight: 900;
   color: var(--text-primary);
   letter-spacing: -0.03em;
+}
+
+.pdp-original-price {
+  font-size: 1.25rem;
+  font-weight: 500;
+  color: var(--text-muted, #71717A);
+  text-decoration: line-through;
+}
+
+.pdp-discount-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.85rem;
+  font-weight: 800;
+  background-color: rgba(22, 163, 74, 0.14);
+  color: #15803D;
+  border-radius: 9999px;
+  letter-spacing: 0.02em;
+}
+
+.pdp-deal-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 800;
+  background-color: rgba(225, 29, 72, 0.12);
+  color: #BE123C;
+  border: 1px solid rgba(225, 29, 72, 0.25);
+  border-radius: 9999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pdp-savings-callout {
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.88rem;
+  color: #15803D;
+  font-weight: 600;
+}
+
+.pdp-sku-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.78rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+  color: var(--text-muted, #71717A);
+  background-color: rgba(0, 0, 0, 0.04);
+  padding: 0.2rem 0.6rem;
+  border-radius: 6px;
+  margin-left: 0.6rem;
+}
+
+.pdp-sticky-original-price {
+  font-size: 0.88rem;
+  color: var(--text-muted, #71717A);
+  text-decoration: line-through;
 }
 
 .pdp-stock-badge {
@@ -1903,6 +1966,21 @@
   background: var(--bg-surface);
 }
 
+[data-theme='dark'] .pdp-main-image-card {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
+}
+
+[data-theme='dark'] .pdp-thumb-btn {
+  background-color: var(--bg-surface);
+  border-color: var(--border-subtle);
+}
+
+[data-theme='dark'] .pdp-thumb-btn.is-active {
+  border-color: var(--color-lime, #C8F169);
+}
+
 /* Verified seller badge */
 [data-theme='dark'] .pdp-verified-check {
   background-color: rgba(34, 197, 94, 0.18);
@@ -1975,5 +2053,34 @@
 /* Reply author (seller) */
 [data-theme='dark'] .pdp-reply-author {
   color: #4ade80;
+}
+
+/* Pricing and offer overrides */
+[data-theme='dark'] .pdp-original-price {
+  color: #9CA3AF;
+}
+
+[data-theme='dark'] .pdp-discount-badge {
+  background-color: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+}
+
+[data-theme='dark'] .pdp-deal-pill {
+  background-color: rgba(244, 63, 94, 0.2);
+  color: #FB7185;
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+[data-theme='dark'] .pdp-savings-callout {
+  color: #4ade80;
+}
+
+[data-theme='dark'] .pdp-sku-badge {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #9CA3AF;
+}
+
+[data-theme='dark'] .pdp-sticky-original-price {
+  color: #9CA3AF;
 }
 

@@ -656,6 +656,8 @@ class ProductVariantItem(BaseModel):
     stock_quantity: int
     is_active: bool = True
     is_in_stock: bool = True
+    mrp: Money | None = None
+    images: list[str] = Field(default_factory=list, description="Ordered multiple images for this variant")
 
     model_config = {"from_attributes": True}
 
@@ -669,6 +671,33 @@ class ProductVariantCreate(BaseModel):
     cost_price: Decimal | None = Field(None, ge=Decimal("0"), decimal_places=2, description="Variant cost price")
     stock_quantity: int = Field(default=0, ge=0, description="Stock available for this variant")
     is_active: bool = Field(default=True, description="Whether variant is active")
+    images: list[str] | None = Field(default=None, description="Variant-specific images list")
+
+    @field_validator("images", mode="before")
+    def validate_variant_images(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("images must be a list of URL strings.")
+        sanitized: list[str] = []
+        for img in value:
+            if not isinstance(img, str):
+                continue
+            cleaned = img.strip()
+            if not cleaned:
+                continue
+            # Validate protocol: only relative /uploads/ or absolute http:// and https:// allowed
+            lower = cleaned.lower()
+            if lower.startswith("/uploads/"):
+                sanitized.append(cleaned)
+            elif lower.startswith("http://") or lower.startswith("https://"):
+                # Disallow javascript:, data:, file:, etc. or arbitrary HTML
+                if any(x in lower for x in ["<script", "<html", "<iframe", "javascript:", "vbscript:"]):
+                    raise ValueError(f"Dangerous or invalid image URL: {cleaned}")
+                sanitized.append(cleaned)
+            else:
+                raise ValueError(f"Image URL must start with http://, https://, or /uploads/. Received: {cleaned}")
+        return sanitized
 
 
 class ProductVariantUpdate(BaseModel):
@@ -680,6 +709,31 @@ class ProductVariantUpdate(BaseModel):
     cost_price: Decimal | None = Field(None, ge=Decimal("0"), decimal_places=2)
     stock_quantity: int | None = Field(None, ge=0)
     is_active: bool | None = None
+    images: list[str] | None = Field(None, description="Updated ordered list of variant images")
+
+    @field_validator("images", mode="before")
+    def validate_variant_images(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("images must be a list of URL strings.")
+        sanitized: list[str] = []
+        for img in value:
+            if not isinstance(img, str):
+                continue
+            cleaned = img.strip()
+            if not cleaned:
+                continue
+            lower = cleaned.lower()
+            if lower.startswith("/uploads/"):
+                sanitized.append(cleaned)
+            elif lower.startswith("http://") or lower.startswith("https://"):
+                if any(x in lower for x in ["<script", "<html", "<iframe", "javascript:", "vbscript:"]):
+                    raise ValueError(f"Dangerous or invalid image URL: {cleaned}")
+                sanitized.append(cleaned)
+            else:
+                raise ValueError(f"Image URL must start with http://, https://, or /uploads/. Received: {cleaned}")
+        return sanitized
 
 
 class SellerPublicInfo(BaseModel):
@@ -717,6 +771,32 @@ class ProductCreate(BaseModel):
     warranty_details: str | None = Field(None, max_length=500, description="Warranty coverage details")
     is_active: bool = Field(default=True, description="Whether the product is published and active")
 
+    @field_validator("images", mode="before")
+    def validate_parent_images(cls, value: object) -> object:
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("images must be a list of URL strings.")
+        if len(value) > 10:
+            raise ValueError("A product can have a maximum of 10 images.")
+        sanitized: list[str] = []
+        for img in value:
+            if not isinstance(img, str):
+                continue
+            cleaned = img.strip()
+            if not cleaned:
+                continue
+            lower = cleaned.lower()
+            if lower.startswith("/uploads/"):
+                sanitized.append(cleaned)
+            elif lower.startswith("http://") or lower.startswith("https://"):
+                if any(x in lower for x in ["<script", "<html", "<iframe", "javascript:", "vbscript:"]):
+                    raise ValueError(f"Dangerous or invalid image URL: {cleaned}")
+                sanitized.append(cleaned)
+            else:
+                raise ValueError(f"Image URL must start with http://, https://, or /uploads/. Received: {cleaned}")
+        return sanitized
+
 
 class ProductUpdate(BaseModel):
     """Payload to modify an existing product."""
@@ -736,6 +816,32 @@ class ProductUpdate(BaseModel):
     warranty_duration: str | None = Field(None, max_length=100)
     warranty_details: str | None = Field(None, max_length=500)
     is_active: bool | None = None
+
+    @field_validator("images", mode="before")
+    def validate_update_images(cls, value: object) -> object:
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("images must be a list of URL strings.")
+        if len(value) > 10:
+            raise ValueError("A product can have a maximum of 10 images.")
+        sanitized: list[str] = []
+        for img in value:
+            if not isinstance(img, str):
+                continue
+            cleaned = img.strip()
+            if not cleaned:
+                continue
+            lower = cleaned.lower()
+            if lower.startswith("/uploads/"):
+                sanitized.append(cleaned)
+            elif lower.startswith("http://") or lower.startswith("https://"):
+                if any(x in lower for x in ["<script", "<html", "<iframe", "javascript:", "vbscript:"]):
+                    raise ValueError(f"Dangerous or invalid image URL: {cleaned}")
+                sanitized.append(cleaned)
+            else:
+                raise ValueError(f"Image URL must start with http://, https://, or /uploads/. Received: {cleaned}")
+        return sanitized
 
 
 class ProductResponse(BaseModel):
@@ -761,6 +867,10 @@ class ProductResponse(BaseModel):
     is_active: bool
     moderation_status: str = "APPROVED"
     moderation_reason: str | None = None
+    min_price: Money | None = None
+    max_price: Money | None = None
+    has_variants: bool = False
+    variant_count: int = 0
     variants: list[ProductVariantItem] = Field(default_factory=list)
     created_at: str | None = None
     updated_at: str | None = None
@@ -791,6 +901,10 @@ class PublicProductItem(BaseModel):
     return_window_days: int = 7
     warranty_duration: str | None = None
     warranty_details: str | None = None
+    min_price: Money | None = None
+    max_price: Money | None = None
+    has_variants: bool = False
+    variant_count: int = 0
     variants: list[ProductVariantItem] = Field(default_factory=list)
     seller_info: SellerPublicInfo | None = None
 
@@ -1510,7 +1624,6 @@ class DirectBuyItem(BaseModel):
 class CheckoutSummaryRequest(BaseModel):
     direct_buy_item: DirectBuyItem | None = None
     shipping_pincode: str | None = None
-    coupon_code: str | None = None
 
 
 class CheckoutLineItem(BaseModel):
@@ -1535,7 +1648,6 @@ class CheckoutSellerGroup(BaseModel):
     group_subtotal: float
     group_shipping: float = 0.0
     group_discount: float = 0.0
-    coupon_applied: str | None = None
 
 
 class CheckoutSummaryResponse(BaseModel):
@@ -1546,9 +1658,6 @@ class CheckoutSummaryResponse(BaseModel):
     discount_amount: float
     total: float
     cod_eligible_all: bool = True
-    coupon_code: str | None = None
-    coupon_seller_id: int | None = None
-    coupon_discount: float = 0.0
 
 
 class OrderCreateRequest(BaseModel):
@@ -1559,7 +1668,6 @@ class OrderCreateRequest(BaseModel):
     shipping_pincode: str | None = None
     shipping_phone: str | None = None
     customer_name: str | None = None
-    coupon_code: str | None = None
     payment_method: Literal["COD", "PREPAID_PENDING"] = Field(
         default="COD",
         description="COD or PREPAID_PENDING; prepaid orders remain pending without provider confirmation",

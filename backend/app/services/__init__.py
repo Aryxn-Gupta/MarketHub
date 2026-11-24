@@ -27,12 +27,11 @@ from app.services.seller_service import (
     PICKUP_STATUS_TRANSITIONS,
 )
 from app.services.homepage_service import (
-    DEFAULT_HOMEPAGE_SECTIONS_SPEC,
-    init_homepage_sections,
+    AUTOMATIC_HOMEPAGE_SECTIONS_SPEC,
     serialize_public_product_model,
     serialize_category_model,
-    serialize_homepage_section,
-    check_has_unpublished_changes,
+    serialize_deal_to_public_product,
+    get_automatic_homepage_sections,
 )
 from app.services.google_auth_service import (
     verify_google_id_token,

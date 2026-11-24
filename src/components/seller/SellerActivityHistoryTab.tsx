@@ -9,12 +9,15 @@ const PAGE_SIZE = 10
 const CATEGORY_FILTERS = [
   { id: 'ALL', label: 'All Activities' },
   { id: 'PRODUCT', label: 'Product' },
+  { id: 'OFFER', label: 'Deals & Offers' },
   { id: 'INVENTORY', label: 'Inventory' },
   { id: 'ORDER', label: 'Order' },
   { id: 'RETURN', label: 'Return' },
   { id: 'INQUIRY', label: 'Inquiry' },
   { id: 'REVIEW', label: 'Review' },
   { id: 'PROFILE', label: 'Shop Profile' },
+  { id: 'NOTIFICATION', label: 'Notifications' },
+  { id: 'SETTINGS', label: 'Account & Settings' },
 ] as const
 
 const KNOWN_FIELD_LABELS: Record<string, string> = {
@@ -33,7 +36,14 @@ const KNOWN_FIELD_LABELS: Record<string, string> = {
   category_name: 'Category Name',
   description: 'Description',
   image_url: 'Image URL',
-  status: 'Fulfillment Status',
+  images: 'Product Images',
+  specifications: 'Specifications',
+  warranty_duration: 'Warranty Duration',
+  warranty_details: 'Warranty Details',
+  is_cod_eligible: 'Cash on Delivery Eligible',
+  is_returnable: 'Return Eligible',
+  return_window_days: 'Return Window (Days)',
+  status: 'Status',
   tracking: 'Tracking Number',
   tracking_number: 'Tracking Number',
   carrier: 'Carrier Partner',
@@ -44,7 +54,7 @@ const KNOWN_FIELD_LABELS: Record<string, string> = {
   reason: 'Reason Code',
   quantity: 'Quantity',
   shop_name: 'Storefront Name',
-  updated_count: 'Products Updated',
+  updated_count: 'Updated Items Count',
   pct: 'Percentage Adjustment',
   percentage_change: 'Percentage Adjustment',
   fixed: 'Fixed Price Adjustment',
@@ -66,13 +76,27 @@ const KNOWN_FIELD_LABELS: Record<string, string> = {
   scheduled_at: 'Scheduled Pickup Time',
   passed: 'Inspection Passed',
   attributes: 'Variant Attributes',
-  title: 'Variant Title',
+  title: 'Title',
   logo_url: 'Store Logo URL',
   banner_url: 'Store Banner URL',
   business_description: 'Business Description',
   business_type: 'Business Type',
   city: 'City',
   state: 'State',
+  is_read: 'Read Status',
+  unread_count: 'Unread Count',
+  order_emails_enabled: 'Order Notifications',
+  promotional_emails_enabled: 'Marketing Notifications',
+  filename: 'File Name',
+  size_bytes: 'File Size (Bytes)',
+  offer_price: 'Promotional / Deal Price',
+  discount_type: 'Discount Type',
+  discount_value: 'Discount Value',
+  start_date: 'Start Date',
+  end_date: 'End Date',
+  gender: 'Gender',
+  date_of_birth: 'Date of Birth',
+  profile_picture_url: 'Profile Picture URL',
 }
 
 function formatFieldLabel(key: string): string {
@@ -382,6 +406,76 @@ function generateActivitySummary(entry: SellerAuditLogItem): string {
     case 'UPDATE_INQUIRY_STATUS': {
       const iStatus = curr.status || 'updated'
       return `${actor} updated inquiry status for "${entityName}" to ${iStatus}.`
+    }
+
+    case 'CREATE_OFFER': {
+      const price = curr.offer_price ? ` at ₹${Number(curr.offer_price).toFixed(2)}` : ''
+      return `${actor} created deal/promotional offer "${entityName}"${price}.`
+    }
+
+    case 'UPDATE_OFFER': {
+      return `${actor} updated deal/promotional offer "${entityName}".`
+    }
+
+    case 'PUBLISH_OFFER': {
+      return `${actor} published deal/promotional offer "${entityName}".`
+    }
+
+    case 'PAUSE_OFFER': {
+      return `${actor} paused promotional offer "${entityName}".`
+    }
+
+    case 'RESUME_OFFER': {
+      return `${actor} resumed promotional offer "${entityName}".`
+    }
+
+    case 'END_OFFER': {
+      return `${actor} permanently ended promotional offer "${entityName}".`
+    }
+
+    case 'DELETE_OFFER': {
+      return `${actor} deleted promotional offer "${entityName}".`
+    }
+
+    case 'UPLOAD_IMAGE': {
+      return `${actor} uploaded product image file "${entityName}".`
+    }
+
+    case 'MARK_NOTIFICATION_READ': {
+      return `${actor} marked notification "${entityName}" as read.`
+    }
+
+    case 'MARK_ALL_NOTIFICATIONS_READ': {
+      const updated = curr.updated_count !== undefined ? `${curr.updated_count} notifications` : 'all unread notifications'
+      return `${actor} marked ${updated} as read.`
+    }
+
+    case 'SUBMIT_APPLICATION': {
+      return `${actor} submitted merchant storefront onboarding application for "${entityName}".`
+    }
+
+    case 'UPDATE_USER_PROFILE': {
+      return `${actor} updated seller user profile information.`
+    }
+
+    case 'UPDATE_NOTIFICATION_PREFERENCES': {
+      return `${actor} updated merchant notification & alert preferences.`
+    }
+
+    case 'CHANGE_PASSWORD': {
+      return `${actor} successfully updated merchant account security credentials.`
+    }
+
+    case 'UPDATE_PROFILE_PICTURE': {
+      return `${actor} updated merchant profile avatar picture.`
+    }
+
+    case 'DELETE_PROFILE_PICTURE': {
+      return `${actor} removed merchant profile avatar picture.`
+    }
+
+    case 'SUBMIT_SUPPORT_TICKET': {
+      return `${actor} submitted customer support inquiry ticket "${entityName}".`
     }
 
     default:

@@ -8,7 +8,6 @@ import type {
   BulkPricePreviewResponse,
 } from '../../types/seller'
 import {
-  uploadProductImage,
   getSellerProduct,
   getSellerProductVariants,
   createSellerProductVariant,
@@ -22,6 +21,7 @@ import { formatPrice } from '../../utils/currency'
 import { SellerNotification } from './SellerNotification'
 import { useAutoDismissNotification } from './useAutoDismissNotification'
 import { SellerPagination } from './SellerPagination'
+import { MultipleImageManager } from './MultipleImageManager'
 
 function resolveImageUrl(url?: string | null): string {
   if (!url) return ''
@@ -144,12 +144,11 @@ export function SellerProductsTab({
   const [formCategory, setFormCategory] = useState<number>(categories[0]?.id || 1)
   const [formSku, setFormSku] = useState('')
   const [formImage, setFormImage] = useState('')
+  const [formImages, setFormImages] = useState<string[]>([])
   const [formStock, setFormStock] = useState('10')
   const [formIsActive, setFormIsActive] = useState(true)
   const [formError, setFormError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [isUploadingImage, setIsUploadingImage] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
 
   // Variant management state
   const [managingVariantProduct, setManagingVariantProduct] = useState<SellerProduct | null>(null)
@@ -176,6 +175,7 @@ export function SellerProductsTab({
   const [editVariantSize, setEditVariantSize] = useState('')
   const [editVariantColor, setEditVariantColor] = useState('')
   const [editVariantIsActive, setEditVariantIsActive] = useState(true)
+  const [editVariantImages, setEditVariantImages] = useState<string[]>([])
   const [isUpdatingVariant, setIsUpdatingVariant] = useState(false)
   const [editVariantError, setEditVariantError] = useState<string | null>(null)
 
@@ -509,11 +509,23 @@ export function SellerProductsTab({
     setEditVariantSize(String(sizeVal || ''))
     setEditVariantColor(String(colorVal || ''))
     setEditVariantIsActive(Boolean(variant.is_active))
+
+    // Resolve variant images: check variant.images array, then attrs.images, then attrs.image_url / attrs.image
+    let existingImgs: string[] = []
+    if (variant.images && Array.isArray(variant.images) && variant.images.length > 0) {
+      existingImgs = [...variant.images]
+    } else if (attrs.images && Array.isArray(attrs.images) && attrs.images.length > 0) {
+      existingImgs = [...(attrs.images as string[])]
+    } else if (attrs.image_url || attrs.image) {
+      existingImgs = [String(attrs.image_url || attrs.image)]
+    }
+    setEditVariantImages(existingImgs)
     setEditVariantError(null)
   }
 
   const handleCloseEditVariant = () => {
     setEditingVariant(null)
+    setEditVariantImages([])
     setEditVariantError(null)
   }
 
@@ -538,7 +550,7 @@ export function SellerProductsTab({
     }
 
     // Preserve existing extra attributes and update size & color
-    const attributes: Record<string, string | number> = { ...(editingVariant.attributes || {}) }
+    const attributes: Record<string, unknown> = { ...(editingVariant.attributes || {}) }
     if (editVariantSize.trim()) {
       attributes.size = editVariantSize.trim()
     } else {
@@ -561,15 +573,28 @@ export function SellerProductsTab({
         stock_quantity: stockNum,
         attributes: Object.keys(attributes).length > 0 ? attributes : undefined,
         is_active: editVariantIsActive,
+        images: editVariantImages,
       })
 
-      // Update in local state without duplicating
-      setProductVariants((prev) => prev.map((v) => (v.id === updated.id ? updated : v)))
+      // Update in local state with guaranteed saved images
+      const savedVariant: SellerProductVariant = {
+        ...updated,
+        images: updated.images && updated.images.length > 0 ? updated.images : editVariantImages,
+      }
+      setProductVariants((prev) => prev.map((v) => (v.id === updated.id ? savedVariant : v)))
       setVariantModalSuccess(`Variant "${updated.title}" updated successfully!`)
       setEditingVariant(null)
+      setEditVariantImages([])
 
-      // Refresh parent product summary and catalog
+      // Re-fetch all variants from server for absolute synchronization
       if (managingVariantProduct) {
+        getSellerProductVariants(managingVariantProduct.id)
+          .then((freshVars) => {
+            if (freshVars && Array.isArray(freshVars)) {
+              setProductVariants(freshVars)
+            }
+          })
+          .catch(() => { })
         const updatedProd = await getSellerProduct(managingVariantProduct.id).catch(() => null)
         if (updatedProd) setManagingVariantProduct(updatedProd)
       }
@@ -618,7 +643,6 @@ export function SellerProductsTab({
   const addCostPriceId = useId()
   const addStockId = useId()
   const addSkuId = useId()
-  const addImageId = useId()
   const addDescId = useId()
   const addActiveId = useId()
 
@@ -628,36 +652,8 @@ export function SellerProductsTab({
   const editCostPriceId = useId()
   const editStockId = useId()
   const editSkuId = useId()
-  const editImageId = useId()
   const editDescId = useId()
   const editActiveId = useId()
-
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploadError(null)
-
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
-    if (!allowedTypes.includes(file.type)) {
-      setUploadError('Invalid image format. Supported formats: JPG, PNG, WebP, GIF.')
-      return
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('Image size cannot exceed 5MB.')
-      return
-    }
-
-    setIsUploadingImage(true)
-    try {
-      const res = await uploadProductImage(file)
-      setFormImage(res.image_url)
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Image upload failed.')
-    } finally {
-      setIsUploadingImage(false)
-      e.target.value = ''
-    }
-  }
 
   const handleOpenAddModal = () => {
     setFormName('')
@@ -667,10 +663,10 @@ export function SellerProductsTab({
     setFormCategory(categories[0]?.id || 1)
     setFormSku('')
     setFormImage('')
+    setFormImages([])
     setFormStock('10')
     setFormIsActive(true)
     setFormError(null)
-    setUploadError(null)
     setIsAddModalOpen(true)
   }
 
@@ -683,10 +679,15 @@ export function SellerProductsTab({
     setFormCategory(product.category_id)
     setFormSku(product.sku || '')
     setFormImage(product.image_url || '')
+    const initialImages = Array.isArray(product.images) && product.images.length > 0
+      ? [...product.images]
+      : product.image_url
+        ? [product.image_url]
+        : []
+    setFormImages(initialImages)
     setFormStock(String(product.stock_quantity))
     setFormIsActive(product.is_active)
     setFormError(null)
-    setUploadError(null)
   }
 
   const handleSubmitAdd = async (e: React.FormEvent) => {
@@ -719,6 +720,7 @@ export function SellerProductsTab({
 
     setIsSubmitting(true)
     try {
+      const primaryImg = formImages[0] || (formImage.trim() || undefined)
       await onCreateProduct({
         name: formName.trim(),
         description: formDesc.trim() || undefined,
@@ -726,7 +728,8 @@ export function SellerProductsTab({
         cost_price: costNum,
         category_id: formCategory,
         sku: formSku.trim() || undefined,
-        image_url: formImage.trim() || undefined,
+        image_url: primaryImg,
+        images: formImages.length > 0 ? formImages : undefined,
         stock_quantity: stockNum,
         is_active: formIsActive,
       })
@@ -773,6 +776,7 @@ export function SellerProductsTab({
 
     setIsSubmitting(true)
     try {
+      const primaryImg = formImages[0] || (formImage.trim() || undefined)
       await onUpdateProduct(editingProduct.id, {
         name: formName.trim(),
         description: formDesc.trim() || undefined,
@@ -780,7 +784,8 @@ export function SellerProductsTab({
         cost_price: costNum,
         category_id: formCategory,
         sku: formSku.trim() || undefined,
-        image_url: formImage.trim() || undefined,
+        image_url: primaryImg,
+        images: formImages,
         stock_quantity: hasVariants ? undefined : stockNum,
         is_active: formIsActive,
       })
@@ -826,8 +831,8 @@ export function SellerProductsTab({
 
   const editingHasVariants = Boolean(
     editingProduct &&
-      ((editingProduct.variants_count && editingProduct.variants_count > 0) ||
-        (editingProduct.variants && editingProduct.variants.length > 0))
+    ((editingProduct.variants_count && editingProduct.variants_count > 0) ||
+      (editingProduct.variants && editingProduct.variants.length > 0))
   )
 
   return (
@@ -1234,73 +1239,20 @@ export function SellerProductsTab({
                 </div>
 
                 <div className="seller-form-group">
-                  <label htmlFor={addImageId} className="seller-form-label">Product Image (Optional)</label>
-                  {formImage ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.6rem', padding: '0.5rem', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px', border: '1px solid var(--border-light)' }}>
-                      <img
-                        src={resolveImageUrl(formImage)}
-                        alt="Product preview"
-                        style={{ width: '48px', height: '48px', borderRadius: '4px', objectFit: 'cover' }}
-                        onError={(e) => { (e.target as HTMLElement).style.display = 'none' }}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
-                          {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
-                        </div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--status-success-text, #34D399)' }}>
-                          {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="seller-btn-secondary seller-btn-sm"
-                        onClick={() => setFormImage('')}
-                        style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ) : null}
-
-                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <label
-                      className="seller-btn-secondary seller-btn-sm"
-                      style={{ cursor: isUploadingImage ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', margin: 0 }}
-                    >
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={handleFileChange}
-                        disabled={isUploadingImage}
-                        style={{ display: 'none' }}
-                      />
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
-                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image File' : 'Upload Image File'}
-                    </label>
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>JPG, PNG, WebP, GIF (Max 5MB)</span>
-                  </div>
-
-                  {uploadError && (
-                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--status-danger-text, #F87171)' }}>
-                      {uploadError}
-                    </div>
-                  )}
-
-                  <div style={{ marginTop: '0.5rem' }}>
-                    <input
-                      id={addImageId}
-                      type="text"
-                      className="seller-form-input"
-                      placeholder="Or paste image URL / path (e.g. https://... or /uploads/...)"
-                      value={formImage}
-                      onChange={(e) => setFormImage(e.target.value)}
-                      style={{ fontSize: '0.78rem' }}
-                    />
-                  </div>
+                  <MultipleImageManager
+                    label="Product Images"
+                    images={formImages}
+                    onChange={(imgs) => {
+                      setFormImages(imgs)
+                      if (imgs.length > 0) {
+                        setFormImage(imgs[0])
+                      } else {
+                        setFormImage('')
+                      }
+                    }}
+                    maxImages={10}
+                    helpText="First image is the primary storefront & search image"
+                  />
                 </div>
 
                 <div className="seller-form-group">
@@ -1478,73 +1430,20 @@ export function SellerProductsTab({
                 </div>
 
                 <div className="seller-form-group">
-                  <label htmlFor={editImageId} className="seller-form-label">Product Image (Optional)</label>
-                  {formImage ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.6rem', padding: '0.5rem', backgroundColor: 'rgba(255, 255, 255, 0.04)', borderRadius: '6px', border: '1px solid var(--border-light)' }}>
-                      <img
-                        src={resolveImageUrl(formImage)}
-                        alt="Product preview"
-                        style={{ width: '48px', height: '48px', borderRadius: '4px', objectFit: 'cover' }}
-                        onError={(e) => { (e.target as HTMLElement).style.display = 'none' }}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
-                          {formImage.startsWith('/uploads/') ? formImage.split('/').pop() : formImage}
-                        </div>
-                        <div style={{ fontSize: '0.7rem', color: 'var(--status-success-text, #34D399)' }}>
-                          {formImage.startsWith('/uploads/') ? 'Uploaded image ready' : 'External image linked'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="seller-btn-secondary seller-btn-sm"
-                        onClick={() => setFormImage('')}
-                        style={{ fontSize: '0.72rem', padding: '0.2rem 0.5rem' }}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ) : null}
-
-                  <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <label
-                      className="seller-btn-secondary seller-btn-sm"
-                      style={{ cursor: isUploadingImage ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', margin: 0 }}
-                    >
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,image/gif"
-                        onChange={handleFileChange}
-                        disabled={isUploadingImage}
-                        style={{ display: 'none' }}
-                      />
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
-                      {isUploadingImage ? 'Uploading...' : formImage ? 'Replace Image' : 'Upload Image'}
-                    </label>
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>JPG, PNG, WebP, GIF (Max 5MB)</span>
-                  </div>
-
-                  {uploadError && (
-                    <div style={{ marginTop: '0.4rem', fontSize: '0.75rem', color: 'var(--status-danger-text, #F87171)' }}>
-                      {uploadError}
-                    </div>
-                  )}
-
-                  <div style={{ marginTop: '0.5rem' }}>
-                    <input
-                      id={editImageId}
-                      type="text"
-                      className="seller-form-input"
-                      placeholder="Or paste image URL / path (e.g. https://... or /uploads/...)"
-                      value={formImage}
-                      onChange={(e) => setFormImage(e.target.value)}
-                      style={{ fontSize: '0.78rem' }}
-                    />
-                  </div>
+                  <MultipleImageManager
+                    label="Product Images"
+                    images={formImages}
+                    onChange={(imgs) => {
+                      setFormImages(imgs)
+                      if (imgs.length > 0) {
+                        setFormImage(imgs[0])
+                      } else {
+                        setFormImage('')
+                      }
+                    }}
+                    maxImages={10}
+                    helpText="First image is the primary storefront & search image"
+                  />
                 </div>
 
                 <div className="seller-form-group">
@@ -1644,6 +1543,7 @@ export function SellerProductsTab({
                     <table className="seller-table">
                       <thead>
                         <tr>
+                          <th>Image</th>
                           <th>SKU</th>
                           <th>Title</th>
                           <th>Price</th>
@@ -1653,51 +1553,111 @@ export function SellerProductsTab({
                         </tr>
                       </thead>
                       <tbody>
-                        {productVariants.map((v) => (
-                          <tr key={v.id}>
-                            <td style={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{v.sku}</td>
-                            <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{v.title}</td>
-                            <td style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>{formatPrice(v.price)}</td>
-                            <td>
-                              <span className={`status-pill ${v.stock_quantity === 0 ? 'danger' : v.stock_quantity <= 5 ? 'warning' : 'neutral'}`}>
-                                {v.stock_quantity} units
-                              </span>
-                            </td>
-                            <td>
-                              <span className={`status-pill ${v.is_active ? 'success' : 'neutral'}`}>
-                                {v.is_active ? 'Active' : 'Disabled'}
-                              </span>
-                            </td>
-                            <td style={{ textAlign: 'right' }}>
-                              <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
-                                <button
-                                  type="button"
-                                  className="seller-btn-secondary seller-btn-sm"
-                                  onClick={() => handleStartEditVariant(v)}
-                                  title="Edit variant details"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="seller-btn-secondary seller-btn-sm"
-                                  onClick={() => handleToggleVariantActive(v)}
-                                  title={v.is_active ? 'Disable variant' : 'Enable variant'}
-                                >
-                                  {v.is_active ? 'Disable' : 'Enable'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="seller-btn-secondary seller-btn-sm seller-btn-danger"
-                                  onClick={() => handleDeleteVariant(v.id, v.title)}
-                                  title="Delete variant"
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                        {productVariants.map((v) => {
+                          const vImgs = (v.images && v.images.length > 0)
+                            ? v.images
+                            : (Array.isArray(v.attributes?.images) && (v.attributes.images as string[]).length > 0)
+                              ? (v.attributes.images as string[])
+                              : []
+                          const primaryImg = vImgs[0] || (v.attributes?.image_url as string) || (v.attributes?.image as string)
+                          return (
+                            <tr key={v.id}>
+                              <td style={{ width: '48px', padding: '0.4rem' }}>
+                                {primaryImg ? (
+                                  <div style={{ position: 'relative', width: '36px', height: '36px' }}>
+                                    <img
+                                      src={resolveImageUrl(primaryImg)}
+                                      alt={v.title}
+                                      style={{
+                                        width: '36px',
+                                        height: '36px',
+                                        objectFit: 'contain',
+                                        borderRadius: '4px',
+                                        border: '1px solid var(--border-subtle)',
+                                        backgroundColor: '#fff',
+                                      }}
+                                    />
+                                    {vImgs.length > 1 && (
+                                      <span
+                                        style={{
+                                          position: 'absolute',
+                                          bottom: '-2px',
+                                          right: '-2px',
+                                          backgroundColor: 'var(--color-primary, #0284c7)',
+                                          color: '#fff',
+                                          fontSize: '0.6rem',
+                                          fontWeight: 700,
+                                          borderRadius: '6px',
+                                          padding: '0 3px',
+                                          lineHeight: '1.2',
+                                        }}
+                                      >
+                                        +{vImgs.length}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div
+                                    style={{
+                                      width: '36px',
+                                      height: '36px',
+                                      borderRadius: '4px',
+                                      border: '1px dashed var(--border-subtle)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      color: 'var(--text-muted)',
+                                      fontSize: '0.65rem',
+                                    }}
+                                  >
+                                    None
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{v.sku}</td>
+                              <td style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{v.title}</td>
+                              <td style={{ color: 'var(--color-primary-dark)', fontWeight: 700 }}>{formatPrice(v.price)}</td>
+                              <td>
+                                <span className={`status-pill ${v.stock_quantity === 0 ? 'danger' : v.stock_quantity <= 5 ? 'warning' : 'neutral'}`}>
+                                  {v.stock_quantity} units
+                                </span>
+                              </td>
+                              <td>
+                                <span className={`status-pill ${v.is_active ? 'success' : 'neutral'}`}>
+                                  {v.is_active ? 'Active' : 'Disabled'}
+                                </span>
+                              </td>
+                              <td style={{ textAlign: 'right' }}>
+                                <div style={{ display: 'inline-flex', gap: '0.4rem' }}>
+                                  <button
+                                    type="button"
+                                    className="seller-btn-secondary seller-btn-sm"
+                                    onClick={() => handleStartEditVariant(v)}
+                                    title="Edit variant details"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="seller-btn-secondary seller-btn-sm"
+                                    onClick={() => handleToggleVariantActive(v)}
+                                    title={v.is_active ? 'Disable variant' : 'Enable variant'}
+                                  >
+                                    {v.is_active ? 'Disable' : 'Enable'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="seller-btn-secondary seller-btn-sm seller-btn-danger"
+                                    onClick={() => handleDeleteVariant(v.id, v.title)}
+                                    title="Delete variant"
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1924,6 +1884,15 @@ export function SellerProductsTab({
                     />
                   </div>
                 </div>
+
+                {/* Variant Images Section */}
+                  <MultipleImageManager
+                    label="Variant Images"
+                    images={editVariantImages}
+                    onChange={(imgs) => setEditVariantImages(imgs)}
+                    maxImages={6}
+                    helpText="First image is the primary variant view"
+                  />
 
                 <div>
                   <label className="seller-form-label" style={{ fontSize: '0.78rem', marginBottom: '0.35rem' }}>Status</label>
@@ -2532,16 +2501,16 @@ export function SellerProductsTab({
                         borderRadius: '6px',
                         cursor:
                           isBulkUpdating ||
-                          !isValidBulkValue ||
-                          previewData.hasInvalidPrice ||
-                          affectedProducts.length === 0
+                            !isValidBulkValue ||
+                            previewData.hasInvalidPrice ||
+                            affectedProducts.length === 0
                             ? 'not-allowed'
                             : 'pointer',
                         opacity:
                           isBulkUpdating ||
-                          !isValidBulkValue ||
-                          previewData.hasInvalidPrice ||
-                          affectedProducts.length === 0
+                            !isValidBulkValue ||
+                            previewData.hasInvalidPrice ||
+                            affectedProducts.length === 0
                             ? 0.6
                             : 1,
                       }}

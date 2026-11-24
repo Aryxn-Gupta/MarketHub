@@ -29,6 +29,7 @@ interface NavbarProps {
   onOpenOrders?: () => void
   onOpenAddresses?: () => void
   onNavigateWishlist?: () => void
+  onNavigateDeals?: () => void
   onOpenSettings?: () => void
 }
 
@@ -50,6 +51,7 @@ export function Navbar({
   onOpenOrders,
   onOpenAddresses,
   onNavigateWishlist,
+  onNavigateDeals,
   onOpenSettings,
 }: NavbarProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
@@ -291,10 +293,13 @@ export function Navbar({
               </li>
               <li>
                 <a
-                  href="#deals"
+                  href="/deals"
                   className="nav-link-deals"
                   onClick={(e) => {
-                    if (onNavigateHome) {
+                    if (onNavigateDeals) {
+                      e.preventDefault()
+                      onNavigateDeals()
+                    } else if (onNavigateHome) {
                       e.preventDefault()
                       onNavigateHome('#deals')
                     }
@@ -1102,11 +1107,14 @@ export function Navbar({
               </li>
               <li>
                 <a
-                  href="#deals"
+                  href="/deals"
                   className="mobile-nav-link"
                   style={{ color: 'var(--color-coral)', fontWeight: 700 }}
                   onClick={(e) => {
-                    if (onNavigateHome) {
+                    if (onNavigateDeals) {
+                      e.preventDefault()
+                      onNavigateDeals()
+                    } else if (onNavigateHome) {
                       e.preventDefault()
                       onNavigateHome('#deals')
                     }

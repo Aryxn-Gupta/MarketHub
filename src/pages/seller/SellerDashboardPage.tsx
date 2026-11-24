@@ -3,6 +3,7 @@ import '../../styles/components/SellerDashboard.css';
 import { SellerSidebar } from '../../components/seller/SellerSidebar';
 import { SellerOverviewTab } from '../../components/seller/SellerOverviewTab';
 import { SellerProductsTab } from '../../components/seller/SellerProductsTab';
+import { SellerOffersTab } from '../../components/seller/SellerOffersTab';
 import { SellerInventoryTab } from '../../components/seller/SellerInventoryTab';
 import { SellerOrdersTab } from '../../components/seller/SellerOrdersTab';
 import { SellerReturnsTab } from '../../components/seller/SellerReturnsTab';
@@ -1132,6 +1133,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   isAddModalOpen={isAddModalOpen}
                   setIsAddModalOpen={setIsAddModalOpen}
                 />
+              )}
+
+              {activeTab === 'offers' && (
+                <SellerOffersTab />
               )}
 
               {activeTab === 'inventory' && (

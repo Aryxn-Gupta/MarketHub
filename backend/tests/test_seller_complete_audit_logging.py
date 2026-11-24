@@ -44,7 +44,16 @@ from app.schemas.base import (
     SellerReviewReplyRequest,
     SellerInquiryReplyCreate,
     SellerApplicationCreate,
+    NotificationPreferencesUpdate,
+    UserProfileUpdate,
+    ChangePasswordRequest,
+    SupportQueryCreate,
 )
+from app.schemas.seller_offer import (
+    SellerOfferCreate,
+    SellerOfferUpdate,
+)
+from app.models.seller import SellerNotification
 from app.api.routes.seller import (
     SellerContext,
     create_seller_product,
@@ -69,7 +78,21 @@ from app.api.routes.seller import (
     update_seller_store,
     update_seller_profile,
     get_seller_audit_logs,
+    create_seller_offer,
+    update_seller_offer,
+    publish_seller_offer,
+    pause_seller_offer,
+    resume_seller_offer,
+    delete_seller_offer,
+    mark_seller_notification_read,
+    mark_all_seller_notifications_read,
 )
+from app.api.routes.user import (
+    update_notification_preferences,
+    update_user_profile,
+    change_password,
+)
+from app.api.routes.support import submit_support_query
 from app.services.seller_service import log_seller_activity
 
 
@@ -731,3 +754,323 @@ def test_audit_logs_api_category_filtering_and_pagination(db, setup_seller_data)
     assert len(all_res.items) <= 10
     assert all_res.limit == 10
     assert all_res.page == 1
+
+
+def test_seller_offers_complete_audit_logging(db, setup_seller_data):
+    seller_ctx = setup_seller_data["seller_ctx"]
+    cat = setup_seller_data["category"]
+
+    prod = Product(
+        seller_id=seller_ctx.seller_id,
+        category_id=cat.id,
+        name="Offer Testing Item",
+        sku="OFFER-ITEM-001",
+        price=Decimal("1500.00"),
+        stock_quantity=50,
+        is_active=True,
+    )
+    db.add(prod)
+    db.commit()
+
+    now = datetime.now(timezone.utc)
+    start_dt = now + timedelta(days=1)
+    end_dt = now + timedelta(days=10)
+
+    # 1. Create Offer
+    create_payload = SellerOfferCreate(
+        product_id=prod.id,
+        title="Super Deal 20% OFF",
+        offer_price=Decimal("1200.00"),
+        start_date=start_dt.isoformat(),
+        end_date=end_dt.isoformat(),
+        publish=False,
+    )
+    offer_res = create_seller_offer(payload=create_payload, seller=seller_ctx, db=db)
+    offer_id = offer_res["id"] if isinstance(offer_res, dict) else offer_res.id
+
+    c_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "CREATE_OFFER")
+        .first()
+    )
+    assert c_log is not None
+    assert c_log.category == "OFFER"
+    assert c_log.new_values["offer_price"] == 1200.0
+    assert c_log.new_values["status"] == "DRAFT"
+
+    # 2. Update Offer
+    update_payload = SellerOfferUpdate(
+        title="Super Mega Deal 25% OFF",
+        offer_price=Decimal("1125.00"),
+    )
+    update_seller_offer(offer_id=offer_id, payload=update_payload, seller=seller_ctx, db=db)
+    u_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "UPDATE_OFFER")
+        .first()
+    )
+    assert u_log is not None
+    assert u_log.category == "OFFER"
+    assert u_log.previous_values["offer_price"] == 1200.0
+    assert u_log.new_values["offer_price"] == 1125.0
+
+    # 3. Publish Offer
+    publish_seller_offer(offer_id=offer_id, seller=seller_ctx, db=db)
+    p_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "PUBLISH_OFFER")
+        .first()
+    )
+    assert p_log is not None
+    assert p_log.category == "OFFER"
+
+    # 4. Pause Offer
+    pause_seller_offer(offer_id=offer_id, seller=seller_ctx, db=db)
+    pause_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "PAUSE_OFFER")
+        .first()
+    )
+    assert pause_log is not None
+    assert pause_log.category == "OFFER"
+    assert pause_log.new_values["status"] == "PAUSED"
+
+    # 5. Resume Offer
+    resume_seller_offer(offer_id=offer_id, seller=seller_ctx, db=db)
+    resume_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "RESUME_OFFER")
+        .first()
+    )
+    assert resume_log is not None
+    assert resume_log.category == "OFFER"
+
+    # Set back to DRAFT to test delete
+    from app.models.seller_offer import SellerOffer
+    off_obj = db.query(SellerOffer).filter(SellerOffer.id == offer_id).first()
+    off_obj.status = "DRAFT"
+    db.commit()
+
+    # 6. Delete Offer
+    delete_seller_offer(offer_id=offer_id, seller=seller_ctx, db=db)
+    d_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == offer_id, SellerAuditLog.action == "DELETE_OFFER")
+        .first()
+    )
+    assert d_log is not None
+    assert d_log.category == "OFFER"
+
+
+def test_seller_notifications_audit_logging(db, setup_seller_data):
+    seller_ctx = setup_seller_data["seller_ctx"]
+
+    # Create two test notifications
+    n1 = SellerNotification(
+        seller_id=seller_ctx.seller_id,
+        category="ORDER",
+        title="Order #100 Dispatched",
+        message="Order #100 is ready for shipping.",
+        is_read=False,
+    )
+    n2 = SellerNotification(
+        seller_id=seller_ctx.seller_id,
+        category="STOCK",
+        title="Low stock alert",
+        message="Only 2 units remaining.",
+        is_read=False,
+    )
+    db.add_all([n1, n2])
+    db.commit()
+    db.refresh(n1)
+    db.refresh(n2)
+
+    # 1. Mark individual read
+    mark_seller_notification_read(notification_id=n1.id, seller=seller_ctx, db=db)
+    notif_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == n1.id, SellerAuditLog.action == "MARK_NOTIFICATION_READ")
+        .first()
+    )
+    assert notif_log is not None
+    assert notif_log.category == "NOTIFICATION"
+    assert notif_log.previous_values["is_read"] is False
+    assert notif_log.new_values["is_read"] is True
+
+    # 2. Mark all read
+    mark_all_seller_notifications_read(seller=seller_ctx, db=db)
+    all_read_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.action == "MARK_ALL_NOTIFICATIONS_READ")
+        .first()
+    )
+    assert all_read_log is not None
+    assert all_read_log.category == "NOTIFICATION"
+    assert all_read_log.new_values["unread_count"] == 0
+
+
+def test_product_specifications_and_descriptions_audit_logging(db, setup_seller_data):
+    seller_ctx = setup_seller_data["seller_ctx"]
+    cat = setup_seller_data["category"]
+
+    prod = Product(
+        seller_id=seller_ctx.seller_id,
+        category_id=cat.id,
+        name="Specs Product",
+        description="Original short description",
+        price=Decimal("2000.00"),
+        stock_quantity=20,
+        specifications={"RAM": "8GB", "Storage": "128GB"},
+        image_url="https://example.com/original.jpg",
+        is_active=True,
+    )
+    db.add(prod)
+    db.commit()
+
+    # Update description, specifications, and image_url
+    update_data = ProductUpdate(
+        description="Updated extended rich description with feature highlights",
+        specifications={"RAM": "16GB", "Storage": "256GB", "Display": "OLED"},
+        image_url="https://example.com/updated.jpg",
+    )
+    update_seller_product(product_id=prod.id, update_data=update_data, seller=seller_ctx, db=db)
+
+    p_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.entity_id == prod.id, SellerAuditLog.action == "UPDATE_PRODUCT")
+        .order_by(SellerAuditLog.id.desc())
+        .first()
+    )
+    assert p_log is not None
+    assert p_log.previous_values["description"] == "Original short description"
+    assert p_log.new_values["description"] == "Updated extended rich description with feature highlights"
+    assert p_log.previous_values["specifications"]["RAM"] == "8GB"
+    assert p_log.new_values["specifications"]["RAM"] == "16GB"
+    assert p_log.previous_values["image_url"] == "https://example.com/original.jpg"
+    assert p_log.new_values["image_url"] == "https://example.com/updated.jpg"
+
+
+def test_seller_account_preferences_and_security_audit_logging(db, setup_seller_data):
+    seller_user = setup_seller_data["seller_user"]
+
+    # 1. Update notification preferences
+    pref_payload = NotificationPreferencesUpdate(
+        order_emails_enabled=False,
+        promotional_emails_enabled=True,
+    )
+    update_notification_preferences(payload=pref_payload, current_user=seller_user, db=db)
+
+    pref_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.seller_id == seller_user.id, SellerAuditLog.action == "UPDATE_NOTIFICATION_PREFERENCES")
+        .first()
+    )
+    assert pref_log is not None
+    assert pref_log.category == "SETTINGS"
+    assert pref_log.new_values["order_emails_enabled"] is False
+    assert pref_log.new_values["promotional_emails_enabled"] is True
+
+    # 2. Update user profile
+    u_prof_payload = UserProfileUpdate(
+        name="Jamal Updated Name",
+        gender="MALE",
+        date_of_birth="1990-05-15",
+    )
+    update_user_profile(payload=u_prof_payload, current_user=seller_user, db=db)
+
+    u_prof_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.seller_id == seller_user.id, SellerAuditLog.action == "UPDATE_USER_PROFILE")
+        .first()
+    )
+    assert u_prof_log is not None
+    assert u_prof_log.category == "PROFILE"
+    assert u_prof_log.new_values["name"] == "Jamal Updated Name"
+    assert u_prof_log.new_values["gender"] == "MALE"
+
+    # 3. Change password
+    pwd_payload = ChangePasswordRequest(
+        current_password=None,
+        new_password="NewSecurePassword123!",
+    )
+    change_password(payload=pwd_payload, current_user=seller_user, db=db)
+
+    pwd_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.seller_id == seller_user.id, SellerAuditLog.action == "CHANGE_PASSWORD")
+        .first()
+    )
+    assert pwd_log is not None
+    assert pwd_log.category == "SECURITY"
+    # Verify no raw password or sensitive token is logged
+    assert "NewSecurePassword123!" not in str(pwd_log.new_values)
+    assert "hashed_password" not in str(pwd_log.new_values)
+
+
+def test_seller_support_ticket_audit_logging(db, setup_seller_data):
+    seller_user = setup_seller_data["seller_user"]
+
+    ticket_payload = SupportQueryCreate(
+        name=seller_user.name,
+        email=seller_user.email,
+        subject="Tax invoice question for merchant payouts",
+        message="Could platform support explain how monthly payouts are calculated with GST?",
+        user_id=seller_user.id,
+    )
+    submit_support_query(query_data=ticket_payload, db=db)
+
+    ticket_log = (
+        db.query(SellerAuditLog)
+        .filter(SellerAuditLog.seller_id == seller_user.id, SellerAuditLog.action == "SUBMIT_SUPPORT_TICKET")
+        .first()
+    )
+    assert ticket_log is not None
+    assert ticket_log.category == "INQUIRY"
+    assert "Tax invoice question" in ticket_log.new_values["subject"]
+
+
+def test_seller_isolation_audit_logs(db, setup_seller_data):
+    seller_ctx = setup_seller_data["seller_ctx"]
+
+    # Create another distinct seller
+    other_seller_user = User(
+        email="other_seller_isolated@example.com",
+        name="Other Seller Isolated",
+        role="SELLER",
+        account_status="ACTIVE",
+    )
+    db.add(other_seller_user)
+    db.commit()
+
+    other_app = SellerApplication(
+        user_id=other_seller_user.id,
+        shop_name="Other Isolated Shop",
+        status="APPROVED",
+    )
+    db.add(other_app)
+    db.commit()
+
+    other_ctx = SellerContext(user=other_seller_user, application=other_app)
+
+    # Log an action for other seller
+    log_seller_activity(
+        db=db,
+        seller_id=other_seller_user.id,
+        actor_id=other_seller_user.id,
+        category="PRODUCT",
+        action="CREATE_PRODUCT",
+        entity_name="Private Item of Seller B",
+    )
+    db.commit()
+
+    # Seller A queries audit logs
+    seller_a_logs = get_seller_audit_logs(category="ALL", page=1, limit=50, seller=seller_ctx, db=db)
+    for log_item in seller_a_logs.items:
+        assert log_item.seller_id == seller_ctx.seller_id
+        assert log_item.entity_name != "Private Item of Seller B"
+
+    # Seller B queries audit logs
+    seller_b_logs = get_seller_audit_logs(category="ALL", page=1, limit=50, seller=other_ctx, db=db)
+    assert seller_b_logs.total == 1
+    assert seller_b_logs.items[0].entity_name == "Private Item of Seller B"
+    assert seller_b_logs.items[0].seller_id == other_seller_user.id

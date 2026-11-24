@@ -18,6 +18,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.requests import Request
 from starlette.responses import Response, FileResponse
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import func, cast, Date, or_, desc, and_, case, String
 import jwt
 
@@ -967,6 +968,25 @@ def apply_as_seller(
 
     if current_user.role == "BUYER":
         current_user.role = "SELLER"
+
+    log_seller_activity(
+        db=db,
+        seller_id=current_user.id,
+        actor_id=current_user.id,
+        category="PROFILE",
+        action="SUBMIT_APPLICATION",
+        entity_type="SellerApplication",
+        entity_id=new_application.id,
+        entity_name=new_application.shop_name or clean_shop_name,
+        new_values={
+            "shop_name": new_application.shop_name or clean_shop_name,
+            "status": "PENDING",
+            "business_type": new_application.business_type,
+            "city": new_application.city,
+            "state": new_application.state,
+        },
+    )
+
     db.commit()
     db.refresh(new_application)
 
@@ -1270,6 +1290,7 @@ def get_seller_categories(
 async def upload_seller_product_image(
     file: UploadFile = File(...),
     seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
 ):
     """Securely upload a product image. Validates magic bytes, file size, and generates safe filename."""
     contents = await file.read(MAX_IMAGE_UPLOAD_BYTES + 1)
@@ -1311,6 +1332,18 @@ async def upload_seller_product_image(
         )
 
     relative_url = f"/uploads/products/{safe_filename}"
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="PRODUCT",
+        action="UPLOAD_IMAGE",
+        entity_type="Media",
+        entity_id=None,
+        entity_name=safe_filename,
+        new_values={"image_url": relative_url, "filename": safe_filename, "size_bytes": len(contents)},
+    )
+    db.commit()
     return ImageUploadResponse(
         image_url=relative_url,
         filename=safe_filename,
@@ -1390,6 +1423,7 @@ def list_seller_products(
             ),
             "sku": p.sku,
             "image_url": p.image_url,
+            "images": p.images or ([] if not p.image_url else [p.image_url]),
             "stock_quantity": p.stock_quantity,
             "is_active": p.is_active,
             "variants_count": variant_stats.get(p.id, {}).get("count", 0),
@@ -1432,6 +1466,11 @@ def create_seller_product(
             detail=f"Category with ID {product_data.category_id} does not exist",
         )
 
+    imgs = [img.strip() for img in (product_data.images or []) if img and img.strip()]
+    primary_img = imgs[0] if imgs else product_data.image_url
+    if not imgs and primary_img:
+        imgs = [primary_img]
+
     new_prod = Product(
         seller_id=seller.seller_id,
         category_id=product_data.category_id,
@@ -1440,8 +1479,8 @@ def create_seller_product(
         price=product_data.price,
         cost_price=product_data.cost_price,
         sku=product_data.sku,
-        image_url=product_data.image_url,
-        images=product_data.images or ([] if not product_data.image_url else [product_data.image_url]),
+        image_url=primary_img,
+        images=imgs,
         stock_quantity=product_data.stock_quantity,
         specifications=product_data.specifications or {},
         is_cod_eligible=product_data.is_cod_eligible if product_data.is_cod_eligible is not None else True,
@@ -1482,9 +1521,19 @@ def create_seller_product(
         entity_name=new_prod.name,
         new_values={
             "name": new_prod.name,
+            "sku": new_prod.sku,
+            "category_id": new_prod.category_id,
             "price": float(new_prod.price),
             "cost_price": float(new_prod.cost_price) if new_prod.cost_price is not None else None,
             "stock": new_prod.stock_quantity,
+            "description": new_prod.description,
+            "image_url": new_prod.image_url,
+            "specifications": new_prod.specifications or {},
+            "warranty_duration": new_prod.warranty_duration,
+            "warranty_details": new_prod.warranty_details,
+            "is_cod_eligible": new_prod.is_cod_eligible,
+            "is_returnable": new_prod.is_returnable,
+            "return_window_days": new_prod.return_window_days,
         },
     )
 
@@ -1544,21 +1593,38 @@ def get_seller_product(
         .order_by(ProductVariant.id.asc())
         .all()
     )
-    variants_list = [
-        ProductVariantItem(
-            id=v.id,
-            product_id=v.product_id,
-            sku=v.sku,
-            title=v.title,
-            attributes=v.attributes or {},
-            price=v.price,
-            cost_price=v.cost_price,
-            stock_quantity=v.stock_quantity,
-            is_active=v.is_active,
-            is_in_stock=(v.stock_quantity > 0),
+    variants_list = []
+    for v in db_variants:
+        v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
+        if not v_imgs and isinstance(v.attributes, dict):
+            single_v_img = v.attributes.get("image_url") or v.attributes.get("image")
+            if single_v_img:
+                v_imgs = [str(single_v_img)]
+        variants_list.append(
+            ProductVariantItem(
+                id=v.id,
+                product_id=v.product_id,
+                sku=v.sku,
+                title=v.title,
+                attributes=v.attributes or {},
+                price=v.price,
+                cost_price=v.cost_price,
+                stock_quantity=v.stock_quantity,
+                is_active=v.is_active,
+                is_in_stock=(v.stock_quantity > 0),
+                images=v_imgs,
+            )
         )
-        for v in db_variants
-    ]
+
+    active_v_prices = [Decimal(str(v.price)) for v in variants_list if v.is_active and v.price > 0]
+    if active_v_prices:
+        min_p = min(active_v_prices)
+        max_p = max(active_v_prices)
+        has_vars = len(active_v_prices) > 1
+    else:
+        min_p = prod.price
+        max_p = prod.price
+        has_vars = False
 
     return ProductResponse(
         id=prod.id,
@@ -1582,6 +1648,10 @@ def get_seller_product(
         is_active=prod.is_active,
         moderation_status=getattr(prod, "moderation_status", "APPROVED") or "APPROVED",
         moderation_reason=getattr(prod, "moderation_reason", None),
+        min_price=min_p,
+        max_price=max_p,
+        has_variants=has_vars,
+        variant_count=len(variants_list),
         variants=variants_list,
         created_at=prod.created_at.isoformat() if prod.created_at else None,
         updated_at=prod.updated_at.isoformat() if prod.updated_at else None,
@@ -1610,12 +1680,21 @@ def update_seller_product(
 
     prev_snapshot = {
         "name": prod.name,
+        "sku": prod.sku,
+        "category_id": prod.category_id,
         "price": float(prod.price),
         "cost_price": float(prod.cost_price) if prod.cost_price is not None else None,
         "stock": prod.stock_quantity,
         "is_active": prod.is_active,
-        "category_id": prod.category_id,
-        "sku": prod.sku,
+        "description": prod.description,
+        "image_url": prod.image_url,
+        "images": prod.images or [],
+        "specifications": prod.specifications or {},
+        "warranty_duration": prod.warranty_duration,
+        "warranty_details": prod.warranty_details,
+        "is_cod_eligible": prod.is_cod_eligible,
+        "is_returnable": prod.is_returnable,
+        "return_window_days": prod.return_window_days,
     }
 
     if update_data.category_id is not None:
@@ -1646,7 +1725,13 @@ def update_seller_product(
             prod.image_url = update_data.image_url
             cleanup_orphaned_product_image(db, old_image, exclude_product_id=prod.id)
     if update_data.images is not None:
-        prod.images = update_data.images
+        valid_imgs = [img.strip() for img in update_data.images if img and img.strip()]
+        prod.images = valid_imgs
+        flag_modified(prod, "images")
+        if valid_imgs:
+            prod.image_url = valid_imgs[0]
+        elif update_data.image_url is None:
+            prod.image_url = None
     if update_data.specifications is not None:
         prod.specifications = update_data.specifications
     if update_data.is_cod_eligible is not None:
@@ -1695,12 +1780,21 @@ def update_seller_product(
 
     new_snapshot = {
         "name": prod.name,
+        "sku": prod.sku,
+        "category_id": prod.category_id,
         "price": float(prod.price),
         "cost_price": float(prod.cost_price) if prod.cost_price is not None else None,
         "stock": prod.stock_quantity,
         "is_active": prod.is_active,
-        "category_id": prod.category_id,
-        "sku": prod.sku,
+        "description": prod.description,
+        "image_url": prod.image_url,
+        "images": prod.images or [],
+        "specifications": prod.specifications or {},
+        "warranty_duration": prod.warranty_duration,
+        "warranty_details": prod.warranty_details,
+        "is_cod_eligible": prod.is_cod_eligible,
+        "is_returnable": prod.is_returnable,
+        "return_window_days": prod.return_window_days,
     }
 
     log_seller_activity(
@@ -1729,21 +1823,38 @@ def update_seller_product(
         .order_by(ProductVariant.id.asc())
         .all()
     )
-    variants_list = [
-        ProductVariantItem(
-            id=v.id,
-            product_id=v.product_id,
-            sku=v.sku,
-            title=v.title,
-            attributes=v.attributes or {},
-            price=v.price,
-            cost_price=v.cost_price,
-            stock_quantity=v.stock_quantity,
-            is_active=v.is_active,
-            is_in_stock=(v.stock_quantity > 0),
+    variants_list = []
+    for v in db_variants:
+        v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
+        if not v_imgs and isinstance(v.attributes, dict):
+            single_v_img = v.attributes.get("image_url") or v.attributes.get("image")
+            if single_v_img:
+                v_imgs = [str(single_v_img)]
+        variants_list.append(
+            ProductVariantItem(
+                id=v.id,
+                product_id=v.product_id,
+                sku=v.sku,
+                title=v.title,
+                attributes=v.attributes or {},
+                price=v.price,
+                cost_price=v.cost_price,
+                stock_quantity=v.stock_quantity,
+                is_active=v.is_active,
+                is_in_stock=(v.stock_quantity > 0),
+                images=v_imgs,
+            )
         )
-        for v in db_variants
-    ]
+
+    active_v_prices = [Decimal(str(v.price)) for v in variants_list if v.is_active and v.price > 0]
+    if active_v_prices:
+        min_p = min(active_v_prices)
+        max_p = max(active_v_prices)
+        has_vars = len(active_v_prices) > 1
+    else:
+        min_p = prod.price
+        max_p = prod.price
+        has_vars = False
 
     return ProductResponse(
         id=prod.id,
@@ -1767,6 +1878,10 @@ def update_seller_product(
         is_active=prod.is_active,
         moderation_status=getattr(prod, "moderation_status", "APPROVED") or "APPROVED",
         moderation_reason=getattr(prod, "moderation_reason", None),
+        min_price=min_p,
+        max_price=max_p,
+        has_variants=has_vars,
+        variant_count=len(variants_list),
         variants=variants_list,
         created_at=prod.created_at.isoformat() if prod.created_at else None,
         updated_at=prod.updated_at.isoformat() if prod.updated_at else None,
@@ -2471,6 +2586,8 @@ def update_order_fulfillment(
         item.shipped_at = now
     if target == "DELIVERED" and current != "DELIVERED" and item.delivered_at is None:
         item.delivered_at = now
+    prev_tracking = item.tracking_number
+    prev_carrier = item.carrier_name
     item.fulfillment_status = target
     if fulfillment_data.tracking_number is not None:
         item.tracking_number = fulfillment_data.tracking_number
@@ -2496,7 +2613,7 @@ def update_order_fulfillment(
         entity_type="OrderItem",
         entity_id=item.id,
         entity_name=f"Order #{order.order_number}",
-        previous_values={"status": current},
+        previous_values={"status": current, "tracking": prev_tracking, "carrier": prev_carrier},
         new_values={"status": target, "tracking": item.tracking_number, "carrier": item.carrier_name},
     )
 
@@ -3826,7 +3943,29 @@ def list_seller_product_variants(
         .order_by(ProductVariant.id.asc())
         .all()
     )
-    return variants
+    result = []
+    for v in variants:
+        v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
+        if not v_imgs and isinstance(v.attributes, dict):
+            s_img = v.attributes.get("image_url") or v.attributes.get("image")
+            if s_img:
+                v_imgs = [str(s_img)]
+        result.append(
+            ProductVariantItem(
+                id=v.id,
+                product_id=v.product_id,
+                sku=v.sku,
+                title=v.title,
+                attributes=v.attributes or {},
+                price=v.price,
+                cost_price=v.cost_price,
+                stock_quantity=v.stock_quantity,
+                is_active=v.is_active,
+                is_in_stock=(v.stock_quantity > 0),
+                images=v_imgs,
+            )
+        )
+    return result
 
 
 @router.post("/api/seller/products/{product_id}/variants", response_model=ProductVariantItem, status_code=status.HTTP_201_CREATED)
@@ -3852,11 +3991,19 @@ def create_product_variant(
     if existing_sku:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Variant SKU '{variant_data.sku}' already exists.")
 
+    var_attrs = dict(variant_data.attributes or {})
+    if variant_data.images is not None:
+        var_attrs["images"] = [img.strip() for img in variant_data.images if img and img.strip()]
+        if var_attrs["images"]:
+            var_attrs["image_url"] = var_attrs["images"][0]
+        else:
+            var_attrs.pop("image_url", None)
+
     new_var = ProductVariant(
         product_id=product_id,
         sku=variant_data.sku.strip(),
         title=variant_data.title.strip(),
-        attributes=variant_data.attributes,
+        attributes=var_attrs,
         price=variant_data.price,
         stock_quantity=variant_data.stock_quantity,
         is_active=variant_data.is_active,
@@ -3899,6 +4046,12 @@ def create_product_variant(
     db.commit()
     db.refresh(new_var)
 
+    new_var_imgs = list(new_var.attributes.get("images") or []) if isinstance(new_var.attributes, dict) else []
+    if not new_var_imgs and isinstance(new_var.attributes, dict):
+        s_img = new_var.attributes.get("image_url") or new_var.attributes.get("image")
+        if s_img:
+            new_var_imgs = [str(s_img)]
+
     return ProductVariantItem(
         id=new_var.id,
         product_id=new_var.product_id,
@@ -3909,6 +4062,7 @@ def create_product_variant(
         stock_quantity=new_var.stock_quantity,
         is_active=new_var.is_active,
         is_in_stock=(new_var.stock_quantity > 0),
+        images=new_var_imgs,
     )
 
 
@@ -3969,8 +4123,20 @@ def update_product_variant(
 
     if variant_data.title is not None and variant_data.title.strip():
         var.title = variant_data.title.strip()
+    updated_attrs = dict(var.attributes or {})
     if variant_data.attributes is not None:
-        var.attributes = variant_data.attributes
+        updated_attrs.update(variant_data.attributes)
+
+    if variant_data.images is not None:
+        valid_imgs = [img.strip() for img in variant_data.images if img and img.strip()]
+        updated_attrs["images"] = valid_imgs
+        if valid_imgs:
+            updated_attrs["image_url"] = valid_imgs[0]
+        else:
+            updated_attrs.pop("image_url", None)
+
+    var.attributes = updated_attrs
+    flag_modified(var, "attributes")
     if variant_data.price is not None:
         if variant_data.price <= 0:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Price must be positive")
@@ -4030,6 +4196,12 @@ def update_product_variant(
     db.commit()
     db.refresh(var)
 
+    var_imgs = list(var.attributes.get("images") or []) if isinstance(var.attributes, dict) else []
+    if not var_imgs and isinstance(var.attributes, dict):
+        s_img = var.attributes.get("image_url") or var.attributes.get("image")
+        if s_img:
+            var_imgs = [str(s_img)]
+
     return ProductVariantItem(
         id=var.id,
         product_id=var.product_id,
@@ -4041,6 +4213,7 @@ def update_product_variant(
         stock_quantity=var.stock_quantity,
         is_active=var.is_active,
         is_in_stock=(var.stock_quantity > 0),
+        images=var_imgs,
     )
 
 
@@ -4558,7 +4731,7 @@ def get_seller_analytics(
 
 @router.get("/api/seller/notifications", response_model=SellerNotificationListResponse)
 def get_seller_notifications(
-    category: Optional[str] = Query(None, description="ALL, ORDER, STOCK, RETURN, INQUIRY, COUPON, SYSTEM"),
+    category: Optional[str] = Query(None, description="ALL, ORDER, STOCK, RETURN, INQUIRY, SYSTEM"),
     unread_only: bool = Query(False),
     page: int = Query(1, ge=1),
     limit: int = Query(10, ge=1, le=100),
@@ -4622,6 +4795,18 @@ def mark_seller_notification_read(
     if not notif:
         raise HTTPException(status_code=404, detail="Notification not found")
     notif.is_read = True
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="NOTIFICATION",
+        action="MARK_NOTIFICATION_READ",
+        entity_type="SellerNotification",
+        entity_id=notif.id,
+        entity_name=notif.title[:100],
+        previous_values={"is_read": False},
+        new_values={"is_read": True},
+    )
     db.commit()
     return {"success": True, "id": notif.id, "is_read": True}
 
@@ -4637,6 +4822,19 @@ def mark_all_seller_notifications_read(
         .filter(SellerNotification.seller_id == seller.seller_id, SellerNotification.is_read == False)
         .update({"is_read": True}, synchronize_session=False)
     )
+    if count > 0:
+        log_seller_activity(
+            db=db,
+            seller_id=seller.seller_id,
+            actor_id=seller.user.id,
+            category="NOTIFICATION",
+            action="MARK_ALL_NOTIFICATIONS_READ",
+            entity_type="SellerNotification",
+            entity_id=None,
+            entity_name="All Notifications",
+            previous_values={"unread_count": count},
+            new_values={"unread_count": 0, "updated_count": count},
+        )
     db.commit()
     return {"success": True, "updated_count": count}
 
@@ -5248,199 +5446,6 @@ def get_seller_customer_insights(
 
 
 # ==========================================
-# PHASE 4: DISCOUNT MANAGEMENT (COUPONS)
-# ==========================================
-
-@router.get("/api/seller/coupons", response_model=list[SellerCouponResponse])
-def list_seller_coupons(
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Retrieve all coupons created by the merchant."""
-    coupons = (
-        db.query(SellerCoupon)
-        .filter(SellerCoupon.seller_id == seller.seller_id)
-        .order_by(SellerCoupon.created_at.desc())
-        .all()
-    )
-    return [
-        SellerCouponResponse(
-            id=c.id,
-            seller_id=c.seller_id,
-            code=c.code,
-            discount_type=c.discount_type,
-            discount_value=float(c.discount_value),
-            min_order_value=float(c.min_order_value or 0),
-            max_discount_amount=float(c.max_discount_amount) if c.max_discount_amount is not None else None,
-            usage_limit=c.usage_limit,
-            used_count=c.used_count or 0,
-            valid_from=c.valid_from.isoformat() if c.valid_from else None,
-            valid_until=c.valid_until.isoformat() if c.valid_until else None,
-            is_active=c.is_active,
-            created_at=c.created_at.isoformat() if c.created_at else None,
-            updated_at=c.updated_at.isoformat() if c.updated_at else None,
-        )
-        for c in coupons
-    ]
-
-
-@router.post("/api/seller/coupons", response_model=SellerCouponResponse, status_code=status.HTTP_201_CREATED)
-def create_seller_coupon(
-    payload: SellerCouponCreate,
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Create a new discount coupon with strict unique code validation per seller."""
-    clean_code = payload.code.strip().upper()
-    existing = (
-        db.query(SellerCoupon)
-        .filter(SellerCoupon.seller_id == seller.seller_id, func.upper(SellerCoupon.code) == clean_code)
-        .first()
-    )
-    if existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"You already have a coupon with code '{clean_code}'. Please choose a different code.",
-        )
-
-    coupon = SellerCoupon(
-        seller_id=seller.seller_id,
-        code=clean_code,
-        discount_type=payload.discount_type.upper(),
-        discount_value=payload.discount_value,
-        min_order_value=payload.min_order_value or Decimal("0.00"),
-        max_discount_amount=payload.max_discount_amount,
-        usage_limit=payload.usage_limit,
-        used_count=0,
-        valid_from=payload.valid_from,
-        valid_until=payload.valid_until,
-        is_active=payload.is_active,
-    )
-    db.add(coupon)
-    db.commit()
-    db.refresh(coupon)
-
-    return SellerCouponResponse(
-        id=coupon.id,
-        seller_id=coupon.seller_id,
-        code=coupon.code,
-        discount_type=coupon.discount_type,
-        discount_value=float(coupon.discount_value),
-        min_order_value=float(coupon.min_order_value or 0),
-        max_discount_amount=float(coupon.max_discount_amount) if coupon.max_discount_amount is not None else None,
-        usage_limit=coupon.usage_limit,
-        used_count=coupon.used_count or 0,
-        valid_from=coupon.valid_from.isoformat() if coupon.valid_from else None,
-        valid_until=coupon.valid_until.isoformat() if coupon.valid_until else None,
-        is_active=coupon.is_active,
-        created_at=coupon.created_at.isoformat() if coupon.created_at else None,
-        updated_at=coupon.updated_at.isoformat() if coupon.updated_at else None,
-    )
-
-
-@router.put("/api/seller/coupons/{coupon_id}", response_model=SellerCouponResponse)
-def update_seller_coupon(
-    coupon_id: int,
-    payload: SellerCouponUpdate,
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Update coupon configuration and boundaries."""
-    coupon = (
-        db.query(SellerCoupon)
-        .filter(SellerCoupon.id == coupon_id, SellerCoupon.seller_id == seller.seller_id)
-        .first()
-    )
-    if not coupon:
-        raise HTTPException(status_code=404, detail="Coupon not found")
-
-    if payload.discount_type is not None:
-        coupon.discount_type = payload.discount_type.upper()
-    if payload.discount_value is not None:
-        coupon.discount_value = payload.discount_value
-    if payload.min_order_value is not None:
-        coupon.min_order_value = payload.min_order_value
-    if payload.max_discount_amount is not None:
-        coupon.max_discount_amount = payload.max_discount_amount
-    if payload.usage_limit is not None:
-        coupon.usage_limit = payload.usage_limit
-    if payload.valid_from is not None:
-        coupon.valid_from = payload.valid_from
-    if payload.valid_until is not None:
-        coupon.valid_until = payload.valid_until
-    if payload.is_active is not None:
-        coupon.is_active = payload.is_active
-
-    db.commit()
-    db.refresh(coupon)
-
-    return SellerCouponResponse(
-        id=coupon.id,
-        seller_id=coupon.seller_id,
-        code=coupon.code,
-        discount_type=coupon.discount_type,
-        discount_value=float(coupon.discount_value),
-        min_order_value=float(coupon.min_order_value or 0),
-        max_discount_amount=float(coupon.max_discount_amount) if coupon.max_discount_amount is not None else None,
-        usage_limit=coupon.usage_limit,
-        used_count=coupon.used_count or 0,
-        valid_from=coupon.valid_from.isoformat() if coupon.valid_from else None,
-        valid_until=coupon.valid_until.isoformat() if coupon.valid_until else None,
-        is_active=coupon.is_active,
-        created_at=coupon.created_at.isoformat() if coupon.created_at else None,
-        updated_at=coupon.updated_at.isoformat() if coupon.updated_at else None,
-    )
-
-
-@router.delete("/api/seller/coupons/{coupon_id}")
-def delete_seller_coupon(
-    coupon_id: int,
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Delete a coupon or safely deactivate if previously used."""
-    coupon = (
-        db.query(SellerCoupon)
-        .filter(SellerCoupon.id == coupon_id, SellerCoupon.seller_id == seller.seller_id)
-        .first()
-    )
-    if not coupon:
-        raise HTTPException(status_code=404, detail="Coupon not found")
-
-    code_snap = coupon.code
-    if (coupon.used_count or 0) > 0:
-        coupon.is_active = False
-        msg = f"Coupon '{code_snap}' has redemption history and has been deactivated."
-    else:
-        db.delete(coupon)
-        msg = f"Coupon '{code_snap}' deleted successfully."
-
-    db.commit()
-    return {"message": msg, "id": coupon_id}
-
-
-@router.patch("/api/seller/coupons/{coupon_id}/toggle")
-def toggle_seller_coupon_active(
-    coupon_id: int,
-    seller: SellerContext = Depends(get_current_approved_seller),
-    db: Session = Depends(get_db),
-):
-    """Quick toggle active / inactive status of a coupon."""
-    coupon = (
-        db.query(SellerCoupon)
-        .filter(SellerCoupon.id == coupon_id, SellerCoupon.seller_id == seller.seller_id)
-        .first()
-    )
-    if not coupon:
-        raise HTTPException(status_code=404, detail="Coupon not found")
-
-    coupon.is_active = not coupon.is_active
-
-    db.commit()
-    return {"id": coupon.id, "code": coupon.code, "is_active": coupon.is_active}
-
-
-# ==========================================
 # PHASE 4: SELLER AUDIT & ACTIVITY HISTORY
 # ==========================================
 
@@ -5460,7 +5465,11 @@ def get_seller_audit_logs(
     page = max(int(page), 1)
 
     query = (
-        db.query(SellerAuditLog, User.name.label("actor_name"))
+        db.query(
+            SellerAuditLog,
+            User.name.label("actor_name"),
+            User.role.label("actor_role"),
+        )
         .outerjoin(User, SellerAuditLog.actor_id == User.id)
         .filter(SellerAuditLog.seller_id == seller.seller_id)
         .filter(
@@ -5482,12 +5491,16 @@ def get_seller_audit_logs(
             cat_variants.append(f"{cat_clean}S")
         if cat_clean == "RETURN":
             cat_variants.extend(["RETURNS", "RETURNS_REFUNDS", "RETURN_REQUEST"])
-        elif cat_clean in ("SETTINGS", "PROFILE", "SHOP_PROFILE"):
-            cat_variants.extend(["SETTINGS", "SETTING", "PROFILE", "SHOP_PROFILE"])
+        elif cat_clean in ("SETTINGS", "PROFILE", "SHOP_PROFILE", "SECURITY"):
+            cat_variants.extend(["SETTINGS", "SETTING", "PROFILE", "SHOP_PROFILE", "SECURITY"])
         elif cat_clean in ("INQUIRY", "INQUIRIES"):
             cat_variants.extend(["INQUIRY", "INQUIRIES", "SUPPORT"])
         elif cat_clean in ("REVIEW", "REVIEWS"):
             cat_variants.extend(["REVIEW", "REVIEWS", "CUSTOMER_REVIEW"])
+        elif cat_clean in ("OFFER", "OFFERS", "DEAL", "DEALS"):
+            cat_variants.extend(["OFFER", "OFFERS", "DEAL", "DEALS"])
+        elif cat_clean in ("NOTIFICATION", "NOTIFICATIONS"):
+            cat_variants.extend(["NOTIFICATION", "NOTIFICATIONS"])
         query = query.filter(func.upper(SellerAuditLog.category).in_(cat_variants))
     if isinstance(action, str) and action.strip().upper() not in ("ALL", ""):
         query = query.filter(func.upper(SellerAuditLog.action) == action.strip().upper())
@@ -5519,6 +5532,7 @@ def get_seller_audit_logs(
             seller_id=log.seller_id,
             actor_id=log.actor_id,
             actor_name=actor_name or "System",
+            actor_role=actor_role or ("ADMIN" if log.actor_id != log.seller_id else "SELLER"),
             category=log.category,
             action=log.action,
             entity_type=log.entity_type,
@@ -5531,7 +5545,7 @@ def get_seller_audit_logs(
             ip_address=log.ip_address,
             created_at=log.created_at.isoformat() if log.created_at else None,
         )
-        for log, actor_name in rows
+        for log, actor_name, actor_role in rows
     ]
 
     return SellerAuditLogListResponse(
@@ -5546,3 +5560,578 @@ def get_seller_audit_logs(
         total_records=total,
         has_prev=has_previous,
     )
+
+
+# =============================================================================
+# Phase 3: Seller Offers & Promotional Pricing Endpoints
+# =============================================================================
+
+from app.services.offer_service import (
+    format_offer_response,
+    validate_offer_parameters,
+    evaluate_offer_status,
+    get_current_utc_time,
+    ensure_utc,
+)
+from app.schemas.seller_offer import (
+    SellerOfferCreate,
+    SellerOfferUpdate,
+    SellerOfferResponse,
+    SellerOfferListResponse,
+)
+
+
+@router.post("/api/seller/offers", response_model=SellerOfferResponse, status_code=status.HTTP_201_CREATED)
+def create_seller_offer(
+    payload: SellerOfferCreate,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Create a new promotional offer for an individual product or specific variant.
+    
+    If submitted for publishing (publish=True or submit_for_approval=True), validates parameters
+    and automatically publishes:
+    - ACTIVE if start_date <= now
+    - SCHEDULED if start_date > now
+    No Admin approval required!
+    """
+    product, variant, base_price = validate_offer_parameters(
+        db=db,
+        seller_id=seller.seller_id,
+        product_id=payload.product_id,
+        variant_id=payload.variant_id,
+        offer_price=payload.offer_price,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+    )
+
+    should_publish = bool(payload.publish or payload.submit_for_approval)
+    now = get_current_utc_time()
+    start_dt = ensure_utc(payload.start_date)
+
+    if should_publish:
+        initial_status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+    else:
+        initial_status = "DRAFT"
+
+    offer = SellerOffer(
+        seller_id=seller.seller_id,
+        product_id=payload.product_id,
+        variant_id=payload.variant_id,
+        title=payload.title.strip() if payload.title else None,
+        discount_type=payload.discount_type,
+        discount_value=payload.discount_value,
+        offer_price=payload.offer_price,
+        original_price=base_price,
+        start_date=ensure_utc(payload.start_date),
+        end_date=ensure_utc(payload.end_date),
+        status=initial_status,
+    )
+
+    db.add(offer)
+    db.flush()
+
+    if initial_status == "ACTIVE":
+        search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="CREATE_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        new_values={
+            "offer_id": offer.id,
+            "title": offer.title,
+            "product_id": offer.product_id,
+            "product_name": product.name if product else None,
+            "variant_id": offer.variant_id,
+            "variant_title": variant.title if variant else None,
+            "original_price": float(base_price),
+            "offer_price": float(offer.offer_price),
+            "discount_type": offer.discount_type,
+            "discount_value": float(offer.discount_value) if offer.discount_value is not None else None,
+            "start_date": offer.start_date.isoformat() if offer.start_date else None,
+            "end_date": offer.end_date.isoformat() if offer.end_date else None,
+            "status": offer.status,
+            "description": f"Created {offer.status.lower()} deal '{offer.title or f'Offer #{offer.id}'}' for {product.name}" + (f" ({variant.title})" if variant else "") + f" at ₹{float(offer.offer_price):.2f} (original: ₹{float(base_price):.2f})",
+        },
+        reason=f"Created {offer.status.lower()} deal for product #{offer.product_id}",
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+@router.get("/api/seller/offers", response_model=SellerOfferListResponse)
+def list_seller_offers(
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status: DRAFT, PENDING, APPROVED, ACTIVE, PAUSED, REJECTED, EXPIRED, ALL"),
+    product_id: Optional[int] = Query(None, description="Filter by product ID"),
+    search: Optional[str] = Query(None, description="Search by title or product name"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Retrieve all promotional offers managed by the authenticated seller."""
+    now = get_current_utc_time()
+    query = db.query(SellerOffer).join(Product, Product.id == SellerOffer.product_id).filter(
+        SellerOffer.seller_id == seller.seller_id
+    )
+
+    if product_id is not None:
+        query = query.filter(SellerOffer.product_id == product_id)
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                SellerOffer.title.ilike(term),
+                Product.name.ilike(term),
+            )
+        )
+
+    # Fetch all matching offers to evaluate dynamic status
+    all_offers = query.order_by(desc(SellerOffer.created_at), desc(SellerOffer.id)).all()
+
+    # Apply request-time status evaluation
+    evaluated_offers = []
+    for off in all_offers:
+        dyn_status = evaluate_offer_status(off, now, auto_commit=True, db=db)
+        if status_filter and status_filter.upper() != "ALL":
+            if dyn_status != status_filter.upper():
+                continue
+        evaluated_offers.append(off)
+
+    total = len(evaluated_offers)
+    paged_offers = evaluated_offers[offset : offset + limit]
+
+    return SellerOfferListResponse(
+        total=total,
+        items=[format_offer_response(off, now) for off in paged_offers],
+    )
+
+
+@router.get("/api/seller/offers/{offer_id}", response_model=SellerOfferResponse)
+def get_seller_offer_detail(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Retrieve detailed metadata for an individual seller offer."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    now = get_current_utc_time()
+    evaluate_offer_status(offer, now, auto_commit=True, db=db)
+    return format_offer_response(offer, now)
+
+
+@router.put("/api/seller/offers/{offer_id}", response_model=SellerOfferResponse)
+def update_seller_offer(
+    offer_id: int,
+    payload: SellerOfferUpdate,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Update an offer. Material changes to approved/active offers reset status to PENDING."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An ended offer cannot be modified.",
+        )
+
+    prev_status = offer.status
+    now = get_current_utc_time()
+
+    # Determine proposed values
+    proposed_price = payload.offer_price if payload.offer_price is not None else Decimal(str(offer.offer_price))
+    proposed_start = payload.start_date if payload.start_date is not None else offer.start_date
+    proposed_end = payload.end_date if payload.end_date is not None else offer.end_date
+
+    # Validate parameters
+    product, variant, base_price = validate_offer_parameters(
+        db=db,
+        seller_id=seller.seller_id,
+        product_id=offer.product_id,
+        variant_id=offer.variant_id,
+        offer_price=proposed_price,
+        start_date=proposed_start,
+        end_date=proposed_end,
+        exclude_offer_id=offer.id,
+    )
+
+    is_material_change = bool(
+        (payload.offer_price is not None and payload.offer_price != offer.offer_price) or
+        (payload.start_date is not None and ensure_utc(payload.start_date) != ensure_utc(offer.start_date)) or
+        (payload.end_date is not None and ensure_utc(payload.end_date) != ensure_utc(offer.end_date))
+    )
+
+    prev_snapshot = {
+        "title": offer.title,
+        "offer_price": float(offer.offer_price),
+        "discount_type": offer.discount_type,
+        "discount_value": float(offer.discount_value) if offer.discount_value is not None else None,
+        "start_date": offer.start_date.isoformat() if offer.start_date else None,
+        "end_date": offer.end_date.isoformat() if offer.end_date else None,
+        "status": prev_status,
+    }
+
+    if payload.title is not None:
+        offer.title = payload.title.strip() if payload.title.strip() else None
+    if payload.discount_type is not None:
+        offer.discount_type = payload.discount_type
+    if payload.discount_value is not None:
+        offer.discount_value = payload.discount_value
+    if payload.offer_price is not None:
+        offer.offer_price = payload.offer_price
+    if payload.start_date is not None:
+        offer.start_date = ensure_utc(payload.start_date)
+    if payload.end_date is not None:
+        offer.end_date = ensure_utc(payload.end_date)
+
+    offer.original_price = base_price
+
+    should_publish = bool(payload.publish or payload.submit_for_approval)
+    start_dt = ensure_utc(offer.start_date)
+
+    # Lifecycle status transition
+    if prev_status in ("APPROVED", "ACTIVE", "SCHEDULED"):
+        # Validated updates to an active/scheduled offer stay published without Admin approval
+        offer.status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+        search_sync.enqueue_product_sync(db, offer.product_id)
+    elif should_publish:
+        offer.status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+        offer.rejection_reason = None
+        offer.admin_action_reason = None
+        offer.reviewed_by = None
+        offer.reviewed_at = None
+        search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="UPDATE_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        previous_values=prev_snapshot,
+        new_values={
+            "title": offer.title,
+            "offer_price": float(offer.offer_price),
+            "discount_type": offer.discount_type,
+            "discount_value": float(offer.discount_value) if offer.discount_value is not None else None,
+            "start_date": offer.start_date.isoformat() if offer.start_date else None,
+            "end_date": offer.end_date.isoformat() if offer.end_date else None,
+            "status": offer.status,
+        },
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/seller/offers/{offer_id}/publish", response_model=SellerOfferResponse)
+@router.post("/api/seller/offers/{offer_id}/submit", response_model=SellerOfferResponse)
+def publish_seller_offer(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Publish a draft or rejected offer directly without Admin approval."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An ended offer cannot be republished.",
+        )
+
+    now = get_current_utc_time()
+    start_dt = ensure_utc(offer.start_date)
+    end_dt = ensure_utc(offer.end_date)
+
+    if end_dt <= now:
+        offer.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot publish an offer whose validity period has already expired.",
+        )
+
+    # Re-validate
+    product, variant, base_price = validate_offer_parameters(
+        db=db,
+        seller_id=seller.seller_id,
+        product_id=offer.product_id,
+        variant_id=offer.variant_id,
+        offer_price=Decimal(str(offer.offer_price)),
+        start_date=offer.start_date,
+        end_date=offer.end_date,
+        exclude_offer_id=offer.id,
+    )
+
+    offer.original_price = base_price
+    offer.status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+    offer.rejection_reason = None
+    offer.admin_action_reason = None
+    offer.reviewed_by = None
+    offer.reviewed_at = None
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="PUBLISH_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        new_values={"status": offer.status},
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+submit_seller_offer_for_approval = publish_seller_offer
+
+
+@router.post("/api/seller/offers/{offer_id}/pause", response_model=SellerOfferResponse)
+def pause_seller_offer(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Pause an approved or active offer temporarily."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="An ended offer cannot be paused.",
+        )
+
+    now = get_current_utc_time()
+    dyn_status = evaluate_offer_status(offer, now)
+
+    if dyn_status not in ("APPROVED", "ACTIVE", "SCHEDULED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only ACTIVE or SCHEDULED offers can be paused (current status: {dyn_status}).",
+        )
+
+    offer.status = "PAUSED"
+    offer.paused_by_admin = False
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="PAUSE_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        previous_values={"status": "ACTIVE"},
+        new_values={"status": "PAUSED"},
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/seller/offers/{offer_id}/resume", response_model=SellerOfferResponse)
+def resume_seller_offer(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Resume a previously paused offer."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This offer was terminated by an administrator and can never be resumed.",
+        )
+
+    if offer.status != "PAUSED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only PAUSED offers can be resumed (current status: {offer.status}).",
+        )
+
+    if getattr(offer, "paused_by_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This offer was paused by an administrator (Reason: {offer.admin_action_reason or 'Administrative hold'}). It cannot be resumed by the merchant.",
+        )
+
+    now = get_current_utc_time()
+    if now > ensure_utc(offer.end_date):
+        offer.status = "EXPIRED"
+        db.commit()
+        db.refresh(offer)
+        search_sync.enqueue_product_sync(db, offer.product_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot resume offer because its validity period has already expired.",
+        )
+
+    start_dt = ensure_utc(offer.start_date)
+    offer.status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+    offer.paused_by_admin = False
+    offer.admin_action_reason = None
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="RESUME_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        previous_values={"status": "PAUSED"},
+        new_values={"status": offer.status},
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/seller/offers/{offer_id}/end", response_model=SellerOfferResponse)
+def end_seller_offer(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Permanently end an active, scheduled, or paused offer (Seller-initiated)."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Offer has already been ended.",
+        )
+
+    now = get_current_utc_time()
+    prev_status = offer.status
+    offer.status = "ENDED"
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="END_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer.id,
+        entity_name=offer.title or f"Offer #{offer.id}",
+        previous_values={"status": prev_status},
+        new_values={"status": "ENDED"},
+    )
+
+    db.commit()
+    db.refresh(offer)
+
+    return format_offer_response(offer, now)
+
+
+@router.delete("/api/seller/offers/{offer_id}", response_model=MessageResponse)
+def delete_seller_offer(
+    offer_id: int,
+    seller: SellerContext = Depends(get_current_approved_seller),
+    db: Session = Depends(get_db),
+):
+    """Delete a draft or rejected offer."""
+    offer = db.query(SellerOffer).filter(
+        SellerOffer.id == offer_id,
+        SellerOffer.seller_id == seller.seller_id,
+    ).first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found or not owned by your merchant account.")
+
+    if offer.status not in ("DRAFT", "REJECTED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Cannot delete an offer in '{offer.status}' status. Only DRAFT or REJECTED offers can be removed.",
+        )
+
+    del_prev = {
+        "title": offer.title,
+        "offer_price": float(offer.offer_price),
+        "status": offer.status,
+    }
+    db.delete(offer)
+
+    log_seller_activity(
+        db=db,
+        seller_id=seller.seller_id,
+        actor_id=seller.user.id,
+        category="OFFER",
+        action="DELETE_OFFER",
+        entity_type="SellerOffer",
+        entity_id=offer_id,
+        entity_name=offer.title or f"Offer #{offer_id}",
+        previous_values=del_prev,
+    )
+
+    db.commit()
+
+    return MessageResponse(message=f"Offer #{offer_id} successfully deleted.")

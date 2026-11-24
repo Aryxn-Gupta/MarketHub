@@ -6,6 +6,7 @@ from app.models.cart import Cart, CartItem
 from app.models.product import Product, ProductVariant
 from app.models.user import SellerApplication
 from app.schemas.cart import CartItemDetail, CartResponse
+from app.services.offer_service import get_effective_pricing
 
 
 def get_or_create_cart(user_id: int, db: Session) -> Cart:
@@ -31,9 +32,9 @@ def build_cart_response(cart: Cart, db: Session) -> CartResponse:
         if item.variant_id:
             var = db.query(ProductVariant).filter(ProductVariant.id == item.variant_id).first()
 
-        unit_price = Decimal(str(var.price)) if var else Decimal(str(prod.price))
+        base_price, unit_price, active_offer, discount_pct = get_effective_pricing(db, prod, var)
         max_stock = var.stock_quantity if var else prod.stock_quantity
-        is_available = (max_stock > 0) and bool(prod.is_active)
+        is_available = (max_stock > 0) and bool(prod.is_active) and (var is None or bool(var.is_active))
 
         s_app = db.query(SellerApplication).filter(SellerApplication.user_id == prod.seller_id).first()
         store_name = s_app.shop_name if s_app and s_app.shop_name else "Merchant Storefront"

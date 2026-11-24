@@ -5,7 +5,7 @@
 4. Product Demand Insights (wishlists, carts, inquiries, reviews, composite scoring, flags)
 5. Shipping Performance Analytics (dispatch latency, transit duration, success rate, carrier metrics)
 6. Customer Insights (repeat rates, customer cohorts, seller-isolated spend)
-7. Discount Management & Checkout Integration (coupons CRUD, multi-vendor isolation, discount caps)
+7. Checkout Integration (multi-vendor isolation, summary calculation)
 8. Sales Reports & Streaming CSV Exports (orders, inventory, sales CSVs)
 9. Seller Audit History (activity logging, category filtering, immutable records)
 """
@@ -29,13 +29,8 @@ from app.models.order import Order, OrderItem
 from app.models.wishlist import Wishlist, WishlistItem
 from app.models.cart import Cart, CartItem
 from app.models.support import SupportQuery
-from app.models.seller import SellerNotification, SellerCoupon, SellerAuditLog
-from app.schemas.base import DirectBuyItem
-from app.schemas.seller import (
-    SellerCouponCreate,
-    SellerCouponUpdate,
-    ApplyCouponRequest,
-)
+from app.models.seller import SellerNotification, SellerAuditLog
+from app.schemas.base import DirectBuyItem, CheckoutSummaryRequest
 from app.api.routes.seller import (
     SellerContext,
     get_seller_notifications,
@@ -46,12 +41,9 @@ from app.api.routes.seller import (
     get_product_demand_insights,
     get_shipping_performance_analytics,
     get_seller_customer_insights,
-    create_seller_coupon,
-    list_seller_coupons,
-    toggle_seller_coupon_active,
     get_seller_audit_logs,
 )
-from app.api.routes.checkout import validate_and_apply_coupon
+from app.api.routes.checkout import get_checkout_summary
 from app.services.seller_service import create_seller_notification, log_seller_activity
 
 
@@ -553,64 +545,36 @@ def test_customer_insights(db, setup_test_data):
 
 
 # ==========================================
-# 7. DISCOUNT COUPON MANAGEMENT & CHECKOUT TESTS
+# 7. CHECKOUT TOTALS & MULTI-VENDOR ISOLATION TESTS
 # ==========================================
 
-def test_seller_coupon_crud_and_checkout_isolation(db, setup_test_data):
-    """Test coupon creation, listing, toggle, and isolated checkout application."""
-    ctx_alpha = setup_test_data["ctx_alpha"]
+def test_checkout_summary_and_multi_vendor_isolation(db, setup_test_data):
+    """Test standard checkout summary calculation and multi-vendor seller grouping without coupons."""
     buyer_1 = setup_test_data["buyer_1"]
     prod_a = setup_test_data["prod_a"]
     prod_c = setup_test_data["prod_c"]
 
-    # 1. Create a 20% discount coupon for Seller Alpha (min order 1000, cap 500)
-    coupon_payload = SellerCouponCreate(
-        code="ALPHA20",
-        description="20% off all Alpha Electronics",
-        discount_type="PERCENTAGE",
-        discount_value=20.0,
-        min_order_value=1000.0,
-        max_discount_amount=500.0,
-        usage_limit=50,
-        valid_until=datetime.utcnow() + timedelta(days=30),
-        is_active=True,
-    )
-    coupon = create_seller_coupon(payload=coupon_payload, seller=ctx_alpha, db=db)
-    assert coupon.code == "ALPHA20"
-
-    # 2. List coupons for Seller Alpha
-    coupons = list_seller_coupons(seller=ctx_alpha, db=db)
-    assert len(coupons) >= 1
-
-    # 3. Toggle Coupon Active State
-    toggled = toggle_seller_coupon_active(coupon_id=coupon.id, seller=ctx_alpha, db=db)
-    assert toggled["is_active"] is False
-
-    # Toggle back to active
-    toggled2 = toggle_seller_coupon_active(coupon_id=coupon.id, seller=ctx_alpha, db=db)
-    assert toggled2["is_active"] is True
-
-    # 4. Checkout Apply Coupon Validation:
-    # Scenario A: Cart with Alpha's Product (price 5000). 20% of 5000 is 1000, but capped at 500!
-    apply_payload_valid = ApplyCouponRequest(
-        code="ALPHA20",
+    # Direct Buy for Alpha's Product (price 5000, qty 1)
+    req_alpha = CheckoutSummaryRequest(
         direct_buy_item=DirectBuyItem(product_id=prod_a.id, quantity=1),
     )
-    apply_res = validate_and_apply_coupon(payload=apply_payload_valid, current_user=buyer_1, db=db)
-    assert apply_res.valid is True
-    assert apply_res.discount_amount == 500.0  # Cap enforced!
-    assert apply_res.seller_id == ctx_alpha.seller_id
+    summary_alpha = get_checkout_summary(payload=req_alpha, current_user=buyer_1, db=db)
+    assert summary_alpha.subtotal == 5000.0
+    assert summary_alpha.discount_amount == 0.0
+    assert summary_alpha.total == 5000.0
+    assert len(summary_alpha.groups) == 1
+    assert summary_alpha.groups[0].seller_id == prod_a.seller_id
 
-    # Scenario B: Multi-vendor Isolation: Cart with Beta's Product only (prod_c).
-    # Coupon ALPHA20 must NOT apply to Beta's store!
-    apply_payload_other_seller = ApplyCouponRequest(
-        code="ALPHA20",
-        direct_buy_item=DirectBuyItem(product_id=prod_c.id, quantity=1),
+    # Direct Buy for Beta's Product (price 4000, qty 2)
+    req_beta = CheckoutSummaryRequest(
+        direct_buy_item=DirectBuyItem(product_id=prod_c.id, quantity=2),
     )
-    with pytest.raises(HTTPException) as exc_info:
-        validate_and_apply_coupon(payload=apply_payload_other_seller, current_user=buyer_1, db=db)
-    assert exc_info.value.status_code == 400
-    assert "not applicable" in exc_info.value.detail.lower()
+    summary_beta = get_checkout_summary(payload=req_beta, current_user=buyer_1, db=db)
+    assert summary_beta.subtotal == 8000.0
+    assert summary_beta.discount_amount == 0.0
+    assert summary_beta.total == 8000.0
+    assert len(summary_beta.groups) == 1
+    assert summary_beta.groups[0].seller_id == prod_c.seller_id
 
 
 # ==========================================
@@ -652,12 +616,12 @@ def test_seller_audit_logs(db, setup_test_data):
         db=db,
         seller_id=ctx_alpha.seller_id,
         actor_id=ctx_alpha.user.id,
-        category="DISCOUNT",
-        action="CREATE_COUPON",
-        entity_type="COUPON",
-        entity_id=1,
-        entity_name="ALPHA20",
-        new_values={"code": "ALPHA20", "discount_value": 20.0},
+        category="SETTINGS",
+        action="UPDATE_STORE",
+        entity_type="PROFILE",
+        entity_id=ctx_alpha.seller_id,
+        entity_name="Store Profile",
+        new_values={"shipping_enabled": True},
     )
     db.commit()
 
@@ -670,9 +634,8 @@ def test_seller_audit_logs(db, setup_test_data):
         seller=ctx_alpha,
         db=db,
     )
-    assert data.total >= 2
-    assert len(data.items) >= 2
-    assert all(item.category != "DISCOUNT" for item in data.items)
+    assert data.total >= 3
+    assert len(data.items) >= 3
 
     # Filter by category PRODUCT
     data_prod = get_seller_audit_logs(

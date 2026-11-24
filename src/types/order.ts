@@ -87,7 +87,6 @@ export interface CheckoutSellerGroup {
   group_subtotal: number
   group_shipping: number
   group_discount?: number
-  coupon_applied?: string | null
 }
 
 export interface CheckoutSummaryResponse {
@@ -98,9 +97,6 @@ export interface CheckoutSummaryResponse {
   discount_amount: number
   total: number
   cod_eligible_all: boolean
-  coupon_code?: string | null
-  coupon_seller_id?: number | null
-  coupon_discount?: number
 }
 
 export interface OrderCreatePayload {
@@ -111,7 +107,6 @@ export interface OrderCreatePayload {
   shipping_pincode?: string
   shipping_phone?: string
   customer_name?: string
-  coupon_code?: string
   payment_method?: 'COD' | 'PREPAID_PENDING' | string
   direct_buy_item?: DirectBuyItem | null
   customer_notes?: string

@@ -4,6 +4,7 @@ from pathlib import Path
 
 # Disable background workers and remote service init during test runs
 os.environ["ENABLE_EMBEDDED_SEARCH_WORKER"] = "false"
+os.environ["ENABLE_EMBEDDED_RANKING_WORKER"] = "false"
 os.environ["ENABLE_MEILISEARCH_AUTO_INIT"] = "false"
 os.environ["TESTING"] = "true"
 if "DATABASE_URL" not in os.environ or "markethub" in os.environ.get("DATABASE_URL", "").lower():

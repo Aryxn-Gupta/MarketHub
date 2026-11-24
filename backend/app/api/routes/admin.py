@@ -17,6 +17,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.requests import Request
 from starlette.responses import Response, FileResponse
 from sqlalchemy.orm import Session, aliased, joinedload, selectinload
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import func, cast, Date, or_, desc, and_, case, String
 import jwt
 
@@ -32,6 +33,7 @@ from app.core.dependencies import (
 )
 from app.services.product_service import (
     _sync_parent_stock_from_variants,
+    _sync_parent_price_from_variants,
     detect_image_type,
     cleanup_orphaned_product_image,
 )
@@ -52,6 +54,7 @@ from app.services.seller_service import (
     _return_payload,
     _serialize_return,
     _change_replacement_stock,
+    create_seller_notification,
 )
 from app.db.session import get_db
 from app.core.search import build_search_clause
@@ -1271,6 +1274,11 @@ def moderate_admin_product(
     )
 
     # Enqueue transactional outbox job before commit
+    # Re-sync parent if variants exist to maintain authoritative state
+    if _has_product_variants(db, prod.id):
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+
     search_sync.enqueue_product_sync(db, prod.id)
 
     db.commit()
@@ -3095,6 +3103,11 @@ def create_admin_product(
         prod.id, None, {"name": prod.name, "seller_id": seller_id, "stock": prod.stock_quantity},
         f"Admin created product '{prod.name}' assigned to seller #{seller_id}", request
     )
+    # Re-sync parent if variants exist to maintain authoritative state
+    if _has_product_variants(db, prod.id):
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+
     search_sync.enqueue_product_sync(db, prod.id)
     db.commit()
     db.refresh(prod)
@@ -3165,7 +3178,13 @@ def update_admin_product(
     if payload.image_url is not None:
         prod.image_url = payload.image_url
     if payload.images is not None:
-        prod.images = payload.images if isinstance(payload.images, list) else []
+        valid_imgs = [img.strip() for img in payload.images if img and img.strip()]
+        prod.images = valid_imgs
+        flag_modified(prod, "images")
+        if valid_imgs:
+            prod.image_url = valid_imgs[0]
+        elif payload.image_url is None:
+            prod.image_url = None
     if payload.is_active is not None:
         prod.is_active = payload.is_active
     if payload.moderation_status:
@@ -3208,6 +3227,11 @@ def update_admin_product(
         prod.id, prev_state, new_state,
         f"Admin updated product #{prod.id}", request
     )
+    # Re-sync parent if variants exist to maintain authoritative state
+    if _has_product_variants(db, prod.id):
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+
     search_sync.enqueue_product_sync(db, prod.id)
     db.commit()
     db.refresh(prod)
@@ -3337,6 +3361,11 @@ def adjust_admin_product_inventory(
         prod.id, {"stock_quantity": prev_stock}, {"stock_quantity": new_stock},
         payload.notes or f"Stock adjusted from {prev_stock} to {new_stock} ({payload.reason})", request
     )
+    # Re-sync parent if variants exist to maintain authoritative state
+    if _has_product_variants(db, prod.id):
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+
     search_sync.enqueue_product_sync(db, prod.id)
     db.commit()
 
@@ -3426,16 +3455,32 @@ def create_admin_product_variant(
     if dup_sku:
         raise HTTPException(status_code=400, detail=f"Variant SKU '{payload.sku}' already exists.")
 
+    prod = db.query(Product).filter(Product.id == product_id).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Product not found.")
+
+    var_attrs = dict(payload.attributes or {})
+    if payload.images is not None:
+        valid_imgs = [img.strip() for img in payload.images if img and img.strip()]
+        var_attrs["images"] = valid_imgs
+        if valid_imgs:
+            var_attrs["image_url"] = valid_imgs[0]
+        else:
+            var_attrs.pop("image_url", None)
+
     variant = ProductVariant(
         product_id=product_id,
         sku=payload.sku.strip(),
         title=payload.title.strip(),
-        attributes=payload.attributes,
+        attributes=var_attrs,
         price=payload.price,
         stock_quantity=payload.stock_quantity,
         is_active=payload.is_active,
     )
     db.add(variant)
+    _sync_parent_stock_from_variants(db, prod)
+    _sync_parent_price_from_variants(db, prod)
+    search_sync.enqueue_product_sync(db, prod.id)
     record_admin_audit(
         db, current_admin, "CREATE_VARIANT", "PRODUCT_VARIANT",
         variant.id, None, {"sku": variant.sku, "title": variant.title, "stock": variant.stock_quantity},
@@ -3462,14 +3507,30 @@ def update_admin_product_variant(
     prev = {"title": variant.title, "price": float(variant.price), "stock": variant.stock_quantity}
     if payload.title:
         variant.title = payload.title.strip()
+    updated_attrs = dict(variant.attributes or {})
     if payload.attributes is not None:
-        variant.attributes = payload.attributes
+        updated_attrs.update(payload.attributes)
+    if payload.images is not None:
+        valid_imgs = [img.strip() for img in payload.images if img and img.strip()]
+        updated_attrs["images"] = valid_imgs
+        if valid_imgs:
+            updated_attrs["image_url"] = valid_imgs[0]
+        else:
+            updated_attrs.pop("image_url", None)
+    variant.attributes = updated_attrs
+    flag_modified(variant, "attributes")
     if payload.price is not None:
         variant.price = payload.price
     if payload.stock_quantity is not None:
         variant.stock_quantity = payload.stock_quantity
     if payload.is_active is not None:
         variant.is_active = payload.is_active
+
+    prod = db.query(Product).filter(Product.id == variant.product_id).first()
+    if prod:
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+        search_sync.enqueue_product_sync(db, prod.id)
 
     record_admin_audit(
         db, current_admin, "UPDATE_VARIANT", "PRODUCT_VARIANT",
@@ -3493,9 +3554,15 @@ def delete_admin_product_variant(
     if not variant:
         raise HTTPException(status_code=404, detail="Variant not found.")
 
+    prod = db.query(Product).filter(Product.id == variant.product_id).first()
+
     ordered = db.query(OrderItem.id).filter(OrderItem.variant_id == variant_id).first() is not None
     if ordered:
         variant.is_active = False
+        if prod:
+            _sync_parent_stock_from_variants(db, prod)
+            _sync_parent_price_from_variants(db, prod)
+            search_sync.enqueue_product_sync(db, prod.id)
         record_admin_audit(
             db, current_admin, "DEACTIVATE_VARIANT", "PRODUCT_VARIANT",
             variant_id, {"is_active": True}, {"is_active": False},
@@ -3510,6 +3577,10 @@ def delete_admin_product_variant(
         f"Admin deleted variant #{variant.id}", request
     )
     db.delete(variant)
+    if prod:
+        _sync_parent_stock_from_variants(db, prod)
+        _sync_parent_price_from_variants(db, prod)
+        search_sync.enqueue_product_sync(db, prod.id)
     db.commit()
     return {"message": "Variant deleted successfully", "variant_id": variant_id}
 
@@ -4319,4 +4390,437 @@ def retry_seller_application_notification(
             "notification_sent_at": application.notification_sent_at.isoformat() if application.notification_sent_at else None,
             "notification_error": application.notification_error,
         }
+
+
+# =============================================================================
+# Phase 3: Admin Promotional Offers Review Endpoints
+# =============================================================================
+
+from app.services.offer_service import (
+    format_offer_response,
+    evaluate_offer_status,
+    get_current_utc_time,
+    ensure_utc,
+)
+from app.schemas.seller_offer import (
+    AdminOfferReviewRequest,
+    SellerOfferResponse,
+    SellerOfferListResponse,
+)
+
+
+@router.get("/api/admin/offers", response_model=SellerOfferListResponse)
+def list_admin_offers(
+    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status: ALL, ACTIVE, SCHEDULED, PAUSED, ENDED, EXPIRED, DRAFT, PENDING, REJECTED"),
+    seller_id: Optional[int] = Query(None, description="Filter by seller ID"),
+    search: Optional[str] = Query(None, description="Search by title, product name, or seller shop name"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin reviews promotional offers across the marketplace with status and merchant filters."""
+    now = get_current_utc_time()
+    query = (
+        db.query(SellerOffer)
+        .join(Product, Product.id == SellerOffer.product_id)
+        .join(User, User.id == SellerOffer.seller_id)
+        .outerjoin(SellerApplication, SellerApplication.user_id == SellerOffer.seller_id)
+    )
+
+    if seller_id is not None:
+        query = query.filter(SellerOffer.seller_id == seller_id)
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                SellerOffer.title.ilike(term),
+                Product.name.ilike(term),
+                User.name.ilike(term),
+                SellerApplication.shop_name.ilike(term),
+            )
+        )
+
+    all_offers = query.order_by(desc(SellerOffer.created_at), desc(SellerOffer.id)).all()
+
+    evaluated_offers = []
+    for off in all_offers:
+        dyn_status = evaluate_offer_status(off, now, auto_commit=True, db=db)
+        if status_filter and status_filter.strip() and status_filter.upper() != "ALL":
+            if dyn_status != status_filter.upper():
+                continue
+        evaluated_offers.append(off)
+
+    total = len(evaluated_offers)
+    paged_offers = evaluated_offers[offset : offset + limit]
+
+    return SellerOfferListResponse(
+        total=total,
+        items=[format_offer_response(off, now) for off in paged_offers],
+    )
+
+
+@router.get("/api/admin/offers/{offer_id}", response_model=SellerOfferResponse)
+def get_admin_offer_detail(
+    offer_id: int,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Retrieve comprehensive metadata and price comparisons for an individual offer under review."""
+    offer = db.query(SellerOffer).filter(SellerOffer.id == offer_id).first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found.")
+
+    now = get_current_utc_time()
+    evaluate_offer_status(offer, now, auto_commit=True, db=db)
+
+    # Fetch audit logs for this offer
+    logs = (
+        db.query(AdminAuditLog)
+        .filter(
+            AdminAuditLog.entity_type == "SELLER_OFFER",
+            AdminAuditLog.entity_id == str(offer.id),
+        )
+        .order_by(desc(AdminAuditLog.created_at), desc(AdminAuditLog.id))
+        .all()
+    )
+    formatted_logs = [
+        {
+            "id": l.id,
+            "admin_id": l.admin_user_id,
+            "admin_name": l.admin_name,
+            "action": l.action,
+            "reason": l.reason,
+            "changes": {"previous": l.previous_value, "new": l.new_value},
+            "request_ip": l.request_ip,
+            "created_at": l.created_at,
+        }
+        for l in logs
+    ]
+
+    return format_offer_response(offer, now, audit_logs=formatted_logs)
+
+
+@router.post("/api/admin/offers/{offer_id}/review", response_model=SellerOfferResponse)
+def review_admin_offer(
+    offer_id: int,
+    payload: AdminOfferReviewRequest,
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin approves or rejects a pending seller promotional offer.
+    
+    Strict Safety Invariants:
+    - Admin CANNOT alter the seller's offer price.
+    - Admin CANNOT create offers on behalf of sellers.
+    - Admin CANNOT override product or variant base prices.
+    - Rejection requires an explicit, non-empty explanation.
+    """
+    offer = db.query(SellerOffer).filter(SellerOffer.id == offer_id).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found.")
+
+    if offer.status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only offers in PENDING status can be reviewed (current status: {offer.status}).",
+        )
+
+    now = get_current_utc_time()
+    prev_status = offer.status
+
+    if payload.action == "APPROVE":
+        offer.status = "APPROVED"
+        offer.rejection_reason = None
+        offer.admin_action_reason = None
+        offer.reviewed_by = current_admin.id
+        offer.reviewed_at = now
+
+        db.commit()
+        db.refresh(offer)
+
+        # Trigger search index sync immediately
+        search_sync.enqueue_product_sync(db, offer.product_id)
+
+        record_admin_audit(
+            db,
+            current_admin,
+            "APPROVE_SELLER_OFFER",
+            "SELLER_OFFER",
+            offer.id,
+            {"status": prev_status},
+            {"status": "APPROVED", "offer_price": float(offer.offer_price)},
+            f"Admin {current_admin.name} approved offer #{offer.id} for product #{offer.product_id}",
+            request,
+        )
+
+        create_seller_notification(
+            db=db,
+            seller_id=offer.seller_id,
+            category="SYSTEM",
+            title=f"Deal Approved: {offer.title or (offer.product.name if offer.product else f'Product #{offer.product_id}')}",
+            message=f"Administrator {current_admin.name} approved your promotional offer.",
+            link="offers",
+        )
+        db.commit()
+
+    elif payload.action == "REJECT":
+        reason = (payload.rejection_reason or "").strip()
+        if not reason or len(reason) < 3:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A valid explanation reason is mandatory when rejecting a seller offer.",
+            )
+
+        offer.status = "REJECTED"
+        offer.rejection_reason = reason
+        offer.admin_action_reason = None
+        offer.reviewed_by = current_admin.id
+        offer.reviewed_at = now
+
+        db.commit()
+        db.refresh(offer)
+
+        record_admin_audit(
+            db,
+            current_admin,
+            "REJECT_SELLER_OFFER",
+            "SELLER_OFFER",
+            offer.id,
+            {"status": prev_status},
+            {"status": "REJECTED", "rejection_reason": reason},
+            f"Admin {current_admin.name} rejected offer #{offer.id}: {reason}",
+            request,
+        )
+
+        create_seller_notification(
+            db=db,
+            seller_id=offer.seller_id,
+            category="SYSTEM",
+            title=f"Deal Rejected: {offer.title or (offer.product.name if offer.product else f'Product #{offer.product_id}')}",
+            message=f"Administrator {current_admin.name} rejected your promotional offer. Reason: {reason}",
+            link="offers",
+        )
+        db.commit()
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/admin/offers/{offer_id}/pause", response_model=SellerOfferResponse)
+def pause_admin_offer(
+    offer_id: int,
+    payload: AdminOfferActionRequest,
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin temporarily pauses an active or approved seller deal.
+
+    Safety Invariants:
+    - Requires a mandatory explanation reason.
+    - Promotional pricing is immediately suspended.
+    - Synchronizes Meilisearch outbox to remove promotional prices.
+    - Emits immutable AdminAuditLog and notifies the merchant.
+    """
+    offer = db.query(SellerOffer).filter(SellerOffer.id == offer_id).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found.")
+
+    now = get_current_utc_time()
+    current_status = evaluate_offer_status(offer, now)
+
+    if current_status not in ("APPROVED", "ACTIVE", "SCHEDULED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only ACTIVE, SCHEDULED, or APPROVED offers can be paused by an administrator (current status: {current_status}).",
+        )
+
+    reason = (payload.reason or "").strip()
+    if not reason or len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A mandatory reason of at least 3 characters is required to pause a deal.",
+        )
+
+    prev_status = offer.status
+    offer.status = "PAUSED"
+    offer.paused_by_admin = True
+    offer.admin_action_reason = reason
+
+    db.commit()
+    db.refresh(offer)
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    record_admin_audit(
+        db,
+        current_admin,
+        "PAUSE_SELLER_DEAL",
+        "SELLER_OFFER",
+        offer.id,
+        {"status": prev_status},
+        {"status": "PAUSED", "paused_by_admin": True, "admin_action_reason": reason},
+        f"Admin {current_admin.name} paused deal #{offer.id}: {reason}",
+        request,
+    )
+
+    prod_name = offer.product.name if offer.product else f"Product #{offer.product_id}"
+    create_seller_notification(
+        db=db,
+        seller_id=offer.seller_id,
+        category="SYSTEM",
+        title=f"Deal Paused: {offer.title or prod_name}",
+        message=f"Administrator {current_admin.name} temporarily paused your promotional deal. Reason: {reason}",
+        link="offers",
+    )
+    db.commit()
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/admin/offers/{offer_id}/resume", response_model=SellerOfferResponse)
+def resume_admin_offer(
+    offer_id: int,
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin resumes a previously paused deal."""
+    offer = db.query(SellerOffer).filter(SellerOffer.id == offer_id).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found.")
+
+    if offer.status != "PAUSED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only PAUSED offers can be resumed (current status: {offer.status}).",
+        )
+
+    now = get_current_utc_time()
+    if now > ensure_utc(offer.end_date):
+        offer.status = "EXPIRED"
+        db.commit()
+        db.refresh(offer)
+        search_sync.enqueue_product_sync(db, offer.product_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot resume offer because its validity period has already expired.",
+        )
+
+    prev_status = offer.status
+    start_dt = ensure_utc(offer.start_date)
+    offer.status = "ACTIVE" if now >= start_dt else "SCHEDULED"
+    offer.paused_by_admin = False
+    offer.admin_action_reason = None
+
+    db.commit()
+    db.refresh(offer)
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    record_admin_audit(
+        db,
+        current_admin,
+        "RESUME_SELLER_DEAL",
+        "SELLER_OFFER",
+        offer.id,
+        {"status": prev_status, "paused_by_admin": True},
+        {"status": offer.status, "paused_by_admin": False},
+        f"Admin {current_admin.name} resumed deal #{offer.id}",
+        request,
+    )
+
+    prod_name = offer.product.name if offer.product else f"Product #{offer.product_id}"
+    create_seller_notification(
+        db=db,
+        seller_id=offer.seller_id,
+        category="SYSTEM",
+        title=f"Deal Resumed: {offer.title or prod_name}",
+        message=f"Administrator {current_admin.name} resumed your promotional deal.",
+        link="offers",
+    )
+    db.commit()
+
+    return format_offer_response(offer, now)
+
+
+@router.post("/api/admin/offers/{offer_id}/end", response_model=SellerOfferResponse)
+def end_admin_offer(
+    offer_id: int,
+    payload: AdminOfferActionRequest,
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin immediately and permanently terminates an active, approved, or paused seller deal.
+
+    Safety Invariants:
+    - Ended deals can NEVER become active again.
+    - Requires a mandatory explanation reason.
+    - Promotional pricing is immediately terminated.
+    - Synchronizes Meilisearch outbox to remove promotional prices.
+    - Emits immutable AdminAuditLog and notifies the merchant.
+    """
+    offer = db.query(SellerOffer).filter(SellerOffer.id == offer_id).with_for_update().first()
+    if not offer:
+        raise HTTPException(status_code=404, detail="Offer not found.")
+
+    if offer.status == "ENDED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This offer has already been terminated.",
+        )
+
+    if offer.status not in ("APPROVED", "ACTIVE", "PAUSED"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Only APPROVED, ACTIVE, or PAUSED offers can be terminated by an administrator (current status: {offer.status}).",
+        )
+
+    reason = (payload.reason or "").strip()
+    if not reason or len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A mandatory reason of at least 3 characters is required to terminate a deal.",
+        )
+
+    now = get_current_utc_time()
+    prev_status = offer.status
+    offer.status = "ENDED"
+    offer.ended_at = now
+    offer.ended_by = current_admin.id
+    offer.admin_action_reason = reason
+    offer.paused_by_admin = False
+
+    db.commit()
+    db.refresh(offer)
+
+    search_sync.enqueue_product_sync(db, offer.product_id)
+
+    record_admin_audit(
+        db,
+        current_admin,
+        "END_SELLER_DEAL",
+        "SELLER_OFFER",
+        offer.id,
+        {"status": prev_status},
+        {"status": "ENDED", "ended_at": now.isoformat(), "admin_action_reason": reason},
+        f"Admin {current_admin.name} terminated deal #{offer.id}: {reason}",
+        request,
+    )
+
+    prod_name = offer.product.name if offer.product else f"Product #{offer.product_id}"
+    create_seller_notification(
+        db=db,
+        seller_id=offer.seller_id,
+        category="SYSTEM",
+        title=f"Deal Terminated: {offer.title or prod_name}",
+        message=f"Administrator {current_admin.name} permanently terminated your promotional deal. Reason: {reason}",
+        link="offers",
+    )
+    db.commit()
+
+    return format_offer_response(offer, now)
 

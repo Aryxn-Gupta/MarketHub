@@ -1031,6 +1031,7 @@ function App() {
       onNavigateToSeller={() => navigate('/seller', currentUser)}
       onOpenSellerModal={() => navigate('/become-a-seller')}
       onNavigateWishlist={() => navigate('/wishlist')}
+      onNavigateDeals={() => navigate('/deals')}
       onSelectProduct={handleSelectProduct}
       onNavigateProduct={(productId) => navigate(`/products/${productId}`)}
       onSelectCategory={handleCategoryClick}
@@ -1093,6 +1094,7 @@ function App() {
         homepageSections={homepageSections}
         onSelectProduct={handleSelectProduct}
         onNavigateHome={handleNavigateHome}
+        onNavigateDeals={() => navigate('/deals')}
         onOpenAuthModal={openAuthModal}
         onClearSearch={handleClearSearch}
         onSearchSubmit={handleSearchSubmit}

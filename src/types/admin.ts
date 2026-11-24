@@ -291,8 +291,8 @@ export type AdminActiveTab =
   | 'queries'
   // Catalog Management
   | 'products'
+  | 'offers'
   | 'categories'
-  | 'homepage'
   | 'reviews'
   // Payments & Finance
   | 'refunds'
@@ -305,6 +305,11 @@ export type AdminActiveTab =
   | 'notifications'
   | 'audit-logs'
   | 'settings'
+
+export interface AdminOfferReviewPayload {
+  action: 'APPROVE' | 'REJECT'
+  rejection_reason?: string
+}
 
 // Inventory Adjustment Types
 export interface AdminInventoryAdjustmentItem {

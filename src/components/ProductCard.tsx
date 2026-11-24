@@ -45,11 +45,19 @@ export function ProductCard({
     setIsWishlisted(res.inWishlist)
   }
 
-  // Determine if product has active variants and calculate starting variant price
+  // Determine variant pricing configuration
   const activeVariants = (product.variants || []).filter((v) => v.is_active && Number(v.price) > 0)
-  const hasVariants = activeVariants.length > 0
-  const minVariantPrice = hasVariants
+  const isMultiVariant = Boolean(product.has_variants ?? (activeVariants.length > 1))
+  const minVariantPrice = typeof product.min_price === 'number'
+    ? product.min_price
+    : activeVariants.length > 0
     ? Math.min(...activeVariants.map((v) => Number(v.price)))
+    : null
+
+  const maxVariantPrice = typeof product.max_price === 'number'
+    ? product.max_price
+    : activeVariants.length > 0
+    ? Math.max(...activeVariants.map((v) => Number(v.price)))
     : null
 
   const basePrice =
@@ -278,7 +286,11 @@ export function ProductCard({
         <div className="product-footer">
           <div className="product-price-stack">
             <span className="product-price">
-              {hasVariants && minVariantPrice !== null ? `From ${formatPrice(minVariantPrice)}` : formatPrice(sellingPrice)}
+              {isMultiVariant && minVariantPrice !== null && maxVariantPrice !== null && minVariantPrice !== maxVariantPrice
+                ? `${formatPrice(minVariantPrice)} – ${formatPrice(maxVariantPrice)}`
+                : isMultiVariant && minVariantPrice !== null
+                ? `From ${formatPrice(minVariantPrice)}`
+                : formatPrice(sellingPrice)}
             </span>
             {hasGenuineDiscount && originalPrice && (
               <span className="product-original-price">{formatPrice(originalPrice)}</span>

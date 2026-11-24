@@ -18,6 +18,7 @@ from app.api.routes import (
     admin,
     stores,
     homepage,
+    deals,
     support,
     webhooks,
 )
@@ -39,6 +40,7 @@ api_router.include_router(seller.router, tags=["Seller"])
 api_router.include_router(admin.router, tags=["Admin"])
 api_router.include_router(stores.router, tags=["Stores"])
 api_router.include_router(homepage.router, tags=["Homepage"])
+api_router.include_router(deals.router, tags=["Deals"])
 api_router.include_router(support.router, tags=["Support"])
 api_router.include_router(webhooks.router, tags=["Webhooks"])
 

@@ -6,6 +6,7 @@ export type SellerActiveTab =
   | 'overview'
   | 'analytics'
   | 'products'
+  | 'offers'
   | 'inventory'
   | 'orders'
   | 'returns'
@@ -33,6 +34,118 @@ export interface SellerNavigateOptions {
 }
 
 export type SellerNavigateHandler = (tab: SellerActiveTab, options?: SellerNavigateOptions) => void
+
+export interface SellerOfferItem {
+  id: number
+  seller_id: number
+  product_id: number
+  product_name: string
+  product_sku?: string | null
+  product_category?: string | null
+  product_image_url?: string | null
+  available_stock?: number | null
+  variant_id?: number | null
+  variant_title?: string | null
+  variant_sku?: string | null
+  title?: string | null
+  discount_type: 'FIXED_PRICE' | 'PERCENTAGE'
+  discount_value?: number | null
+  offer_price: number
+  original_price: number
+  discount_percentage: number
+  start_date: string
+  end_date: string
+  status: 'DRAFT' | 'PENDING' | 'APPROVED' | 'ACTIVE' | 'SCHEDULED' | 'PAUSED' | 'REJECTED' | 'EXPIRED' | 'ENDED'
+  rejection_reason?: string | null
+  admin_action_reason?: string | null
+  paused_by_admin?: boolean
+  ended_at?: string | null
+  ended_by?: number | null
+  ended_by_name?: string | null
+  reviewed_by?: number | null
+  reviewed_at?: string | null
+  reviewer_name?: string | null
+  created_at: string
+  updated_at: string
+  seller_name?: string | null
+  seller_shop_name?: string | null
+  seller_email?: string | null
+  audit_logs?: Array<{
+    id: number
+    admin_id: number
+    admin_name: string
+    action: string
+    reason?: string | null
+    changes?: Record<string, unknown> | null
+    request_ip?: string | null
+    created_at: string
+  }> | null
+}
+
+export interface SellerOfferCreatePayload {
+  product_id: number
+  variant_id?: number | null
+  title?: string
+  discount_type?: string
+  discount_value?: number | null
+  offer_price: number
+  start_date: string
+  end_date: string
+  submit_for_approval?: boolean
+  publish?: boolean
+}
+
+export interface SellerOfferUpdatePayload {
+  title?: string
+  discount_type?: string
+  discount_value?: number | null
+  offer_price?: number
+  start_date?: string
+  end_date?: string
+  submit_for_approval?: boolean
+  publish?: boolean
+}
+
+export interface PublicDealItem {
+  id: number
+  offer_id: number
+  product_id: number
+  product_name: string
+  product_sku?: string | null
+  product_image_url?: string | null
+  category_id?: number | null
+  category_name?: string | null
+  variant_id?: number | null
+  variant_title?: string | null
+  title?: string | null
+  original_price: number
+  offer_price: number
+  discount_percentage: number
+  available_stock: number
+  seller_id: number
+  seller_name?: string | null
+  seller_shop_name?: string | null
+  start_date: string
+  end_date: string
+  status: string
+}
+
+export interface DealCategoryFacet {
+  id: number
+  name: string
+  count: number
+}
+
+export interface PublicDealsResponse {
+  total: number
+  items: PublicDealItem[]
+  categories: DealCategoryFacet[]
+}
+
+export interface SellerOffersListResponse {
+  total: number
+  items: SellerOfferItem[]
+}
 
 export interface CustomerReviewItem {
   id: number
@@ -330,32 +443,35 @@ export interface SellerProductVariant {
   product_id: number
   sku: string
   title: string
-  attributes?: Record<string, string | number>
+  attributes?: Record<string, unknown>
   price: number
   cost_price?: number | null
   stock_quantity: number
   is_active: boolean
   is_in_stock?: boolean
+  images?: string[]
 }
 
 export interface ProductVariantCreatePayload {
   sku: string
   title: string
-  attributes?: Record<string, string | number>
+  attributes?: Record<string, unknown>
   price: number
   cost_price?: number | null
   stock_quantity: number
   is_active?: boolean
+  images?: string[]
 }
 
 export interface ProductVariantUpdatePayload {
   sku?: string
   title?: string
-  attributes?: Record<string, string | number>
+  attributes?: Record<string, unknown>
   price?: number
   cost_price?: number | null
   stock_quantity?: number
   is_active?: boolean
+  images?: string[]
 }
 
 export interface SellerProduct {
@@ -369,6 +485,7 @@ export interface SellerProduct {
   cost_price?: number | null
   sku?: string | null
   image_url?: string | null
+  images?: string[]
   stock_quantity: number
   is_active: boolean
   variants_count?: number
@@ -396,6 +513,7 @@ export interface ProductCreatePayload {
   category_id: number
   sku?: string
   image_url?: string
+  images?: string[]
   stock_quantity: number
   is_active?: boolean
 }
@@ -408,6 +526,7 @@ export interface ProductUpdatePayload {
   category_id?: number
   sku?: string
   image_url?: string
+  images?: string[]
   stock_quantity?: number
   is_active?: boolean
 }
@@ -702,7 +821,7 @@ export interface UpdateSellerProfilePayload {
 }
 
 // ==========================================
-// PHASE 4: NOTIFICATIONS, FORECAST, INSIGHTS, COUPONS, AUDIT
+// PHASE 4: NOTIFICATIONS, FORECAST, INSIGHTS, AUDIT
 // ==========================================
 
 export interface SellerNotificationItem {
@@ -837,51 +956,12 @@ export interface CustomerInsightsResponse {
   geographic_distribution: Array<{ location: string; customer_count: number }>
 }
 
-export interface SellerCouponItem {
-  id: number
-  seller_id: number
-  code: string
-  discount_type: 'PERCENTAGE' | 'FIXED'
-  discount_value: number
-  min_order_value: number
-  max_discount_amount?: number | null
-  usage_limit?: number | null
-  used_count: number
-  valid_from?: string | null
-  valid_until?: string | null
-  is_active: boolean
-  created_at?: string | null
-  updated_at?: string | null
-}
-
-export interface SellerCouponCreatePayload {
-  code: string
-  discount_type: 'PERCENTAGE' | 'FIXED'
-  discount_value: number
-  min_order_value?: number
-  max_discount_amount?: number | null
-  usage_limit?: number | null
-  valid_from?: string | null
-  valid_until?: string | null
-  is_active?: boolean
-}
-
-export interface SellerCouponUpdatePayload {
-  discount_type?: 'PERCENTAGE' | 'FIXED'
-  discount_value?: number
-  min_order_value?: number
-  max_discount_amount?: number | null
-  usage_limit?: number | null
-  valid_from?: string | null
-  valid_until?: string | null
-  is_active?: boolean
-}
-
 export interface SellerAuditLogItem {
   id: number
   seller_id: number
   actor_id?: number | null
   actor_name?: string | null
+  actor_role?: string | null
   category: string
   action: string
   entity_type?: string | null

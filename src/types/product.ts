@@ -9,9 +9,11 @@ export interface ProductVariant {
   title: string
   attributes: Record<string, unknown>
   price: number
+  mrp?: number | null
   stock_quantity: number
   is_active: boolean
   is_in_stock: boolean
+  images?: string[]
 }
 
 export interface SellerPublicInfo {
@@ -84,6 +86,10 @@ export interface PublicProduct {
   return_window_days?: number
   warranty_duration?: string | null
   warranty_details?: string | null
+  min_price?: number | null
+  max_price?: number | null
+  has_variants?: boolean
+  variant_count?: number
   variants?: ProductVariant[]
   seller_info?: SellerPublicInfo | null
 }

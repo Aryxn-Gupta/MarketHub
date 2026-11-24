@@ -64,6 +64,7 @@ from app.models import *
 from app.schemas import *
 from notifications import send_seller_notification, send_support_reply_notification
 from product_visibility import effective_product_stock, homepage_item_limit, public_product_filters
+from app.services.offer_service import get_active_offer_for_item
 import search_sync
 import search_service
 
@@ -93,8 +94,10 @@ def list_public_products(
     - Stock quantity and availability status are calculated and exposed without leaking private seller credentials.
     """
     limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
-    if page is not None:
+    if isinstance(page, int) and page > 0:
         offset = (page - 1) * limit
+    elif not isinstance(offset, int):
+        offset = 0
     query = (
         db.query(
             Product,
@@ -113,18 +116,18 @@ def list_public_products(
         )
     )
 
-    if category_id is not None:
+    if isinstance(category_id, int):
         query = query.filter(Product.category_id == category_id)
 
-    if in_stock_only:
+    if isinstance(in_stock_only, bool) and in_stock_only:
         query = query.filter(Product.stock_quantity > 0)
 
-    if search and search.strip():
+    if isinstance(search, str) and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(or_(Product.name.ilike(term), Product.description.ilike(term)))
 
     total = query.count()
-    if category_id is None and (not search or not search.strip()):
+    if (not isinstance(category_id, int)) and (not isinstance(search, str) or not search.strip()):
         # Balanced category distribution for public catalog:
         # Partitions by category_id and sorts by rn to interleave all active categories
         subq = (
@@ -160,6 +163,22 @@ def list_public_products(
 
     items = []
     product_ids = [p.id for p, _, _ in rows]
+    now = datetime.now(timezone.utc)
+    offers_by_item: dict[tuple[int, int | None], SellerOffer] = {}
+    if product_ids:
+        active_offers = (
+            db.query(SellerOffer)
+            .filter(
+                SellerOffer.product_id.in_(product_ids),
+                SellerOffer.status.in_(["APPROVED", "ACTIVE"]),
+                SellerOffer.start_date <= now,
+                SellerOffer.end_date >= now,
+            )
+            .all()
+        )
+        for off in active_offers:
+            offers_by_item[(off.product_id, off.variant_id)] = off
+
     variants_by_product: dict[int, list[ProductVariantItem]] = {}
     if product_ids:
         db_variants = (
@@ -169,25 +188,93 @@ def list_public_products(
             .all()
         )
         for v in db_variants:
+            v_off = offers_by_item.get((v.product_id, v.id))
+            v_price = v_off.offer_price if v_off else v.price
+            v_attrs = dict(v.attributes or {})
+            if v_off:
+                v_attrs["original_price"] = float(v.price)
+                v_attrs["offer_price"] = float(v_off.offer_price)
+                if float(v.price) > 0:
+                    v_attrs["discount_percent"] = round(((float(v.price) - float(v_off.offer_price)) / float(v.price)) * 100, 2)
+                v_attrs["badge"] = v_off.title or "DEAL"
+
+            v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
+            if not v_imgs and isinstance(v.attributes, dict):
+                single_v_img = v.attributes.get("image_url") or v.attributes.get("image")
+                if single_v_img:
+                    v_imgs = [str(single_v_img)]
+
             variants_by_product.setdefault(v.product_id, []).append(
                 ProductVariantItem(
                     id=v.id,
                     product_id=v.product_id,
                     sku=v.sku,
                     title=v.title,
-                    attributes=v.attributes or {},
-                    price=v.price,
+                    attributes=v_attrs,
+                    price=v_price,
                     stock_quantity=v.stock_quantity,
                     is_active=v.is_active,
                     is_in_stock=v.stock_quantity > 0,
+                    images=v_imgs,
                 )
             )
 
     for p, cat_name, s_name in rows:
-        is_in_stock = p.stock_quantity > 0
-        if p.stock_quantity <= 0:
+        p_vars = variants_by_product.get(p.id, [])
+        p_off = offers_by_item.get((p.id, None))
+        specs = dict(p.specifications or {})
+
+        if len(p_vars) > 1:
+            var_prices = [Decimal(str(v.price)) for v in p_vars]
+            min_p = min(var_prices)
+            max_p = max(var_prices)
+            p_price = min_p
+            min_price = min_p
+            max_price = max_p
+            has_variants = True
+            variant_count = len(p_vars)
+            effective_stock = sum(v.stock_quantity for v in p_vars)
+            has_var_deal = any("offer_price" in (v.attributes or {}) for v in p_vars)
+            if has_var_deal:
+                specs["has_deal"] = True
+                specs["badge"] = "LIMITED DEAL"
+        elif len(p_vars) == 1:
+            v1 = p_vars[0]
+            v1_p = Decimal(str(v1.price))
+            p_price = v1_p
+            min_price = v1_p
+            max_price = v1_p
+            has_variants = False
+            variant_count = 1
+            effective_stock = v1.stock_quantity
+            if "offer_price" in (v1.attributes or {}):
+                specs["has_deal"] = True
+                specs["badge"] = v1.attributes.get("badge") or "DEAL"
+        elif p_off:
+            p_price = p_off.offer_price
+            min_price = p_price
+            max_price = p_price
+            has_variants = False
+            variant_count = 0
+            effective_stock = p.stock_quantity
+            specs["original_price"] = float(p.price)
+            specs["has_deal"] = True
+            specs["deal_price"] = float(p_off.offer_price)
+            if float(p.price) > 0:
+                specs["discount_percent"] = round(((float(p.price) - float(p_off.offer_price)) / float(p.price)) * 100, 2)
+            specs["badge"] = p_off.title or "DEAL"
+        else:
+            p_price = p.price
+            min_price = p.price
+            max_price = p.price
+            has_variants = False
+            variant_count = 0
+            effective_stock = p.stock_quantity
+
+        is_in_stock = effective_stock > 0
+        if effective_stock <= 0:
             avail_status = "OUT_OF_STOCK"
-        elif p.stock_quantity <= 5:
+        elif effective_stock <= 5:
             avail_status = "LOW_STOCK"
         else:
             avail_status = "IN_STOCK"
@@ -197,25 +284,29 @@ def list_public_products(
                 id=p.id,
                 name=p.name,
                 description=p.description,
-                price=p.price,
+                price=p_price,
                 category_id=p.category_id,
                 category_name=cat_name,
                 category=cat_name,
                 image_url=p.image_url,
                 images=p.images or ([] if not p.image_url else [p.image_url]),
-                stock_quantity=p.stock_quantity,
+                stock_quantity=effective_stock,
                 is_in_stock=is_in_stock,
                 availability_status=avail_status,
                 store_name=s_name,
                 store_slug=re.sub(r'[^a-zA-Z0-9]+', '-', s_name.lower()).strip('-') if s_name else (str(p.seller_id) if p.seller_id else None),
                 seller_id=p.seller_id,
-                specifications=p.specifications or {},
+                specifications=specs,
                 is_cod_eligible=p.is_cod_eligible,
                 is_returnable=p.is_returnable,
                 return_window_days=p.return_window_days,
                 warranty_duration=p.warranty_duration,
                 warranty_details=p.warranty_details,
-                variants=variants_by_product.get(p.id, []),
+                min_price=min_price,
+                max_price=max_price,
+                has_variants=has_variants,
+                variant_count=variant_count,
+                variants=p_vars,
             )
         )
 
@@ -271,35 +362,116 @@ def get_public_product(
         )
 
     p, cat_name, s_name = row
-    is_in_stock = p.stock_quantity > 0
-    if p.stock_quantity <= 0:
-        avail_status = "OUT_OF_STOCK"
-    elif p.stock_quantity <= 5:
-        avail_status = "LOW_STOCK"
-    else:
-        avail_status = "IN_STOCK"
 
-    # Database-backed Product Variants
     db_variants = (
         db.query(ProductVariant)
         .filter(ProductVariant.product_id == p.id, ProductVariant.is_active == True)
         .order_by(ProductVariant.id.asc())
         .all()
     )
-    variants_list = [
-        ProductVariantItem(
-            id=v.id,
-            product_id=v.product_id,
-            sku=v.sku,
-            title=v.title,
-            attributes=v.attributes or {},
-            price=v.price,
-            stock_quantity=v.stock_quantity,
-            is_active=v.is_active,
-            is_in_stock=(v.stock_quantity > 0),
+    effective_stock = effective_product_stock(p, db_variants)
+    is_in_stock = effective_stock > 0
+    if effective_stock <= 0:
+        avail_status = "OUT_OF_STOCK"
+    elif effective_stock <= 5:
+        avail_status = "LOW_STOCK"
+    else:
+        avail_status = "IN_STOCK"
+
+    # Database-backed Product Variants & Promotional Offers
+    now = datetime.now(timezone.utc)
+    variants_list = []
+    for v in db_variants:
+        v_off = get_active_offer_for_item(db, p.id, variant_id=v.id, now=now)
+        v_price = v_off.offer_price if v_off else v.price
+        v_attrs = dict(v.attributes or {})
+        if v_off:
+            v_attrs["original_price"] = float(v.price)
+            v_attrs["offer_price"] = float(v_off.offer_price)
+            if float(v.price) > 0:
+                v_attrs["discount_percent"] = round(((float(v.price) - float(v_off.offer_price)) / float(v.price)) * 100, 2)
+            v_attrs["badge"] = v_off.title or "DEAL"
+
+        v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
+        if not v_imgs and isinstance(v.attributes, dict):
+            single_v_img = v.attributes.get("image_url") or v.attributes.get("image")
+            if single_v_img:
+                v_imgs = [str(single_v_img)]
+
+        variants_list.append(
+            ProductVariantItem(
+                id=v.id,
+                product_id=v.product_id,
+                sku=v.sku,
+                title=v.title,
+                attributes=v_attrs,
+                price=v_price,
+                stock_quantity=v.stock_quantity,
+                is_active=v.is_active,
+                is_in_stock=(v.stock_quantity > 0),
+                images=v_imgs,
+            )
         )
-        for v in db_variants
-    ]
+
+    specs = dict(p.specifications or {})
+    p_off = get_active_offer_for_item(db, p.id, variant_id=None, now=now)
+    if len(variants_list) > 1:
+        var_prices = [Decimal(str(v.price)) for v in variants_list]
+        min_p = min(var_prices)
+        max_p = max(var_prices)
+        p_price = min_p
+        min_price = min_p
+        max_price = max_p
+        has_variants = True
+        variant_count = len(variants_list)
+        effective_stock = sum(v.stock_quantity for v in variants_list)
+        specs["min_price"] = float(min_p)
+        specs["max_price"] = float(max_p)
+        specs["price_range"] = f"₹{min_p:.2f} - ₹{max_p:.2f}"
+        has_var_deal = any("offer_price" in (v.attributes or {}) for v in variants_list)
+        if has_var_deal:
+            specs["has_deal"] = True
+            specs["badge"] = "LIMITED DEAL"
+    elif len(variants_list) == 1:
+        v1 = variants_list[0]
+        v1_p = Decimal(str(v1.price))
+        p_price = v1_p
+        min_price = v1_p
+        max_price = v1_p
+        has_variants = False
+        variant_count = 1
+        effective_stock = v1.stock_quantity
+        if "offer_price" in (v1.attributes or {}):
+            specs["has_deal"] = True
+            specs["badge"] = v1.attributes.get("badge") or "DEAL"
+    elif p_off:
+        p_price = p_off.offer_price
+        min_price = p_price
+        max_price = p_price
+        has_variants = False
+        variant_count = 0
+        effective_stock = p.stock_quantity
+        specs["original_price"] = float(p.price)
+        specs["has_deal"] = True
+        specs["deal_price"] = float(p_off.offer_price)
+        if float(p.price) > 0:
+            specs["discount_percent"] = round(((float(p.price) - float(p_off.offer_price)) / float(p.price)) * 100, 2)
+        specs["badge"] = p_off.title or "DEAL"
+    else:
+        p_price = p.price
+        min_price = p.price
+        max_price = p.price
+        has_variants = False
+        variant_count = 0
+        effective_stock = p.stock_quantity
+
+    is_in_stock = effective_stock > 0
+    if effective_stock <= 0:
+        avail_status = "OUT_OF_STOCK"
+    elif effective_stock <= 5:
+        avail_status = "LOW_STOCK"
+    else:
+        avail_status = "IN_STOCK"
 
     # Genuine Seller Rating Calculation across all products by this seller
     seller_ratings = (
@@ -392,24 +564,28 @@ def get_public_product(
         id=p.id,
         name=p.name,
         description=p.description,
-        price=p.price,
+        price=p_price,
         category_id=p.category_id,
         category_name=cat_name,
         category=cat_name,
         image_url=p.image_url,
         images=product_images,
-        stock_quantity=p.stock_quantity,
+        stock_quantity=effective_stock,
         is_in_stock=is_in_stock,
         availability_status=avail_status,
         store_name=s_name,
         store_slug=seller_slug,
         seller_id=p.seller_id,
-        specifications=p.specifications or {},
+        specifications=specs,
         is_cod_eligible=p.is_cod_eligible if p.is_cod_eligible is not None else True,
         is_returnable=p.is_returnable if p.is_returnable is not None else True,
         return_window_days=p.return_window_days or 7,
         warranty_duration=p.warranty_duration,
         warranty_details=p.warranty_details,
+        min_price=min_price,
+        max_price=max_price,
+        has_variants=has_variants,
+        variant_count=variant_count,
         variants=variants_list,
         seller_info=seller_info,
     )

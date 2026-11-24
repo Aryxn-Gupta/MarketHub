@@ -97,6 +97,10 @@ def update_user_profile(
     db: Session = Depends(get_db),
 ):
     """Update user personal details (name, gender, date of birth)."""
+    prev_name = current_user.name
+    prev_gender = current_user.gender
+    prev_dob = current_user.date_of_birth.isoformat() if current_user.date_of_birth else None
+
     if payload.name is not None:
         clean_name = payload.name.strip()
         if len(clean_name) < 2:
@@ -135,6 +139,25 @@ def update_user_profile(
                 )
         else:
             current_user.date_of_birth = None
+
+    if current_user.role == "SELLER":
+        from app.services.seller_service import log_seller_activity
+        log_seller_activity(
+            db=db,
+            seller_id=current_user.id,
+            actor_id=current_user.id,
+            category="PROFILE",
+            action="UPDATE_USER_PROFILE",
+            entity_type="User",
+            entity_id=current_user.id,
+            entity_name=current_user.name,
+            previous_values={"name": prev_name, "gender": prev_gender, "date_of_birth": prev_dob},
+            new_values={
+                "name": current_user.name,
+                "gender": current_user.gender,
+                "date_of_birth": current_user.date_of_birth.isoformat() if current_user.date_of_birth else None,
+            },
+        )
 
     db.commit()
     db.refresh(current_user)
@@ -187,6 +210,21 @@ async def upload_profile_picture(
                 pass
 
     current_user.profile_picture_url = f"/uploads/avatars/{filename}"
+
+    if current_user.role == "SELLER":
+        from app.services.seller_service import log_seller_activity
+        log_seller_activity(
+            db=db,
+            seller_id=current_user.id,
+            actor_id=current_user.id,
+            category="PROFILE",
+            action="UPDATE_PROFILE_PICTURE",
+            entity_type="User",
+            entity_id=current_user.id,
+            entity_name=current_user.name,
+            new_values={"profile_picture_url": current_user.profile_picture_url},
+        )
+
     db.commit()
     db.refresh(current_user)
 
@@ -212,6 +250,22 @@ def remove_profile_picture(
                 pass
 
     current_user.profile_picture_url = None
+
+    if current_user.role == "SELLER":
+        from app.services.seller_service import log_seller_activity
+        log_seller_activity(
+            db=db,
+            seller_id=current_user.id,
+            actor_id=current_user.id,
+            category="PROFILE",
+            action="DELETE_PROFILE_PICTURE",
+            entity_type="User",
+            entity_id=current_user.id,
+            entity_name=current_user.name,
+            previous_values={"profile_picture_url": old_avatar},
+            new_values={"profile_picture_url": None},
+        )
+
     db.commit()
     db.refresh(current_user)
 
@@ -474,6 +528,21 @@ def change_password(
     now = datetime.now(timezone.utc)
     current_user.hashed_password = hash_password(new_pwd)
     current_user.password_changed_at = now
+
+    if current_user.role == "SELLER":
+        from app.services.seller_service import log_seller_activity
+        log_seller_activity(
+            db=db,
+            seller_id=current_user.id,
+            actor_id=current_user.id,
+            category="SECURITY",
+            action="CHANGE_PASSWORD",
+            entity_type="User",
+            entity_id=current_user.id,
+            entity_name=current_user.name,
+            new_values={"status": "PASSWORD_CHANGED"},
+        )
+
     db.commit()
 
     return {"message": "Password changed successfully. Other active sessions have been revoked."}
@@ -519,8 +588,32 @@ def update_notification_preferences(
     db: Session = Depends(get_db),
 ):
     """Update order-related and promotional email notification preferences."""
+    prev_order = getattr(current_user, "order_emails_enabled", True)
+    prev_promo = getattr(current_user, "promotional_emails_enabled", False)
     current_user.order_emails_enabled = payload.order_emails_enabled
     current_user.promotional_emails_enabled = payload.promotional_emails_enabled
+
+    if current_user.role == "SELLER":
+        from app.services.seller_service import log_seller_activity
+        log_seller_activity(
+            db=db,
+            seller_id=current_user.id,
+            actor_id=current_user.id,
+            category="SETTINGS",
+            action="UPDATE_NOTIFICATION_PREFERENCES",
+            entity_type="NotificationPreferences",
+            entity_id=current_user.id,
+            entity_name=f"Preferences for {current_user.name}",
+            previous_values={
+                "order_emails_enabled": prev_order,
+                "promotional_emails_enabled": prev_promo,
+            },
+            new_values={
+                "order_emails_enabled": current_user.order_emails_enabled,
+                "promotional_emails_enabled": current_user.promotional_emails_enabled,
+            },
+        )
+
     db.commit()
     db.refresh(current_user)
 

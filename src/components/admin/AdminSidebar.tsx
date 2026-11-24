@@ -219,6 +219,24 @@ export function AdminSidebar({
 
           <button
             type="button"
+            className={`admin-nav-item ${activeTab === 'offers' ? 'is-active' : ''}`}
+            onClick={() => handleNavClick('offers')}
+          >
+            <svg
+              className="admin-nav-item-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+              <line x1="7" y1="7" x2="7.01" y2="7" />
+            </svg>
+            <span>Promotional Offers</span>
+          </button>
+
+          <button
+            type="button"
             className={`admin-nav-item ${activeTab === 'categories' ? 'is-active' : ''}`}
             onClick={() => handleNavClick('categories')}
           >
@@ -232,24 +250,6 @@ export function AdminSidebar({
               <path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18" />
             </svg>
             <span>Categories</span>
-          </button>
-
-          <button
-            type="button"
-            className={`admin-nav-item ${activeTab === 'homepage' ? 'is-active' : ''}`}
-            onClick={() => handleNavClick('homepage')}
-          >
-            <svg
-              className="admin-nav-item-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
-            </svg>
-            <span>Homepage Storefront</span>
           </button>
 
           <button

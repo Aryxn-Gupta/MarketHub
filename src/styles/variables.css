@@ -143,6 +143,10 @@
   --shadow-solid-hover: 5px 5px 0px #1A1D1F;
 
   /* Compatibility Aliases for Storefront & Shared Components */
+  --card-bg: var(--bg-card);
+  --color-bg: var(--bg-primary);
+  --color-text: var(--text-primary);
+  --border-color: var(--border-subtle);
   --color-cream: var(--bg-primary);
   --color-dark: var(--text-primary);
   --color-white: var(--bg-surface);
@@ -294,6 +298,10 @@
   --shadow-solid-hover: 5px 5px 0px rgba(0, 0, 0, 0.8);
 
   /* Compatibility Aliases for Storefront & Shared Components */
+  --card-bg: var(--bg-card);
+  --color-bg: var(--bg-primary);
+  --color-text: var(--text-primary);
+  --border-color: var(--border-subtle);
   --color-cream: var(--bg-primary);
   --color-dark: var(--text-primary);
   --color-white: var(--bg-surface);
