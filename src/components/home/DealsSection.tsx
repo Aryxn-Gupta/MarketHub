@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import type { PublicProduct } from '../../types/product'
 import { ProductCard } from '../ProductCard'
 
@@ -26,13 +27,15 @@ function getDealProducts(products: PublicProduct[]): PublicProduct[] {
       const currentPrice = typeof p.price === 'number' ? p.price : parseFloat(String(p.price)) || 0
       return originalPrice !== null && !isNaN(originalPrice) && originalPrice > currentPrice
     })
-    .slice(0, 8)
+    .slice(0, 10)
 }
 
 export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigateDeals, title, subtitle }: DealsSectionProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+
   const dealProducts =
     products.length > 0 && products.some((p) => p.specifications?.badge || p.specifications?.original_price)
-      ? products.slice(0, 8)
+      ? products.slice(0, 10)
       : getDealProducts(products)
 
   if (dealProducts.length === 0) return null
@@ -44,6 +47,12 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
       window.history.pushState(null, '', '/deals')
       window.dispatchEvent(new PopStateEvent('popstate'))
     }
+  }
+
+  const handleScroll = (direction: 'left' | 'right') => {
+    if (!scrollRef.current) return
+    const offset = direction === 'left' ? -380 : 380
+    scrollRef.current.scrollBy({ left: offset, behavior: 'smooth' })
   }
 
   return (
@@ -75,22 +84,56 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
             </div>
           </div>
 
-          <div className="deals-banner-badge">
-            <span className="deals-badge-highlight">Direct Maker Rates</span>
-            <span className="deals-badge-sub">Zero Middleman Markup</span>
+          <div className="deals-banner-controls-group">
+            <div className="deals-banner-badge">
+              <span className="deals-badge-highlight">Direct Maker Rates</span>
+              <span className="deals-badge-sub">Zero Middleman Markup</span>
+            </div>
+            <div className="section-carousel-arrows">
+              <button
+                type="button"
+                className="carousel-arrow-btn"
+                onClick={() => handleScroll('left')}
+                aria-label="Scroll deals left"
+                title="Previous deals"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12" />
+                  <polyline points="12 19 5 12 12 5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="carousel-arrow-btn"
+                onClick={() => handleScroll('right')}
+                aria-label="Scroll deals right"
+                title="Next deals"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="12 5 19 12 12 5" />
+                </svg>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="deals-products-grid" role="region" aria-label="Best Deals Collection">
+        <div
+          ref={scrollRef}
+          className="deals-carousel-track"
+          role="region"
+          aria-label="Best Deals Collection Carousel"
+        >
           {dealProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onSelectProduct={onSelectProduct}
-              onAddToCart={onAddToCart}
-              badgeText={(product.specifications?.badge as string) || "Deal"}
-              showQuickAdd={true}
-            />
+            <div key={product.id} className="deals-carousel-item">
+              <ProductCard
+                product={product}
+                onSelectProduct={onSelectProduct}
+                onAddToCart={onAddToCart}
+                badgeText={(product.specifications?.badge as string) || "Deal"}
+                showQuickAdd={true}
+              />
+            </div>
           ))}
         </div>
 

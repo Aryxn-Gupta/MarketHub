@@ -279,7 +279,7 @@ class CartService {
   }
 
   getCartCount(): number {
-    return this.getCart().reduce((sum, item) => sum + item.quantity, 0)
+    return this.getCart().length
   }
 
   getCartSubtotal(): number {
@@ -541,7 +541,7 @@ class CartService {
         new CustomEvent('markethub:cart-updated', {
           detail: {
             cart,
-            count: cart.reduce((sum, i) => sum + i.quantity, 0),
+            count: cart.length,
             subtotal: cart.reduce((sum, i) => sum + i.price * i.quantity, 0),
           },
         })

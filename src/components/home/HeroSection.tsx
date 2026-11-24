@@ -138,13 +138,7 @@ export function HeroSection({
               <div className="hero-image-overlay-grad" />
             </div>
 
-            {/* Top Editorial Status Pill */}
-            {heroProduct && (
-              <div className="hero-floating-pill hero-pill-top">
-                <span className="hero-pill-indicator" />
-                <span>{heroProduct.is_in_stock ? 'In Stock' : 'Limited Edition'} • Verified</span>
-              </div>
-            )}
+
           </div>
         </div>
       </div>
@@ -170,7 +164,6 @@ export function HeroSection({
                 aria-label={`Explore ${category.name} department`}
               >
                 <div className="hero-campaign-info">
-                  <span className="hero-campaign-tag">DEPARTMENT 0{index + 1}</span>
                   <h3 className="hero-campaign-heading">{category.name}</h3>
                   <span className="hero-campaign-link">Explore {category.name} →</span>
                 </div>

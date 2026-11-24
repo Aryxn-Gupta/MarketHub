@@ -629,9 +629,9 @@ button:focus-visible {
 .product-filter-pill {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
+  justify-content: center;
   min-height: 42px;
-  padding: 0.45rem 1.15rem;
+  padding: 0.5rem 1.25rem;
   font-size: 0.88rem;
   font-weight: 700;
   border-radius: var(--radius-full);

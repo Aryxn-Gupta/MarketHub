@@ -1,5 +1,5 @@
 import type { StorefrontCategory, PublicProduct } from '../../types/product'
-import { calculateCategoryCounts, formatProductCount, resolveProductImageUrl } from '../../services/productService'
+import { resolveProductImageUrl } from '../../services/productService'
 
 interface CategoryShowcaseProps {
   categories: StorefrontCategory[]
@@ -11,14 +11,11 @@ interface CategoryShowcaseProps {
 
 export function CategoryShowcase({
   categories,
-  products,
   onSelectCategory,
   title,
   subtitle,
 }: CategoryShowcaseProps) {
   if (categories.length === 0) return null
-
-  const categoryCounts = calculateCategoryCounts(products)
 
   return (
     <section id="categories" className="homepage-section section-categories">
@@ -48,8 +45,6 @@ export function CategoryShowcase({
 
         <div className="category-showcase-grid" role="region" aria-label="Product Categories">
           {categories.map((category) => {
-            const count = category.product_count ?? categoryCounts[category.id] ?? 0
-            const countStr = count > 0 ? formatProductCount(count) : 'Explore Department'
             const catImage = category.image || resolveProductImageUrl((category as unknown as { image_url?: string }).image_url)
 
             return (
@@ -57,7 +52,7 @@ export function CategoryShowcase({
                 key={category.id}
                 role="button"
                 tabIndex={0}
-                aria-label={`View ${category.name} collection (${countStr})`}
+                aria-label={`View ${category.name} collection`}
                 className="category-showcase-card"
                 onClick={() => onSelectCategory(category)}
                 onKeyDown={(e) => {
@@ -92,7 +87,6 @@ export function CategoryShowcase({
                     </div>
                   )}
                   <div className="category-showcase-overlay" />
-                  <span className="category-showcase-badge">{countStr}</span>
                 </div>
 
                 <div className="category-showcase-body">

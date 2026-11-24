@@ -11,7 +11,6 @@ import { DealsSection } from '../components/home/DealsSection'
 import { FeaturedProductsSection } from '../components/home/FeaturedProductsSection'
 import { NewArrivalsSection } from '../components/home/NewArrivalsSection'
 import { PopularPicksSection } from '../components/home/PopularPicksSection'
-import { SellerDiscoverySection } from '../components/home/SellerDiscoverySection'
 import { NewsletterSection } from '../components/home/NewsletterSection'
 
 const SearchResultsPage = lazy(() =>
@@ -262,12 +261,6 @@ export function StorefrontRoutes({
             products={storefrontProducts}
             onSelectProduct={onSelectProduct}
             onAddToCart={onAddToCart}
-          />
-
-          {/* 9. Brand & Boutique Discovery */}
-          <SellerDiscoverySection
-            products={storefrontProducts}
-            onNavigateToStore={(sellerId) => onNavigateToStore(sellerId)}
           />
 
           {/* 10. Newsletter */}

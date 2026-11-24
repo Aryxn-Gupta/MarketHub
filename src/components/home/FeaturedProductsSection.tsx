@@ -76,13 +76,6 @@ export function FeaturedProductsSection({
                 {subtitle || 'Explore handpicked artisan designs and curated goods directly from community makers'}
               </p>
             </div>
-            {!isLoading && !error && (
-              <span className="section-meta-count">
-                {selectedCategoryId === 'ALL'
-                  ? `Showing ${itemsToRender.length} of ${effectiveTotalCatalog} Products`
-                  : `Showing ${itemsToRender.length} of ${effectiveTotalMatching} Products in ${activeCategory?.name || 'Department'}`}
-              </span>
-            )}
           </div>
         </div>
 
@@ -98,11 +91,9 @@ export function FeaturedProductsSection({
                 onClick={() => onFilterCategory('ALL')}
               >
                 <span>All Products</span>
-                <span className="product-filter-pill-count">{effectiveTotalCatalog}</span>
               </button>
               {categories.map((category) => {
                 const isActive = selectedCategoryId === category.id
-                const count = category.product_count
                 return (
                   <button
                     key={category.id}
@@ -113,9 +104,6 @@ export function FeaturedProductsSection({
                     onClick={() => onFilterCategory(category.id)}
                   >
                     <span>{category.name}</span>
-                    {typeof count === 'number' && (
-                      <span className="product-filter-pill-count">{count}</span>
-                    )}
                   </button>
                 )
               })}

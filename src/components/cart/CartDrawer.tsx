@@ -39,7 +39,7 @@ export function CartDrawer({
 
   if (!isOpen) return null
 
-  const totalCount = cartItems.reduce((acc, item) => acc + item.quantity, 0)
+  const totalCount = cartItems.length
   const subtotal = cartItems.reduce((acc, item) => acc + item.price * item.quantity, 0)
   const hasUnavailableItems = cartItems.some(
     (item) => item.isAvailable === false || item.maxStock <= 0
