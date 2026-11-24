@@ -196,10 +196,10 @@
 }
 
 .deals-filter-pill.is-active {
-  background: #2563EB;
-  color: #FFFFFF;
-  border-color: #2563EB;
-  font-weight: 600;
+  background: var(--color-lime, #C8F169);
+  color: var(--text-on-lime, #121312);
+  border-color: var(--color-lime, #C8F169);
+  font-weight: 700;
 }
 
 .price-inputs-row {
@@ -214,30 +214,32 @@
   font-size: 0.82rem;
   border: 1px solid var(--border-color, #CBD5E1);
   border-radius: 6px;
-  background: var(--card-bg, #FFFFFF);
+  background: var(--input-bg, var(--card-bg, #FFFFFF));
   color: var(--text-primary, #0F172A);
   outline: none;
 }
 
 .price-sep {
-  color: #94A3B8;
+  color: var(--text-muted, #94A3B8);
   font-weight: 600;
 }
 
 .deals-reset-btn {
-  background: #F1F5F9;
-  border: 1px solid #CBD5E1;
-  color: #475569;
+  background: var(--bg-muted, #F1F5F9);
+  border: 1px solid var(--border-color, #CBD5E1);
+  color: var(--text-secondary, #475569);
   padding: 0.35rem 0.75rem;
   font-size: 0.8rem;
   border-radius: 6px;
   cursor: pointer;
   font-weight: 500;
   margin-left: 0.5rem;
+  transition: all 0.15s ease;
 }
 
 .deals-reset-btn:hover {
-  background: #E2E8F0;
+  background: var(--bg-surface-hover, #E2E8F0);
+  color: var(--text-primary);
 }
 
 .deals-reset-btn.primary {
@@ -289,7 +291,7 @@
   position: relative;
   width: 100%;
   padding-top: 75%; /* 4:3 Aspect Ratio */
-  background: #F8FAFC;
+  background: var(--bg-muted, #F8FAFC);
   overflow: hidden;
 }
 
@@ -357,8 +359,8 @@
 
 .deal-variant-tag {
   font-size: 0.7rem;
-  background: #F1F5F9;
-  color: #334155;
+  background: var(--bg-muted, #F1F5F9);
+  color: var(--text-secondary, #334155);
   padding: 0.1rem 0.4rem;
   border-radius: 4px;
   font-weight: 500;
@@ -444,17 +446,18 @@
   width: 100%;
   padding: 0.55rem;
   background: var(--text-primary, #0F172A);
-  color: #FFFFFF;
+  color: var(--bg-surface, #FFFFFF);
   border: none;
   border-radius: 8px;
   font-size: 0.85rem;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: all 0.18s ease;
 }
 
 .deal-add-cart-btn:hover {
-  background: #2563EB;
+  background: var(--color-lime, #C8F169);
+  color: var(--text-on-lime, #121312);
 }
 
 /* 6. States */
@@ -593,4 +596,161 @@
     grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
     gap: 1rem;
   }
+}
+
+@media (max-width: 480px) {
+  .deals-page-hero {
+    padding: 2rem 0 2.25rem;
+  }
+  .deals-hero-title {
+    font-size: 1.65rem;
+  }
+  .deals-filter-bar {
+    padding: 0.85rem;
+    gap: 0.75rem;
+  }
+  .deals-search-box {
+    min-width: 100%;
+  }
+  .deals-secondary-filters {
+    padding: 0.85rem;
+  }
+  .filter-group-label {
+    min-width: 100%;
+    margin-bottom: 0.25rem;
+  }
+  .price-inputs-row {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .price-input {
+    flex: 1;
+    min-width: 75px;
+  }
+  .deals-reset-btn {
+    margin-left: 0;
+    margin-top: 0.35rem;
+  }
+  .deals-catalog-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 0.75rem;
+  }
+  .deal-card-content {
+    padding: 0.65rem;
+  }
+  .deal-product-name {
+    font-size: 0.88rem;
+  }
+  .deal-offer-price {
+    font-size: 1.05rem;
+  }
+}
+
+/* ==========================================================================
+   Dark Mode Overrides for Deals Page
+   ========================================================================== */
+[data-theme="dark"] .deals-filter-bar,
+[data-theme="dark"] .deals-secondary-filters,
+[data-theme="dark"] .deal-catalog-card {
+  background-color: var(--bg-surface, #1E201D);
+  border-color: var(--border-subtle, rgba(247, 245, 239, 0.09));
+}
+
+[data-theme="dark"] .deals-search-box {
+  background-color: var(--bg-surface-hover, #262925);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+}
+
+[data-theme="dark"] .deals-search-input {
+  color: var(--text-primary, #F7F5EF);
+}
+
+[data-theme="dark"] .deals-sort-select {
+  background-color: var(--bg-surface, #1E201D);
+  color: var(--text-primary, #F7F5EF);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+}
+
+[data-theme="dark"] .deals-filter-pill {
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+  color: var(--text-secondary, #C2C5BC);
+}
+
+[data-theme="dark"] .deals-filter-pill:hover {
+  background-color: var(--bg-surface-hover, #262925);
+  color: var(--text-primary, #F7F5EF);
+}
+
+[data-theme="dark"] .deals-filter-pill.is-active {
+  background-color: var(--color-lime, #C8F169);
+  color: #121312;
+  border-color: var(--color-lime, #C8F169);
+}
+
+[data-theme="dark"] .price-input {
+  background-color: var(--input-bg, #181917);
+  color: var(--text-primary, #F7F5EF);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+}
+
+[data-theme="dark"] .deals-reset-btn {
+  background-color: var(--bg-muted, #2A2D28);
+  border-color: var(--border-subtle, rgba(247, 245, 239, 0.09));
+  color: var(--text-secondary, #C2C5BC);
+}
+
+[data-theme="dark"] .deals-reset-btn:hover {
+  background-color: var(--bg-surface-hover, #262925);
+  color: var(--text-primary, #F7F5EF);
+}
+
+[data-theme="dark"] .deal-catalog-card:hover {
+  border-color: var(--color-lime, #C8F169);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme="dark"] .deal-image-wrapper {
+  background-color: var(--bg-muted, #2A2D28);
+}
+
+[data-theme="dark"] .deal-variant-tag {
+  background-color: var(--bg-muted, #2A2D28);
+  color: var(--text-secondary, #C2C5BC);
+}
+
+[data-theme="dark"] .deal-add-cart-btn {
+  background-color: var(--color-lime, #C8F169);
+  color: #121312;
+}
+
+[data-theme="dark"] .deal-add-cart-btn:hover {
+  background-color: var(--color-lime-hover, #b2dd53);
+}
+
+[data-theme="dark"] .deal-offer-price {
+  color: var(--color-lime, #C8F169);
+}
+
+[data-theme="dark"] .deal-seller-info .seller-shop {
+  color: var(--text-secondary, #C2C5BC);
+}
+
+[data-theme="dark"] .deals-page-nav-btn,
+[data-theme="dark"] .deals-page-btn {
+  background-color: var(--bg-surface, #1E201D);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
+  color: var(--text-primary, #F7F5EF);
+}
+
+[data-theme="dark"] .deals-page-btn.is-active {
+  background-color: var(--color-lime, #C8F169);
+  color: #121312;
+  border-color: var(--color-lime, #C8F169);
+}
+
+[data-theme="dark"] .deals-empty-state,
+[data-theme="dark"] .deals-loading-state,
+[data-theme="dark"] .deals-error-state {
+  background-color: var(--bg-surface, #1E201D);
+  border-color: var(--border-medium, rgba(247, 245, 239, 0.18));
 }

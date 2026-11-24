@@ -2215,8 +2215,8 @@
 }
 
 .admin-input option {
-  background-color: #FFFFFF;
-  color: #1A1D1F;
+  background-color: var(--input-bg, #FFFFFF);
+  color: var(--text-primary, #1A1D1F);
 }
 
 [data-theme="dark"] .admin-input option {

@@ -283,12 +283,12 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   fontSize: '0.78rem',
                   padding: '0.25rem 0.45rem',
                   borderRadius: '6px',
-                  border: '1px solid var(--seller-border, #CBD5E1)',
-                  backgroundColor: '#FFFFFF',
-                  color: '#1E293B',
+                  border: '1px solid var(--border-medium, #CBD5E1)',
+                  backgroundColor: 'var(--input-bg, var(--bg-surface))',
+                  color: 'var(--text-primary)',
                 }}
               />
-              <span style={{ fontSize: '0.78rem', color: '#64748B' }}>to</span>
+              <span style={{ fontSize: '0.78rem', color: 'var(--text-muted, #64748B)' }}>to</span>
               <input
                 type="date"
                 aria-label="End Date"
@@ -298,9 +298,9 @@ export const SellerAnalyticsTab: React.FC<SellerAnalyticsTabProps> = ({ onNaviga
                   fontSize: '0.78rem',
                   padding: '0.25rem 0.45rem',
                   borderRadius: '6px',
-                  border: '1px solid var(--seller-border, #CBD5E1)',
-                  backgroundColor: '#FFFFFF',
-                  color: '#1E293B',
+                  border: '1px solid var(--border-medium, #CBD5E1)',
+                  backgroundColor: 'var(--input-bg, var(--bg-surface))',
+                  color: 'var(--text-primary)',
                 }}
               />
             </div>

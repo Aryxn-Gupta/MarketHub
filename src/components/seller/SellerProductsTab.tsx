@@ -1574,7 +1574,7 @@ export function SellerProductsTab({
                                         objectFit: 'contain',
                                         borderRadius: '4px',
                                         border: '1px solid var(--border-subtle)',
-                                        backgroundColor: '#fff',
+                                        backgroundColor: 'var(--bg-surface)',
                                       }}
                                     />
                                     {vImgs.length > 1 && (

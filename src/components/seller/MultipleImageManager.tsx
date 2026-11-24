@@ -279,7 +279,7 @@ export const MultipleImageManager: React.FC<MultipleImageManagerProps> = ({
               <img
                 src={urlPreview}
                 alt="URL preview"
-                style={{ width: '40px', height: '40px', objectFit: 'contain', borderRadius: '4px', backgroundColor: '#ffffff' }}
+                style={{ width: '40px', height: '40px', objectFit: 'contain', borderRadius: '4px', backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
               />
               <span style={{ fontSize: '0.74rem', color: '#16a34a', fontWeight: 500 }}>
                 ✓ Image verified & ready to add
@@ -356,8 +356,9 @@ export const MultipleImageManager: React.FC<MultipleImageManagerProps> = ({
                     style={{
                       border: 'none',
                       background: 'none',
+                      color: 'var(--text-primary)',
                       cursor: idx === 0 ? 'default' : 'pointer',
-                      opacity: idx === 0 ? 0.3 : 0.8,
+                      opacity: idx === 0 ? 0.3 : 0.85,
                       padding: '1px 3px',
                       fontSize: '0.75rem',
                       lineHeight: 1,
@@ -373,8 +374,9 @@ export const MultipleImageManager: React.FC<MultipleImageManagerProps> = ({
                     style={{
                       border: 'none',
                       background: 'none',
+                      color: 'var(--text-primary)',
                       cursor: idx === images.length - 1 ? 'default' : 'pointer',
-                      opacity: idx === images.length - 1 ? 0.3 : 0.8,
+                      opacity: idx === images.length - 1 ? 0.3 : 0.85,
                       padding: '1px 3px',
                       fontSize: '0.75rem',
                       lineHeight: 1,

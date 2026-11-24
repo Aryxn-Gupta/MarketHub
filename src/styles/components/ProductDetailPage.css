@@ -279,7 +279,7 @@
 
 .pdp-wishlist-fab:hover {
   transform: scale(1.08);
-  background: #FFFFFF;
+  background: var(--bg-surface-hover, #FFFFFF);
 }
 
 .pdp-wishlist-fab.is-active svg {

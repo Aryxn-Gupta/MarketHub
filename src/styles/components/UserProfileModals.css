@@ -455,3 +455,72 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* =============================================================================
+   Responsive Adjustments for User Profile & Settings Modals
+   ============================================================================= */
+@media (max-width: 640px) {
+  .user-profile-modal,
+  .user-settings-modal {
+    width: 95vw;
+    max-width: 100%;
+    margin: 0 auto;
+    border-radius: 14px;
+    max-height: 95vh;
+  }
+
+  .profile-avatar-row {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 1rem;
+    padding: 1rem;
+  }
+
+  .profile-avatar-actions {
+    align-items: center;
+  }
+
+  .profile-avatar-btn-group {
+    justify-content: center;
+  }
+
+  .profile-inline-input-group {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .profile-inline-input-group button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .profile-credential-header {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .profile-role-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .user-profile-modal,
+  .user-settings-modal {
+    width: 100%;
+    height: 98vh;
+    max-height: 98vh;
+    border-radius: 12px 12px 0 0;
+  }
+
+  .buyer-modal-header {
+    padding: 0.85rem 1rem;
+  }
+
+  .buyer-modal-body {
+    padding: 0.85rem 1rem;
+  }
+}

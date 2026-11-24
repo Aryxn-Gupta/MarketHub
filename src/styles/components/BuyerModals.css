@@ -1588,6 +1588,47 @@
   }
 }
 
+@media (max-width: 480px) {
+  .buyer-modal {
+    height: 96vh;
+    max-height: 96vh;
+    border-radius: 12px 12px 0 0;
+  }
+
+  .buyer-modal-header {
+    padding: 0.85rem 1rem;
+    gap: 0.5rem;
+  }
+
+  .buyer-modal-title {
+    font-size: 1.05rem;
+  }
+
+  .buyer-modal-subtitle {
+    display: none;
+  }
+
+  .buyer-modal-controls {
+    padding: 0.65rem 1rem;
+    gap: 0.5rem;
+  }
+
+  .buyer-filter-tab {
+    padding: 0.35rem 0.65rem;
+    font-size: 0.74rem;
+  }
+
+  .buyer-modal-body {
+    padding: 0.85rem 1rem;
+  }
+
+  .order-item-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+  }
+}
+
 /* Address Management (Preserved for AddressManagementModal.tsx) */
 .address-card-item {
   background: var(--bg-surface, #FFFFFF);
