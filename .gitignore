@@ -29,6 +29,7 @@ dist-ssr
 backend/.env
 backend/.venv/
 backend/__pycache__/
+backend/pgdata/
 backend/uploads/*
 !backend/uploads/products/
 !backend/uploads/products/.gitkeep
