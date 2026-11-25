@@ -82,7 +82,7 @@ def search_marketplace_products(
     seller_id: int | None = Query(None, description="Filter by seller ID"),
     sort: str = Query("relevance", description="Sort option: relevance, price_asc, price_desc, newest"),
     page: int = Query(1, ge=1, description="Page number (1-based)"),
-    limit: int = Query(10, ge=1, le=10, description="Results per page (fixed at 10)"),
+    limit: int = Query(12, ge=1, le=50, description="Results per page (default 12)"),
     db: Session = Depends(get_db),
 ):
     """Dedicated marketplace product search endpoint with Meilisearch and PostgreSQL fallback.
@@ -93,7 +93,7 @@ def search_marketplace_products(
     - Sorting by relevance, price (asc/desc), and newest arrivals.
     - Automatic, seamless fallback to PostgreSQL if Meilisearch is unavailable.
     """
-    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    limit = min(max(limit, 1), 50) if isinstance(limit, int) else 12
     return search_service.search_products(
         db=db,
         q=q,

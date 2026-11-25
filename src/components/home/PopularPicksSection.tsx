@@ -6,23 +6,20 @@ interface PopularPicksSectionProps {
   products: PublicProduct[]
   onSelectProduct: (product: PublicProduct) => void
   onAddToCart?: (product: PublicProduct, message: string) => void
+  title?: string
+  subtitle?: string
 }
 
 export function PopularPicksSection({
   products,
   onSelectProduct,
   onAddToCart,
+  title,
+  subtitle,
 }: PopularPicksSectionProps) {
-  // Highlight items with fast inventory turnover (in stock, with limited remaining pieces or high catalog interest)
+  // Use ranked products directly from the recommendation engine
   const popularProducts = useMemo(() => {
-    // Pick products that are in stock
-    const inStock = products.filter((p) => p.is_in_stock && p.stock_quantity > 0)
-    // Prioritize fast moving (stock <= 20) or slice
-    const urgentStock = inStock.filter((p) => p.stock_quantity <= 20)
-    if (urgentStock.length >= 4) {
-      return urgentStock.slice(0, 8)
-    }
-    return inStock.slice(0, 8)
+    return (products || []).filter((p) => p.is_in_stock && p.stock_quantity > 0).slice(0, 8)
   }, [products])
 
   if (popularProducts.length === 0) return null
@@ -37,10 +34,14 @@ export function PopularPicksSection({
           <div className="section-header-row">
             <div>
               <h2 className="homepage-section-title">
-                Popular <span className="title-highlight-coral">Picks</span>
+                {title || (
+                  <>
+                    Popular <span className="title-highlight-coral">Picks</span>
+                  </>
+                )}
               </h2>
               <p className="homepage-section-subtitle">
-                High-demand essentials moving quickly — grab yours before the current batch sells out
+                {subtitle || 'High-demand essentials moving quickly — grab yours before the current batch sells out'}
               </p>
             </div>
             <span className="section-meta-count">Fast Selling Batches</span>

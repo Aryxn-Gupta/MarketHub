@@ -102,7 +102,7 @@ function App() {
   const [isContactSupportModalOpen, setIsContactSupportModalOpen] = useState(false)
 
   // Public Storefront Products State
-  const STOREFRONT_PAGE_SIZE = 10
+  const STOREFRONT_PAGE_SIZE = 12
   const [storefrontProducts, setStorefrontProducts] = useState<PublicProduct[]>([])
   const [totalStorefrontProducts, setTotalStorefrontProducts] = useState<number>(0)
   const [storefrontPage, setStorefrontPage] = useState<number>(1)
@@ -368,6 +368,7 @@ function App() {
       { id: 3, section_key: 'deals', title: 'Deals of the Day', is_enabled: true, display_order: 3, mode: 'MANUAL', max_items: 8, is_published: true, items: [], products: [], categories: [] },
       { id: 4, section_key: 'featured', title: 'Featured Products', is_enabled: true, display_order: 4, mode: 'MANUAL', max_items: 8, is_published: true, items: [], products: [], categories: [] },
       { id: 5, section_key: 'new_arrivals', title: 'New Arrivals', is_enabled: true, display_order: 5, mode: 'AUTOMATIC', max_items: 8, is_published: true, items: [], products: [], categories: [] },
+      { id: 6, section_key: 'popular', title: 'Popular Picks', is_enabled: true, display_order: 6, mode: 'AUTOMATIC', max_items: 8, is_published: true, items: [], products: [], categories: [] },
     ]
   }, [homepageConfig])
 

@@ -384,6 +384,12 @@ def calculate_popular_scores(
             buyer_orders_map[pair] = buyer_orders_map.get(pair, 0) + 1
         product_stats[pid]["orders"].add(row.order_id)
 
+    # Pre-aggregate repeat buyers count per product in O(N) linear time
+    repeat_buyers_map: Dict[int, int] = {}
+    for (p, b), cnt in buyer_orders_map.items():
+        if cnt > 1:
+            repeat_buyers_map[p] = repeat_buyers_map.get(p, 0) + 1
+
     # Query reviews summary for all products
     reviews_rows = (
         db.query(
@@ -435,7 +441,7 @@ def calculate_popular_scores(
 
         net_units = stats["net_units"]
         distinct_buyers = len(stats["buyers"])
-        repeat_buyers = sum(1 for (p, b), cnt in buyer_orders_map.items() if p == pid and cnt > 1)
+        repeat_buyers = repeat_buyers_map.get(pid, 0)
 
         rev_row = reviews_summary.get(pid, (0.0, 0))
         avg_rating = float(rev_row[0]) if isinstance(rev_row, tuple) else 0.0
@@ -443,7 +449,7 @@ def calculate_popular_scores(
 
         returned_units = float(returns_summary.get(pid, 0))
         total_units = net_units + returned_units
-        return_ratio = (returned_units / total_units) if total_units > 0 else 0.0
+        return_ratio = min(1.0, (returned_units / total_units) if total_units > 0 else 0.0)
         return_penalty = max(0.0, 1.0 - return_ratio)
 
         # Popular score formula:
@@ -509,12 +515,14 @@ def calculate_featured_scores(
         t60_filter = t60.replace(tzinfo=None)
 
     # 1. Fetch all publicly eligible candidate products with variants preloaded
-    candidate_products = (
+    candidate_query = (
         db.query(Product)
         .options(joinedload(Product.category), selectinload(Product.variants))
         .filter(*public_product_filters())
-        .all()
     )
+    if excluded_product_ids:
+        candidate_query = candidate_query.filter(Product.id.notin_(list(excluded_product_ids)))
+    candidate_products = candidate_query.all()
 
     # Filter out excluded product IDs and compute effective stock
     valid_candidates: List[Product] = []
@@ -1021,6 +1029,7 @@ def get_cached_ranking_products(
                 .filter(Product.id.in_(backfill_ids))
                 .all()
             )
-            ordered_products.extend(backfill_prods)
+            backfill_map = {p.id: p for p in backfill_prods}
+            ordered_products.extend(backfill_map[bid] for bid in backfill_ids if bid in backfill_map)
 
     return ordered_products[:limit]

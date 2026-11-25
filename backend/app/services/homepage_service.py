@@ -124,18 +124,22 @@ def serialize_category_model(cat: Category, product_counts: Dict[int, int]) -> C
 
 
 def serialize_deal_to_public_product(
-    db: Session,
+    db: Optional[Session],
     deal_dict: Dict[str, Any],
     store_names: Optional[Dict[int, str]] = None,
+    p: Optional[Product] = None,
 ) -> Optional[PublicProductItem]:
     """Serializes an eligible published seller deal into a PublicProductItem for the storefront homepage."""
-    prod_id = deal_dict["product_id"]
-    p = (
-        db.query(Product)
-        .options(joinedload(Product.category), selectinload(Product.variants))
-        .filter(Product.id == prod_id)
-        .first()
-    )
+    if p is None:
+        if db is None:
+            return None
+        prod_id = deal_dict["product_id"]
+        p = (
+            db.query(Product)
+            .options(joinedload(Product.category), selectinload(Product.variants))
+            .filter(Product.id == prod_id)
+            .first()
+        )
     if not p:
         return None
 
@@ -231,8 +235,25 @@ def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse
         elif sec_key == "deals":
             from app.services.offer_service import get_eligible_deals
             eligible_deals_data = get_eligible_deals(db, limit=limit, enforce_diversity=True)
-            for d in eligible_deals_data["items"]:
-                serialized_p = serialize_deal_to_public_product(db, d, store_names=store_names)
+            deal_items = eligible_deals_data.get("items", [])
+            deal_pids = [d["product_id"] for d in deal_items if "product_id" in d]
+            deal_prods_map: Dict[int, Product] = {}
+            if deal_pids:
+                found_deal_prods = (
+                    db.query(Product)
+                    .options(joinedload(Product.category), selectinload(Product.variants))
+                    .filter(Product.id.in_(deal_pids))
+                    .all()
+                )
+                deal_prods_map = {p.id: p for p in found_deal_prods}
+
+            for d in deal_items:
+                serialized_p = serialize_deal_to_public_product(
+                    db,
+                    d,
+                    store_names=store_names,
+                    p=deal_prods_map.get(d["product_id"]),
+                )
                 if serialized_p:
                     products_resp.append(serialized_p)
 

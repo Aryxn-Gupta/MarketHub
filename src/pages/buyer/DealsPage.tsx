@@ -24,11 +24,10 @@ function getPageNumbers(current: number, total: number): (number | 'ellipsis')[]
 }
 
 export function DealsPage({ onSelectProduct, onAddToCart, onNavigateHome }: DealsPageProps) {
-  const pageSize = 10
+  const pageSize = 12
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [deals, setDeals] = useState<PublicDealItem[]>([])
   const [categories, setCategories] = useState<DealCategoryFacet[]>([])
-  const [totalDeals, setTotalDeals] = useState<number>(0)
   const [totalPages, setTotalPages] = useState<number>(1)
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
@@ -70,7 +69,6 @@ export function DealsPage({ onSelectProduct, onAddToCart, onNavigateHome }: Deal
       .then((res) => {
         if (active) {
           setDeals(res.items || [])
-          setTotalDeals(res.total || 0)
           setTotalPages(Math.max(1, Math.ceil((res.total || 0) / pageSize)))
           if (res.categories && res.categories.length > 0) {
             setCategories(res.categories)
@@ -332,13 +330,6 @@ export function DealsPage({ onSelectProduct, onAddToCart, onNavigateHome }: Deal
               )}
             </div>
           </div>
-        </div>
-
-        {/* Results Header / Summary */}
-        <div className="deals-results-summary">
-          <span>
-            Showing <strong>{deals.length}</strong> of <strong>{totalDeals}</strong> active promotional deals
-          </span>
         </div>
 
         {/* Content Area */}

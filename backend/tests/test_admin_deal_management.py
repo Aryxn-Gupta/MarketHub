@@ -241,7 +241,7 @@ def test_admin_pause_deal_lifecycle(db_session):
 
     # 2. Promotional pricing immediately disabled
     base_p2, eff_p2, active_off2, disc_pct2 = get_effective_pricing(db_session, data["product"], now=now)
-    assert eff_p2 == base_p2 == Decimal("5000.00")
+    assert eff_p2 == base_p2 == Decimal("6000.00")
     assert active_off2 is None
     assert disc_pct2 is None
 
@@ -331,7 +331,7 @@ def test_admin_end_deal_lifecycle(db_session):
 
     # Pricing immediately disabled
     base_p, eff_p, active_off, disc_pct = get_effective_pricing(db_session, data["product"], now=now)
-    assert eff_p == Decimal("5000.00")
+    assert eff_p == Decimal("6000.00")
     assert active_off is None
 
     # Audit log

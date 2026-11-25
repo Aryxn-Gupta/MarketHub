@@ -194,3 +194,62 @@ def test_admin_refresh_homepage_rankings(db_session):
     assert log is not None
     assert log.admin_user_id == admin.id
     assert log.entity_type == "HOMEPAGE"
+
+
+def test_deals_batch_loading_and_ineligible_product_exclusion(db_session):
+    """Verify that deals are batch-loaded without N+1 queries and unapproved or inactive products are excluded."""
+    from datetime import timedelta
+    from decimal import Decimal
+    from app.models.seller_offer import SellerOffer
+    from app.services.homepage_service import get_automatic_homepage_sections
+
+    seller = db_session.query(User).filter(User.role == "SELLER").first()
+    p1 = db_session.query(Product).filter(Product.name == "Autonomous Product 1").first()
+    p2 = db_session.query(Product).filter(Product.name == "Autonomous Product 2").first()
+
+    # Create active deals for p1 and p2
+    now = datetime.now(timezone.utc)
+    deal1 = SellerOffer(
+        seller_id=seller.id,
+        product_id=p1.id,
+        title="Super Deal 1",
+        discount_type="PERCENTAGE",
+        discount_value=Decimal("20.00"),
+        original_price=Decimal("100.00"),
+        offer_price=Decimal("80.00"),
+        start_date=now - timedelta(days=1),
+        end_date=now + timedelta(days=2),
+        status="ACTIVE",
+    )
+    deal2 = SellerOffer(
+        seller_id=seller.id,
+        product_id=p2.id,
+        title="Super Deal 2",
+        discount_type="PERCENTAGE",
+        discount_value=Decimal("30.00"),
+        original_price=Decimal("200.00"),
+        offer_price=Decimal("140.00"),
+        start_date=now - timedelta(days=1),
+        end_date=now + timedelta(days=2),
+        status="ACTIVE",
+    )
+    db_session.add_all([deal1, deal2])
+    db_session.commit()
+
+    # Verify both appear in deals section
+    sections = get_automatic_homepage_sections(db_session)
+    deals_sec = next(s for s in sections if s.section_key == "deals")
+    deal_prod_ids = [p.id for p in deals_sec.products]
+    assert p1.id in deal_prod_ids
+    assert p2.id in deal_prod_ids
+
+    # Now make p2 unapproved (moderation_status = PENDING) and verify it is excluded
+    p2.moderation_status = "PENDING"
+    db_session.commit()
+
+    sections = get_automatic_homepage_sections(db_session)
+    deals_sec = next(s for s in sections if s.section_key == "deals")
+    deal_prod_ids = [p.id for p in deals_sec.products]
+    assert p1.id in deal_prod_ids
+    assert p2.id not in deal_prod_ids
+

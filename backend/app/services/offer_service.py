@@ -333,6 +333,8 @@ def get_effective_pricing(
             v1 = active_vars[0]
             base_price = Decimal(str(v1.price))
             active_offer = get_active_offer_for_item(db, product.id, variant_id=v1.id, now=now)
+            if not active_offer:
+                active_offer = get_active_offer_for_item(db, product.id, variant_id=None, now=now)
         elif len(active_vars) > 1:
             # Rule A.2: Multi-variant product -> parent price never overrides variants. Base price is min active variant price.
             base_price = min(Decimal(str(v.price)) for v in active_vars)
@@ -388,6 +390,9 @@ def get_eligible_deals(
             SellerOffer.start_date <= now,
             SellerOffer.end_date >= now,
             Product.is_active == True,
+            Product.moderation_status == "APPROVED",
+            User.account_status == "ACTIVE",
+            User.deleted_at.is_(None),
             or_(
                 SellerOffer.variant_id.is_(None),
                 ProductVariant.is_active == True,

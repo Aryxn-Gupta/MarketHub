@@ -5,7 +5,7 @@ import {
   deriveStorefrontCategories,
 } from '../../../services/productService'
 
-export const STOREFRONT_PAGE_SIZE = 10
+export const STOREFRONT_PAGE_SIZE = 12
 
 export function useStorefrontCatalog() {
   const [storefrontProducts, setStorefrontProducts] = useState<PublicProduct[]>([])

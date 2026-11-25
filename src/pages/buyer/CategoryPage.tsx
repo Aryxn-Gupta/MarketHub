@@ -48,8 +48,8 @@ export function CategoryPage({
     return null
   }, [category, categorySlug, allCategories])
 
-  // Pagination & data fetching state (10 products per page)
-  const pageSize = 10
+  // Pagination & data fetching state (12 products per page)
+  const pageSize = 12
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [categoryProducts, setCategoryProducts] = useState<PublicProduct[]>([])
   const [totalProducts, setTotalProducts] = useState<number>(0)
@@ -119,9 +119,6 @@ export function CategoryPage({
     return allCategories.filter((c) => c.id !== currentCategory.id)
   }, [allCategories, currentCategory])
 
-  const startRecord = totalProducts === 0 ? 0 : (currentPage - 1) * pageSize + 1
-  const endRecord = Math.min(totalProducts, currentPage * pageSize)
-
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -187,7 +184,7 @@ export function CategoryPage({
             <div className="category-skeleton-title" />
             <div className="category-skeleton-desc" />
             <div className="products-grid" style={{ marginTop: '2.5rem' }} aria-label="Loading department products">
-              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
                 <article key={n} className="product-card" style={{ pointerEvents: 'none' }}>
                   <div className="product-skeleton-image" />
                   <div className="product-body">
@@ -267,14 +264,6 @@ export function CategoryPage({
               )}
 
               <div className="category-page-meta">
-                <span className="category-products-count">
-                  {totalProducts === 0
-                    ? 'No products currently listed'
-                    : `Showing ${startRecord}–${endRecord} of ${totalProducts} ${
-                        totalProducts === 1 ? 'handcrafted item' : 'handcrafted items'
-                      }`}
-                </span>
-
                 {/* Other Departments Quick Switcher */}
                 {otherCategories.length > 0 && (
                   <div className="category-switcher" role="navigation" aria-label="Switch department">

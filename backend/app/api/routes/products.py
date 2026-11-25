@@ -80,7 +80,7 @@ def list_public_products(
     search: str | None = Query(None, description="Search products by title or description"),
     in_stock_only: bool | None = Query(None, description="Filter only in-stock products"),
     page: int | None = Query(None, ge=1, description="1-based page number"),
-    limit: int = Query(10, ge=1, le=10),
+    limit: int = Query(12, ge=1, le=50),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
@@ -93,7 +93,7 @@ def list_public_products(
     - Product data must be valid (price > 0, non-empty name).
     - Stock quantity and availability status are calculated and exposed without leaking private seller credentials.
     """
-    limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
+    limit = min(max(limit, 1), 50) if isinstance(limit, int) else 12
     if isinstance(page, int) and page > 0:
         offset = (page - 1) * limit
     elif not isinstance(offset, int):

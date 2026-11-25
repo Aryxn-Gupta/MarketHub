@@ -18,7 +18,7 @@ def get_public_deals(
     max_price: Optional[float] = Query(None, ge=0, description="Maximum offer price"),
     search: Optional[str] = Query(None, description="Search term for product name, deal title, or seller"),
     sort_by: Optional[str] = Query("discount_desc", description="Sort order: discount_desc, price_asc, newest"),
-    limit: int = Query(10, ge=1, le=50, description="Page size limit"),
+    limit: int = Query(12, ge=1, le=50, description="Page size limit"),
     offset: int = Query(0, ge=0, description="Page offset"),
     db: Session = Depends(get_db),
 ):

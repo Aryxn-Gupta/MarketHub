@@ -17,7 +17,20 @@ interface SearchResultsPageProps {
   onRetry?: () => void
 }
 
-const PAGE_SIZE = 10
+const PAGE_SIZE = 12
+
+function getPageNumbers(current: number, total: number): (number | 'ellipsis')[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, 'ellipsis', total]
+  }
+  if (current >= total - 3) {
+    return [1, 'ellipsis', total - 4, total - 3, total - 2, total - 1, total]
+  }
+  return [1, 'ellipsis', current - 1, current, current + 1, 'ellipsis', total]
+}
 
 export function SearchResultsPage({
   query,
@@ -182,7 +195,7 @@ export function SearchResultsPage({
         // Only the latest search response controls the product grid
         setSearchResults(response.products || [])
         setTotalHits(response.total || 0)
-        setTotalPages(Math.max(1, response.total_pages || 1))
+        setTotalPages(response.total_pages || Math.max(1, Math.ceil((response.total || 0) / PAGE_SIZE)))
         setCategoryFacets(response.category_facets || {})
         setSearchMode(response.search_mode || null)
         setIsLoading(false)
@@ -320,16 +333,6 @@ export function SearchResultsPage({
 
           <div className="search-results-meta">
             <div className="search-results-count-group">
-              <span className="search-results-count">
-                {isLoading
-                  ? 'Searching catalog...'
-                  : totalHits > 0
-                  ? `Showing ${searchResults.length} of ${totalHits} ${
-                      totalHits === 1 ? 'product' : 'products'
-                    }`
-                  : 'No products found'}
-              </span>
-
               {searchMode && !isLoading && totalHits > 0 && (
                 <span
                   className={`search-mode-pill search-mode-${searchMode}`}
@@ -627,34 +630,25 @@ export function SearchResultsPage({
                 </button>
 
                 <div className="search-pagination-pages">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
-                    const isAdjacent = Math.abs(pageNum - currentPage) <= 1
-                    const isFirstOrLast = pageNum === 1 || pageNum === totalPages
-                    if (!isAdjacent && !isFirstOrLast) {
-                      if (pageNum === 2 || pageNum === totalPages - 1) {
-                        return (
-                          <span key={pageNum} className="search-pagination-ellipsis" aria-hidden="true">
-                            &hellip;
-                          </span>
-                        )
-                      }
-                      return null
-                    }
-
-                    return (
+                  {getPageNumbers(currentPage, totalPages).map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span key={`ellipsis-${idx}`} className="search-pagination-ellipsis" aria-hidden="true">
+                        &hellip;
+                      </span>
+                    ) : (
                       <button
-                        key={pageNum}
+                        key={item}
                         type="button"
                         className={`search-pagination-number ${
-                          pageNum === currentPage ? 'active' : ''
+                          item === currentPage ? 'active' : ''
                         }`}
-                        onClick={() => handlePageChange(pageNum)}
-                        aria-current={pageNum === currentPage ? 'page' : undefined}
+                        onClick={() => handlePageChange(item)}
+                        aria-current={item === currentPage ? 'page' : undefined}
                       >
-                        {pageNum}
+                        {item}
                       </button>
                     )
-                  })}
+                  )}
                 </div>
 
                 <button

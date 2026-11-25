@@ -212,20 +212,28 @@ export function StorefrontRoutes({
                 )
               }
               case 'featured': {
-                const isCurated = selectedCategoryId === 'ALL' && sec.products && sec.products.length > 0
-                const prodsToUse = isCurated ? sec.products : storefrontProducts
+                const hasRankedFeatured = Boolean(sec.products && sec.products.length > 0)
+                const baseFeatured = hasRankedFeatured ? sec.products : storefrontProducts
+                const prodsToUse =
+                  selectedCategoryId === 'ALL'
+                    ? baseFeatured
+                    : baseFeatured.filter(
+                        (p) =>
+                          p.category_id === selectedCategoryId ||
+                          Number(p.category_id) === Number(selectedCategoryId)
+                      )
                 return (
                   <FeaturedProductsSection
                     key={sec.section_key}
                     products={prodsToUse}
                     categories={categories}
                     selectedCategoryId={selectedCategoryId}
-                    totalMatchingCount={isCurated ? sec.products.length : totalStorefrontProducts}
+                    totalMatchingCount={hasRankedFeatured ? prodsToUse.length : totalStorefrontProducts}
                     totalCatalogCount={totalCatalogCount}
-                    isLoading={isLoadingProducts}
-                    isLoadingMore={isLoadingMoreProducts}
-                    hasMore={isCurated ? false : storefrontProducts.length < totalStorefrontProducts}
-                    error={productsError}
+                    isLoading={hasRankedFeatured ? false : isLoadingProducts}
+                    isLoadingMore={hasRankedFeatured ? false : isLoadingMoreProducts}
+                    hasMore={hasRankedFeatured ? false : storefrontProducts.length < totalStorefrontProducts}
+                    error={hasRankedFeatured ? null : productsError}
                     activeCategory={activeCategory}
                     onFilterCategory={onFilterCategory}
                     onLoadMore={onLoadMore}
@@ -251,17 +259,23 @@ export function StorefrontRoutes({
                   />
                 )
               }
+              case 'popular': {
+                const prodsToUse = sec.products && sec.products.length > 0 ? sec.products : []
+                return (
+                  <PopularPicksSection
+                    key={sec.section_key}
+                    products={prodsToUse}
+                    onSelectProduct={onSelectProduct}
+                    onAddToCart={onAddToCart}
+                    title={sec.title}
+                    subtitle={sec.subtitle || undefined}
+                  />
+                )
+              }
               default:
                 return null
             }
           })}
-
-          {/* Popular Picks */}
-          <PopularPicksSection
-            products={storefrontProducts}
-            onSelectProduct={onSelectProduct}
-            onAddToCart={onAddToCart}
-          />
 
           {/* 10. Newsletter */}
           <NewsletterSection />

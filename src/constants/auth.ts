@@ -71,7 +71,7 @@ export const SUPPORT_ENDPOINTS = {
 
 export const PUBLIC_ENDPOINTS = {
   CATEGORIES: `${API_BASE_URL}/api/categories`,
-  PRODUCTS: (categoryId?: number, search?: string, limit = 10, offset = 0, page?: number) => {
+  PRODUCTS: (categoryId?: number, search?: string, limit = 12, offset = 0, page?: number) => {
     const params = new URLSearchParams()
     if (categoryId) params.append('category_id', String(categoryId))
     if (search && search.trim()) params.append('search', search.trim())
@@ -117,6 +117,8 @@ export const PUBLIC_ENDPOINTS = {
     }
     if (params?.limit !== undefined && params.limit !== null) {
       searchParams.append('limit', String(params.limit))
+    } else {
+      searchParams.append('limit', '12')
     }
     const qs = searchParams.toString()
     return `${API_BASE_URL}/api/search/products${qs ? `?${qs}` : ''}`
