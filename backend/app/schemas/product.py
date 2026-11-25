@@ -20,6 +20,7 @@ from app.schemas.base import (
     PublicProductsListResponse,
     ReviewHelpfulVoteResponse,
     SearchProductsResponse,
+    SimilarProductsResponse,
 )
 
 __all__ = [
@@ -42,4 +43,5 @@ __all__ = [
     "PublicProductsListResponse",
     "ReviewHelpfulVoteResponse",
     "SearchProductsResponse",
+    "SimilarProductsResponse",
 ]

@@ -92,6 +92,13 @@ export interface PublicProduct {
   variant_count?: number
   variants?: ProductVariant[]
   seller_info?: SellerPublicInfo | null
+  similarity_score?: number | null
+}
+
+export interface SimilarProductsResponse {
+  items: PublicProduct[]
+  total: number
+  is_semantic: boolean
 }
 
 export interface PublicProductsResponse {

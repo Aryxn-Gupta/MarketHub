@@ -591,6 +591,26 @@ def get_public_product(
     )
 
 
+@router.get("/api/products/{product_id}/similar", response_model=SimilarProductsResponse)
+def get_similar_products_endpoint(
+    product_id: int,
+    limit: int = Query(8, ge=1, le=30, description="Maximum number of similar products to return"),
+    min_similarity: float | None = Query(None, ge=-1.0, le=1.0, description="Minimum cosine similarity threshold"),
+    db: Session = Depends(get_db),
+):
+    """Retrieve semantically similar products for a given source product.
+
+    Guarantees:
+    - Pure local semantic similarity powered by Ollama nomic-embed-text.
+    - Excludes the source product.
+    - Applies public eligibility filters (approved merchant, active, in stock).
+    - Falls back gracefully to category recommendations if embeddings are unpopulated,
+      transparently reporting is_semantic=False and similarity_score=None.
+    """
+    from app.services.similarity_service import get_similar_products
+    return get_similar_products(db, product_id, limit=limit, min_similarity=min_similarity)
+
+
 @router.get("/api/products/{product_id}/reviews", response_model=ProductReviewsSummaryResponse)
 def get_product_reviews(
     product_id: int,

@@ -338,57 +338,8 @@ class SearchSyncWorker:
         the outbox job, ensuring keyword search in Meilisearch remains operational.
         """
         try:
-            from embeddings import get_embedding_provider
-            provider = get_embedding_provider()
-            if not provider.is_configured():
-                return
-
-            from models import ProductEmbedding, Product
-            prod = db.query(Product).filter(Product.id == product_id).first()
-            if not prod:
-                return
-
-            existing = (
-                db.query(ProductEmbedding)
-                .filter(ProductEmbedding.product_id == product_id)
-                .first()
-            )
-
-            # Skip regeneration if content and model have not changed
-            if (
-                existing
-                and existing.model_name == provider.model_name
-                and prod.updated_at is not None
-                and existing.updated_at is not None
-                and prod.updated_at <= existing.updated_at
-            ):
-                return
-
-            text_repr = (
-                f"Product: {doc.get('name')}. Category: {doc.get('category_name')}. "
-                f"Store: {doc.get('seller_name')}. SKU: {doc.get('sku') or ''}. "
-                f"Description: {doc.get('description') or ''}"
-            )
-            vector = provider.generate_document_embedding(text_repr)
-            now_utc = datetime.now(timezone.utc)
-
-            if existing:
-                existing.embedding = vector
-                existing.dimensions = len(vector)
-                existing.model_name = provider.model_name
-                existing.updated_at = now_utc
-            else:
-                new_emb = ProductEmbedding(
-                    product_id=product_id,
-                    embedding=vector,
-                    dimensions=len(vector),
-                    model_name=provider.model_name,
-                    created_at=now_utc,
-                    updated_at=now_utc,
-                )
-                db.add(new_emb)
-            db.commit()
-            logger.info("Synchronized product embedding for product #%d", product_id)
+            from app.services.embedding_service import generate_product_embedding
+            generate_product_embedding(db, product_id, force=False)
         except Exception as exc:
             db.rollback()
             logger.warning(
@@ -400,15 +351,8 @@ class SearchSyncWorker:
     def _purge_product_embedding(self, db: Session, product_id: int) -> None:
         """Purge dense vector embedding for an ineligible or deleted product."""
         try:
-            from models import ProductEmbedding
-            deleted_count = (
-                db.query(ProductEmbedding)
-                .filter(ProductEmbedding.product_id == product_id)
-                .delete(synchronize_session=False)
-            )
-            if deleted_count > 0:
-                db.commit()
-                logger.info("Purged %d product embedding for product #%d", deleted_count, product_id)
+            from app.services.embedding_service import purge_product_embedding
+            purge_product_embedding(db, product_id)
         except Exception as exc:
             db.rollback()
             logger.debug("Product embedding purge skipped (table uninitialized): %s", exc)

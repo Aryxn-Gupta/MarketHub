@@ -504,6 +504,124 @@ class NvidiaEmbeddingProvider(BaseEmbeddingProvider):
         return embeddings
 
 
+class OllamaEmbeddingProvider(BaseEmbeddingProvider):
+    """Local Ollama embedding provider using nomic-embed-text.
+
+    Generates dense vector embeddings locally via Ollama's REST API (/api/embed).
+    Zero cloud API keys, zero external cost, runs fully on local hardware.
+    """
+
+    DEFAULT_MODEL = "nomic-embed-text:latest"
+    DEFAULT_BASE_URL = "http://localhost:11434"
+    DEFAULT_DIMENSIONS = 768
+
+    def __init__(
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        dimensions: int | None = None,
+    ):
+        self._base_url = (
+            base_url
+            or os.getenv("OLLAMA_BASE_URL", self.DEFAULT_BASE_URL)
+        ).strip().rstrip("/")
+        self._model = (
+            model
+            or os.getenv("OLLAMA_EMBED_MODEL")
+            or os.getenv("EMBEDDING_MODEL", self.DEFAULT_MODEL)
+        ).strip()
+        self._dimensions = dimensions or int(os.getenv("EMBEDDING_DIMENSIONS", str(self.DEFAULT_DIMENSIONS)))
+
+    @property
+    def provider_name(self) -> str:
+        return "ollama"
+
+    @property
+    def model_name(self) -> str:
+        return self._model
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimensions
+
+    def is_configured(self) -> bool:
+        return bool(self._base_url and self._model)
+
+    def _call_embed_api(self, text_or_texts: str | list[str]) -> list[list[float]]:
+        """Call Ollama /api/embed endpoint with resilient fallback to urllib."""
+        if not self.is_configured():
+            raise EmbeddingProviderNotConfiguredError(
+                "OllamaEmbeddingProvider is unconfigured: base_url or model is missing."
+            )
+
+        endpoint = f"{self._base_url}/api/embed"
+        payload = {
+            "model": self._model,
+            "input": text_or_texts,
+        }
+
+        try:
+            import httpx
+            with httpx.Client(timeout=30.0) as client:
+                response = client.post(endpoint, json=payload)
+                if response.status_code != 200:
+                    logger.error(
+                        "Ollama embed API error: status %d (%s)",
+                        response.status_code,
+                        response.text[:200],
+                    )
+                    raise EmbeddingProviderError(
+                        f"Ollama API returned HTTP {response.status_code}: {response.text[:200]}"
+                    )
+                data = response.json()
+        except ImportError:
+            import json
+            import urllib.request
+            req_data = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                endpoint,
+                data=req_data,
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=30.0) as resp:
+                    if resp.status != 200:
+                        raise EmbeddingProviderError(f"Ollama API returned HTTP {resp.status}")
+                    data = json.loads(resp.read().decode("utf-8"))
+            except Exception as exc:
+                logger.error("Ollama embedding connection error via urllib: %s", exc)
+                raise EmbeddingProviderError(f"Ollama embed request failed: {exc}") from exc
+        except Exception as exc:
+            logger.error("Ollama embedding network exception: %s", exc)
+            raise EmbeddingProviderError(f"Ollama embed request failed: {exc}") from exc
+
+        embeddings = data.get("embeddings")
+        if not embeddings or not isinstance(embeddings, list):
+            raise EmbeddingProviderError(f"Unexpected response format from Ollama: {data}")
+
+        if embeddings and len(embeddings[0]) != self._dimensions:
+            self._dimensions = len(embeddings[0])
+
+        return [[float(x) for x in emb] for emb in embeddings]
+
+    def generate_query_embedding(self, query: str) -> list[float]:
+        results = self._call_embed_api(query)
+        if not results:
+            raise EmbeddingProviderError("Ollama returned empty embedding list for query")
+        return results[0]
+
+    def generate_document_embedding(self, text: str) -> list[float]:
+        results = self._call_embed_api(text)
+        if not results:
+            raise EmbeddingProviderError("Ollama returned empty embedding list for document")
+        return results[0]
+
+    def generate_documents_batch(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        return self._call_embed_api(texts)
+
+
 class UnavailableEmbeddingProvider(BaseEmbeddingProvider):
     """Fallback provider when no valid embedding credentials are configured.
 
@@ -559,9 +677,9 @@ def get_embedding_provider() -> BaseEmbeddingProvider:
     """Return the configured singleton embedding provider.
 
     Resolution order:
-    1. Reads EMBEDDING_PROVIDER from environment (supports 'nvidia', 'gemini', 'openai').
-    2. Auto-detects based on available API keys if EMBEDDING_PROVIDER is unset or default.
-    3. If keys are missing, returns an UnavailableEmbeddingProvider with clear diagnostic info.
+    1. Reads EMBEDDING_PROVIDER from environment (supports 'ollama', 'nvidia', 'gemini', 'openai').
+    2. Auto-detects based on available config (prefers local Ollama when configured).
+    3. If unconfigured, returns an UnavailableEmbeddingProvider with clear diagnostic info.
     """
     global _provider_instance
     if _provider_instance is not None:
@@ -571,16 +689,38 @@ def get_embedding_provider() -> BaseEmbeddingProvider:
 
     # Auto-detect provider if unspecified
     if not target_provider:
-        if os.getenv("NVIDIA_API_KEY"):
+        if os.getenv("OLLAMA_BASE_URL") or os.getenv("OLLAMA_EMBED_MODEL"):
+            target_provider = "ollama"
+        elif os.getenv("NVIDIA_API_KEY"):
             target_provider = "nvidia"
         elif os.getenv("GEMINI_API_KEY"):
             target_provider = "gemini"
         elif os.getenv("OPENAI_API_KEY"):
             target_provider = "openai"
         else:
-            target_provider = "nvidia"
+            target_provider = "ollama"
 
-    if target_provider == "nvidia":
+    if target_provider == "ollama":
+        provider = OllamaEmbeddingProvider()
+        if provider.is_configured():
+            _provider_instance = provider
+            logger.info(
+                "Initialized OllamaEmbeddingProvider (model: %s, url: %s, dims: %d)",
+                _provider_instance.model_name,
+                provider._base_url,
+                _provider_instance.dimensions,
+            )
+        else:
+            _provider_instance = UnavailableEmbeddingProvider(
+                provider_name="ollama",
+                reason=(
+                    "Ollama is unconfigured. Set OLLAMA_BASE_URL (default: http://localhost:11434) "
+                    "and ensure nomic-embed-text is pulled."
+                ),
+            )
+            logger.info("Semantic vector search disabled: %s", _provider_instance.reason)
+
+    elif target_provider == "nvidia":
         nvidia_key = os.getenv("NVIDIA_API_KEY", "").strip()
         if nvidia_key:
             _provider_instance = NvidiaEmbeddingProvider(api_key=nvidia_key)
@@ -628,7 +768,7 @@ def get_embedding_provider() -> BaseEmbeddingProvider:
     else:
         _provider_instance = UnavailableEmbeddingProvider(
             provider_name=target_provider,
-            reason=f"Unsupported EMBEDDING_PROVIDER '{target_provider}'. Supported values: nvidia, gemini, openai.",
+            reason=f"Unsupported EMBEDDING_PROVIDER '{target_provider}'. Supported values: ollama, nvidia, gemini, openai.",
         )
         logger.warning(_provider_instance.reason)
 

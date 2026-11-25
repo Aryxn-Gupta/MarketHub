@@ -28,6 +28,7 @@ import {
   resolveProductImageUrl,
   checkProductDelivery,
   fetchProductInquiries,
+  fetchSimilarProducts,
 } from '../../services/productService'
 import { cartService } from '../../services/cartService'
 import { wishlistService } from '../../services/wishlistService'
@@ -358,13 +359,44 @@ export function ProductDetailPage({
     )
   }, [product, categories])
 
-  // Related Products from same category
-  const relatedProducts = useMemo(() => {
-    if (!product) return []
-    return allProducts
-      .filter((p) => p.id !== product.id && p.category_id === product.category_id)
-      .slice(0, 4)
-  }, [product, allProducts])
+  // Semantically Similar Products via local Ollama embeddings
+  const [similarProducts, setSimilarProducts] = useState<PublicProduct[]>([])
+  const [loadedProductId, setLoadedProductId] = useState<number | null>(null)
+  const [similarIsSemantic, setSimilarIsSemantic] = useState<boolean>(true)
+  const isSimilarLoading = loadedProductId !== productId
+
+  useEffect(() => {
+    let isCancelled = false
+
+    fetchSimilarProducts(productId, 8)
+      .then((res) => {
+        if (!isCancelled) {
+          setSimilarProducts(res.items || [])
+          setSimilarIsSemantic(Boolean(res.is_semantic))
+          setLoadedProductId(productId)
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to load similar products:', err)
+        if (!isCancelled) {
+          // Client-side fallback to same category products from allProducts if API fails
+          if (product) {
+            const fallback = allProducts
+              .filter((p) => p.id !== product.id && p.category_id === product.category_id)
+              .slice(0, 8)
+            setSimilarProducts(fallback)
+            setSimilarIsSemantic(false)
+          } else {
+            setSimilarProducts([])
+          }
+          setLoadedProductId(productId)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [productId, product, allProducts])
 
   // Recently Viewed Products
   const recentlyViewed = useMemo(() => {
@@ -1693,13 +1725,38 @@ export function ProductDetailPage({
           </div>
         </section>
 
-        {/* SECTION 7: Related Category Products */}
-        {relatedProducts.length > 0 && (
-          <section className="pdp-section pdp-related-section" aria-labelledby="related-heading">
+        {/* SECTION 7: Semantically Similar Products (Ollama nomic-embed-text) */}
+        {(isSimilarLoading || similarProducts.length > 0) && (
+          <section className="pdp-section pdp-related-section" aria-labelledby="similar-heading">
             <div className="pdp-section-header pdp-related-header-bar">
               <div>
-                <h2 id="related-heading" className="pdp-section-title">Similar Items You Might Like</h2>
-                <p className="pdp-section-subtitle">Curated recommendations from {categoryTitle}</p>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <h2 id="similar-heading" className="pdp-section-title" style={{ margin: 0 }}>
+                    Similar Items You Might Like
+                  </h2>
+                  {similarIsSemantic && (
+                    <span
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        padding: '0.2rem 0.55rem',
+                        borderRadius: '9999px',
+                        background: 'rgba(99, 102, 241, 0.12)',
+                        color: 'var(--color-primary, #6366f1)',
+                        border: '1px solid rgba(99, 102, 241, 0.25)',
+                      }}
+                    >
+                      AI Semantic Match
+                    </span>
+                  )}
+                </div>
+                <p className="pdp-section-subtitle" style={{ marginTop: '0.25rem' }}>
+                  {similarIsSemantic
+                    ? `Semantically matched items based on features, styling, and specifications`
+                    : `Curated recommendations from ${categoryTitle}`}
+                </p>
               </div>
               {categoryObject && (
                 <button
@@ -1713,11 +1770,33 @@ export function ProductDetailPage({
               )}
             </div>
 
-            <div className="products-grid" role="region" aria-label={`Related ${categoryTitle} products`}>
-              {relatedProducts.map((rel) => (
-                <ProductCard key={rel.id} product={rel} onSelectProduct={onSelectProduct} />
-              ))}
-            </div>
+            {isSimilarLoading ? (
+              <div
+                className="products-grid"
+                role="region"
+                aria-label="Loading similar products"
+                style={{ opacity: 0.6 }}
+              >
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="product-card skeleton-card"
+                    style={{
+                      height: '320px',
+                      borderRadius: '12px',
+                      background: 'rgba(150, 150, 150, 0.08)',
+                      animation: 'pulse 1.5s ease-in-out infinite',
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="products-grid" role="region" aria-label={`Similar products for ${product.name}`}>
+                {similarProducts.map((sim) => (
+                  <ProductCard key={sim.id} product={sim} onSelectProduct={onSelectProduct} />
+                ))}
+              </div>
+            )}
           </section>
         )}
 

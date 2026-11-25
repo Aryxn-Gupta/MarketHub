@@ -907,7 +907,16 @@ class PublicProductItem(BaseModel):
     variant_count: int = 0
     variants: list[ProductVariantItem] = Field(default_factory=list)
     seller_info: SellerPublicInfo | None = None
+    similarity_score: float | None = None
 
+    model_config = {"from_attributes": True}
+
+
+class SimilarProductsResponse(BaseModel):
+    """List of similar products returned by GET /api/products/{id}/similar."""
+    items: list[PublicProductItem]
+    total: int
+    is_semantic: bool = True
     model_config = {"from_attributes": True}
 
 

@@ -7,6 +7,7 @@ import type {
   SearchProductsResponse,
   DeliveryCheckResult,
   ProductInquiry,
+  SimilarProductsResponse,
 } from '../types/product'
 
 /**
@@ -425,4 +426,31 @@ export async function fetchProductInquiries(productId: number): Promise<ProductI
   const data = await res.json()
   return (data?.inquiries || []) as ProductInquiry[]
 }
+
+/**
+ * Fetches semantically similar products for a product using Ollama nomic-embed-text embeddings.
+ */
+export async function fetchSimilarProducts(
+  productId: number,
+  limit: number = 8
+): Promise<SimilarProductsResponse> {
+  const url = `${API_BASE_URL}/api/products/${productId}/similar?limit=${limit}`
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+    },
+  })
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    const message = typeof data?.detail === 'string'
+      ? data.detail
+      : `Unable to load similar products (HTTP ${res.status})`
+    throw new Error(message)
+  }
+
+  return (await res.json()) as SimilarProductsResponse
+}
+
 
