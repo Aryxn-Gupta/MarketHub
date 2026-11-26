@@ -11,6 +11,9 @@ from app.models.seller_offer import SellerOffer
 from app.models.product import Product, ProductVariant, Category
 from app.models.user import User, SellerApplication
 import search_sync
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def get_current_utc_time() -> datetime:
@@ -436,7 +439,18 @@ def get_eligible_deals(
         if orig_price > 0 and off_price < orig_price:
             discount_pct = round(((orig_price - off_price) / orig_price) * 100, 2)
 
+        # Filter out non-positive discounts or discounts below threshold
+        if discount_pct <= 0:
+            continue
         if min_discount is not None and discount_pct < min_discount:
+            continue
+
+        # Filter out invalid negative discount anomalies where offer price exceeds base catalog price
+        if prod and prod.price is not None and float(prod.price) > 0 and off_price > float(prod.price):
+            logger.warning(
+                "Offer %d for product %d excluded: offer price %.2f exceeds catalog base price %.2f",
+                off.id, prod.id, off_price, float(prod.price),
+            )
             continue
 
         # Record category facets

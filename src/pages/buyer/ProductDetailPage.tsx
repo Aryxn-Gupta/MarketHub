@@ -35,6 +35,7 @@ import { wishlistService } from '../../services/wishlistService'
 import { formatPrice } from '../../utils/currency'
 import { formatDate } from '../../utils/date'
 import { recentlyViewedService } from '../../services/recentlyViewedService'
+import { telemetryService } from '../../services/telemetryService'
 import { getToken } from '../../services/authService'
 import {
   fetchProductReviews,
@@ -244,6 +245,7 @@ export function ProductDetailPage({
         setProduct(data)
         setIsLoading(false)
         recentlyViewedService.addRecentlyViewed(data)
+        telemetryService.trackProductView(data.id, 'PDP')
         // Default select first available variant if present
         if (data.variants && data.variants.length > 0) {
           const firstInStock = data.variants.find((v) => v.stock_quantity > 0) || data.variants[0]

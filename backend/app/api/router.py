@@ -21,6 +21,7 @@ from app.api.routes import (
     deals,
     support,
     webhooks,
+    telemetry,
 )
 
 api_router = APIRouter()
@@ -43,4 +44,5 @@ api_router.include_router(homepage.router, tags=["Homepage"])
 api_router.include_router(deals.router, tags=["Deals"])
 api_router.include_router(support.router, tags=["Support"])
 api_router.include_router(webhooks.router, tags=["Webhooks"])
+api_router.include_router(telemetry.router, tags=["Telemetry"])
 

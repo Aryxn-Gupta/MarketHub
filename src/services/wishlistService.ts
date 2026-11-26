@@ -4,6 +4,7 @@
 
 import { WISHLIST_ENDPOINTS } from '../constants/auth'
 import { getToken, handleSessionExpired } from './authService'
+import { telemetryService } from './telemetryService'
 
 export interface WishlistItem {
   productId: number
@@ -88,6 +89,14 @@ class WishlistService {
 
     this.wishlistRevision += 1
     this.saveWishlist(wishlist)
+
+    // Fire-and-forget demand telemetry
+    if (exists) {
+      telemetryService.trackWishlistRemove(product.id, 'WISHLIST')
+    } else {
+      telemetryService.trackWishlistAdd(product.id, 'WISHLIST')
+    }
+
     if (getToken() && this.activeUserId !== null) {
       this.queueProductUpdate(product.id)
     }
@@ -142,6 +151,10 @@ class WishlistService {
 
     this.wishlistRevision += 1
     this.saveWishlist(wishlist)
+
+    // Fire-and-forget demand telemetry
+    telemetryService.trackWishlistAdd(product.id, 'WISHLIST')
+
     if (getToken() && this.activeUserId !== null) {
       this.queueProductUpdate(product.id)
     }
@@ -161,6 +174,9 @@ class WishlistService {
     wishlist = wishlist.filter((i) => i.productId !== productId)
     this.wishlistRevision += 1
     this.saveWishlist(wishlist)
+
+    // Fire-and-forget demand telemetry
+    telemetryService.trackWishlistRemove(productId, 'WISHLIST')
 
     if (getToken() && this.activeUserId !== null) {
       this.queueProductUpdate(productId)

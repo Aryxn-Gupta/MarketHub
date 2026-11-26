@@ -54,6 +54,13 @@ from app.models.seller import (
 from app.models.seller_offer import (
     SellerOffer,
 )
+from app.models.demand_telemetry import (
+    ProductDemandEvent,
+    SearchDemandEvent,
+)
+from app.models.trending import (
+    TrendingNowCache,
+)
 
 __all__ = [
     "Base",
@@ -90,4 +97,7 @@ __all__ = [
     "AdminAuditLog",
     "PlatformSetting",
     "SellerOffer",
+    "ProductDemandEvent",
+    "SearchDemandEvent",
+    "TrendingNowCache",
 ]

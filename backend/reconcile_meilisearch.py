@@ -279,6 +279,11 @@ def main() -> None:
         help="Surgically repair detected inconsistencies and drift",
     )
     parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Perform read-only audit without making changes (default behavior)",
+    )
+    parser.add_argument(
         "--verbose",
         action="store_true",
         help="Display detailed discrepancy field values in JSON",

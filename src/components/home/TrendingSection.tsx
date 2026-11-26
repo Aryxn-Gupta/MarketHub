@@ -106,17 +106,57 @@ export function TrendingSection({
           role="region"
           aria-label="Trending Products Carousel"
         >
-          {trendingProducts.map((product) => (
-            <div key={product.id} className="trending-carousel-item">
-              <ProductCard
-                product={product}
-                onSelectProduct={onSelectProduct}
-                onAddToCart={onAddToCart}
-                badgeText={(product.specifications?.badge as string) || "Trending"}
-                showQuickAdd={true}
-              />
-            </div>
-          ))}
+          {trendingProducts.map((product) => {
+            const badge = (product.specifications?.badge as string) || "Trending Now"
+            const trendReason = (product.specifications?.trend_reason as string) || null
+            return (
+              <div key={product.id} className="trending-carousel-item">
+                <ProductCard
+                  product={product}
+                  onSelectProduct={onSelectProduct}
+                  onAddToCart={onAddToCart}
+                  badgeText={badge}
+                  showQuickAdd={true}
+                  source="HOMEPAGE"
+                />
+                {trendReason && (
+                  <div
+                    className="trending-reason-caption"
+                    style={{
+                      fontSize: '0.75rem',
+                      color: 'var(--color-text-muted, #6b7280)',
+                      marginTop: '0.35rem',
+                      padding: '0 0.25rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '6px',
+                        height: '6px',
+                        borderRadius: '50%',
+                        backgroundColor: '#10b981',
+                        display: 'inline-block',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={trendReason}
+                    >
+                      {trendReason}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )
+          })}
         </div>
       </div>
     </section>

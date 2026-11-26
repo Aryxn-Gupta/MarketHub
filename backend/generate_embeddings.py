@@ -133,7 +133,7 @@ def generate_all_embeddings(
         pending_items: list[tuple[Product, str]] = []
         skipped_up_to_date = 0
 
-        for prod, cat_id, cat_name, cat_slug, user_id, user_name, shop_name in products_data:
+        for prod, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, *rest in products_data:
             resolved_seller = resolve_seller_name(shop_name, user_name, prod.seller_id)
             text_repr = build_product_text_representation(
                 product_name=prod.name,

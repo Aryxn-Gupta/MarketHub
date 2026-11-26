@@ -49,14 +49,17 @@ SEARCHABLE_ATTRIBUTES: list[str] = [
 ]
 FILTERABLE_ATTRIBUTES: list[str] = [
     "category_id",
+    "category_slug",
     "price",
     "stock_quantity",
     "seller_id",
     "is_in_stock",
+    "availability_status",
 ]
 SORTABLE_ATTRIBUTES: list[str] = [
     "price",
     "created_at",
+    "stock_quantity",
 ]
 RANKING_RULES: list[str] = [
     "words",

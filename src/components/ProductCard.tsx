@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { PublicProduct } from '../types/product'
 import { resolveProductImageUrl } from '../services/productService'
 import { wishlistService } from '../services/wishlistService'
 import { cartService } from '../services/cartService'
 import { formatPrice } from '../utils/currency'
+import { telemetryService, type DemandEventSource } from '../services/telemetryService'
 
 export interface ProductCardProps {
   product: PublicProduct
@@ -12,6 +13,7 @@ export interface ProductCardProps {
   onAddToCart?: (product: PublicProduct, message: string) => void
   showQuickAdd?: boolean
   badgeText?: string
+  source?: DemandEventSource
 }
 
 export function ProductCard({
@@ -21,12 +23,38 @@ export function ProductCard({
   onAddToCart,
   showQuickAdd = true,
   badgeText,
+  source = 'CATEGORY',
 }: ProductCardProps) {
   const [isWishlisted, setIsWishlisted] = useState<boolean>(() =>
     wishlistService.isInWishlist(product.id)
   )
   const [isAdding, setIsAdding] = useState(false)
   const [justAdded, setJustAdded] = useState(false)
+  const cardRef = useRef<HTMLElement | null>(null)
+
+  // IntersectionObserver for impression telemetry
+  useEffect(() => {
+    const node = cardRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            telemetryService.trackProductImpression(product.id, source)
+            observer.unobserve(entry.target)
+            observer.disconnect()
+          }
+        })
+      },
+      { threshold: 0.2 }
+    )
+
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+    }
+  }, [product.id, source])
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -93,6 +121,7 @@ export function ProductCard({
   const hasRating = typeof ratingVal === 'number' && ratingVal > 0
 
   const handleClick = () => {
+    telemetryService.trackProductClick(product.id, source)
     if (onSelectProduct) {
       onSelectProduct(product)
     }
@@ -101,6 +130,7 @@ export function ProductCard({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (onSelectProduct && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault()
+      telemetryService.trackProductClick(product.id, source)
       onSelectProduct(product)
     }
   }
@@ -140,6 +170,7 @@ export function ProductCard({
 
   return (
     <article
+      ref={cardRef}
       className={`product-card ${onSelectProduct ? 'product-card-interactive' : ''}`}
       role={onSelectProduct ? 'button' : undefined}
       tabIndex={onSelectProduct ? 0 : undefined}

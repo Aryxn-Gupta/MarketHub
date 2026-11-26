@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import defaultdict
 import math
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -431,7 +432,16 @@ def calculate_popular_scores(
     )
     returns_summary = {r[0]: int(r[1]) for r in returns_rows}
 
-    eligible_ids = set(row[0] for row in db.query(Product.id).filter(*public_product_filters()).all())
+    eligible_products_rows = (
+        db.query(Product.id, Product.category_id, Product.seller_id)
+        .filter(*public_product_filters())
+        .all()
+    )
+    eligible_meta: Dict[int, Dict[str, Any]] = {
+        row[0]: {"category_id": row[1], "seller_id": row[2]}
+        for row in eligible_products_rows
+    }
+    eligible_ids = set(eligible_meta.keys())
 
     scored_items: List[Tuple[int, float, Dict[str, Any]]] = []
 
@@ -459,6 +469,7 @@ def calculate_popular_scores(
         final_score = round(base_sales_score + review_score, 4)
 
         if final_score > 0:
+            meta_info = eligible_meta.get(pid, {})
             metadata = {
                 "net_units": net_units,
                 "distinct_buyers": distinct_buyers,
@@ -466,6 +477,8 @@ def calculate_popular_scores(
                 "avg_rating": round(avg_rating, 2),
                 "review_count": review_count,
                 "return_ratio": round(return_ratio, 4),
+                "category_id": meta_info.get("category_id"),
+                "seller_id": meta_info.get("seller_id"),
             }
             scored_items.append((pid, final_score, metadata))
 
@@ -475,14 +488,103 @@ def calculate_popular_scores(
         reverse=True,
     )
 
-    # Cold-start fallback if fewer than limit items
-    if len(scored_items) < limit:
-        already_used = set(excluded_product_ids).union(item[0] for item in scored_items)
-        cold_start = _get_cold_start_products(db, exclude_ids=already_used, limit=limit - len(scored_items))
-        for pid in cold_start:
-            scored_items.append((pid, 0.0001, {"cold_start": True}))
+    # Phase 4 P1 Fix: Category diversity (max 3) & Seller diversity (max 2) with controlled backfill
+    selected_items: List[Tuple[int, float, Dict[str, Any]]] = []
+    deferred_items: List[Tuple[int, float, Dict[str, Any]]] = []
+    selected_pids: Set[int] = set()
+    category_counts: Dict[int, int] = defaultdict(int)
+    seller_counts: Dict[int, int] = defaultdict(int)
 
-    return scored_items[:limit]
+    # Pass 1: Strict diversity limits (category <= 3, seller <= 2) in exact rank order
+    for item in scored_items:
+        pid, score, meta = item
+        cid = meta.get("category_id")
+        sid = meta.get("seller_id")
+
+        cat_ok = (cid is None or category_counts[cid] < 3)
+        seller_ok = (sid is None or seller_counts[sid] < 2)
+
+        if cat_ok and seller_ok:
+            if cid is not None:
+                category_counts[cid] += 1
+            if sid is not None:
+                seller_counts[sid] += 1
+            selected_items.append(item)
+            selected_pids.add(pid)
+            if len(selected_items) >= limit:
+                break
+        else:
+            deferred_items.append(item)
+
+    # Pass 2: Cold-start diversity backfill - attempt filling remaining slots with diverse cold-start products
+    if len(selected_items) < limit:
+        already_used = set(excluded_product_ids).union(selected_pids)
+        needed = limit - len(selected_items)
+        cold_start_ids = _get_cold_start_products(db, exclude_ids=already_used, limit=needed * 4)
+
+        cold_meta_rows = db.query(Product.id, Product.category_id, Product.seller_id).filter(Product.id.in_(cold_start_ids)).all()
+        cold_meta_map = {r[0]: {"category_id": r[1], "seller_id": r[2]} for r in cold_meta_rows}
+
+        deferred_cold = []
+        for cpid in cold_start_ids:
+            if cpid in selected_pids or cpid in excluded_product_ids:
+                continue
+            cmeta = cold_meta_map.get(cpid, {})
+            cid = cmeta.get("category_id")
+            sid = cmeta.get("seller_id")
+            if (cid is None or category_counts[cid] < 3) and (sid is None or seller_counts[sid] < 2):
+                if cid is not None:
+                    category_counts[cid] += 1
+                if sid is not None:
+                    seller_counts[sid] += 1
+                selected_items.append((cpid, 0.0001, {"cold_start": True, "category_id": cid, "seller_id": sid}))
+                selected_pids.add(cpid)
+                if len(selected_items) >= limit:
+                    break
+            else:
+                deferred_cold.append(cpid)
+
+    # Pass 3: Controlled relaxation - if under limit, relax seller cap while strictly preserving category cap <= 3
+    if len(selected_items) < limit and deferred_items:
+        logger.info(
+            "Popular Picks: Selected %d/%d under strict diversity. Relaxing seller cap (seller <= 2) while maintaining category cap (cat <= 3).",
+            len(selected_items), limit
+        )
+        remaining_deferred = []
+        for item in deferred_items:
+            pid, score, meta = item
+            if pid in selected_pids:
+                continue
+            cid = meta.get("category_id")
+            if cid is None or category_counts[cid] < 3:
+                if cid is not None:
+                    category_counts[cid] += 1
+                sid = meta.get("seller_id")
+                if sid is not None:
+                    seller_counts[sid] += 1
+                selected_items.append(item)
+                selected_pids.add(pid)
+                if len(selected_items) >= limit:
+                    break
+            else:
+                remaining_deferred.append(item)
+        deferred_items = remaining_deferred
+
+    # Pass 4: Controlled relaxation - if still under limit, relax category cap for remaining items
+    if len(selected_items) < limit and deferred_items:
+        logger.warning(
+            "Popular Picks: Selected %d/%d after seller relaxation. Relaxing category cap to satisfy quota from remaining scored items.",
+            len(selected_items), limit
+        )
+        for item in deferred_items:
+            pid = item[0]
+            if pid not in selected_pids:
+                selected_items.append(item)
+                selected_pids.add(pid)
+                if len(selected_items) >= limit:
+                    break
+
+    return selected_items[:limit]
 
 
 def calculate_featured_scores(
@@ -859,21 +961,49 @@ def refresh_homepage_rankings_cache(
     deals_pids: Set[int] = set()
     try:
         from app.services.offer_service import get_eligible_deals
-        deals_data = get_eligible_deals(db, limit=8, enforce_diversity=True, now=now)
+        deals_data = get_eligible_deals(db, limit=8, enforce_diversity=True, now=now, min_discount=10.0)
         deals_pids = set(d["product_id"] for d in deals_data.get("items", []))
     except Exception as exc:
         logger.warning("Could not fetch eligible deals for deduplication cascade: %s", exc)
 
-    # 1. Compute Trending Now
-    trending_ranked = calculate_trending_scores(db, now=now, limit=30)
-    trending_pids = set(item[0] for item in trending_ranked[:8])
+    # 1. Resolve Active Trending Now Product IDs (Phase 3 TrendingNowCache priority, Phase 1 fallback)
+    from app.models.trending import TrendingNowCache
+    latest_t_ver = db.query(func.max(TrendingNowCache.version)).filter(TrendingNowCache.is_active == True).scalar()
+    active_trending_rows: List[TrendingNowCache] = []
+    if latest_t_ver:
+        active_trending_rows = (
+            db.query(TrendingNowCache)
+            .filter(TrendingNowCache.version == latest_t_ver, TrendingNowCache.is_active == True)
+            .order_by(TrendingNowCache.rank.asc())
+            .limit(30)
+            .all()
+        )
 
-    # 2. Compute Popular Picks with Trending deduplication
+    trending_ranked = []
+    if active_trending_rows:
+        trending_pids = set(r.product_id for r in active_trending_rows[:10])
+    else:
+        # Fallback to Phase 1 calculated trending velocity if Phase 3 cache is not yet seeded
+        trending_ranked = calculate_trending_scores(db, now=now, limit=30)
+        trending_pids = set(item[0] for item in trending_ranked[:8])
+
+    # 2. Compute Popular Picks with Deals + Trending deduplication cascade
+    # Preserve current active Featured top-8 candidates from being consumed by Popular cold-start backfill
+    latest_f_ver = db.query(func.max(HomepageRankingsCache.version)).filter(HomepageRankingsCache.section_key == "featured").scalar()
+    active_featured_pids: Set[int] = set()
+    if latest_f_ver:
+        active_featured_pids = set(
+            r[0] for r in db.query(HomepageRankingsCache.product_id)
+            .filter(HomepageRankingsCache.section_key == "featured", HomepageRankingsCache.version == latest_f_ver)
+            .limit(8).all()
+        )
+
+    popular_excluded = deals_pids | trending_pids | active_featured_pids
     popular_ranked = calculate_popular_scores(
         db,
         now=now,
         limit=30,
-        excluded_product_ids=trending_pids,
+        excluded_product_ids=popular_excluded,
     )
     popular_pids = set(item[0] for item in popular_ranked[:8])
 
@@ -890,21 +1020,51 @@ def refresh_homepage_rankings_cache(
     max_ver = db.query(func.coalesce(func.max(HomepageRankingsCache.version), 0)).scalar()
     new_version = int(max_ver) + 1
 
-    # 5. Insert New Ranked Rows
+    # 5. Insert New Ranked Rows (Synchronizing Phase 3 Trending Now or Phase 1 fallback)
     new_cache_rows: List[HomepageRankingsCache] = []
 
-    for rank_idx, (pid, score, meta) in enumerate(trending_ranked, start=1):
-        new_cache_rows.append(
-            HomepageRankingsCache(
-                section_key="trending",
-                product_id=pid,
-                rank=rank_idx,
-                score=Decimal(str(score)),
-                version=new_version,
-                calculation_timestamp=now,
-                metadata_json=json.dumps(meta),
+    if active_trending_rows:
+        for r in active_trending_rows:
+            badge_label = "Trending Now"
+            if r.classification == "EMERGING_TREND":
+                badge_label = "Emerging Trend"
+            elif r.classification == "SEASONAL_CONTEXT":
+                badge_label = "Seasonal Pick"
+
+            meta = {
+                "classification": r.classification,
+                "badge": badge_label,
+                "trend_reason": r.trend_reason or "Trending Now",
+                "confidence": float(r.confidence),
+                "growth_rate": float(r.growth_rate),
+                "demand_score": float(r.demand_score),
+            }
+            new_cache_rows.append(
+                HomepageRankingsCache(
+                    section_key="trending",
+                    product_id=r.product_id,
+                    rank=r.rank,
+                    score=Decimal(str(r.score)),
+                    version=new_version,
+                    calculation_timestamp=now,
+                    metadata_json=json.dumps(meta),
+                )
             )
-        )
+        trending_count = len(active_trending_rows)
+    else:
+        for rank_idx, (pid, score, meta) in enumerate(trending_ranked, start=1):
+            new_cache_rows.append(
+                HomepageRankingsCache(
+                    section_key="trending",
+                    product_id=pid,
+                    rank=rank_idx,
+                    score=Decimal(str(score)),
+                    version=new_version,
+                    calculation_timestamp=now,
+                    metadata_json=json.dumps(meta),
+                )
+            )
+        trending_count = len(trending_ranked)
 
     for rank_idx, (pid, score, meta) in enumerate(popular_ranked, start=1):
         new_cache_rows.append(
@@ -943,14 +1103,14 @@ def refresh_homepage_rankings_cache(
         "Homepage rankings cache atomically refreshed to version %d. "
         "Trending: %d, Popular: %d, Featured: %d.",
         new_version,
-        len(trending_ranked),
+        trending_count,
         len(popular_ranked),
         len(featured_ranked),
     )
 
     return {
         "version": new_version,
-        "trending_count": len(trending_ranked),
+        "trending_count": trending_count,
         "popular_count": len(popular_ranked),
         "featured_count": len(featured_ranked),
     }
@@ -989,7 +1149,19 @@ def get_cached_ranking_products(
         if section_key == "trending":
             ranked_tuples = calculate_trending_scores(db, now=now, limit=limit)
         elif section_key == "popular":
-            ranked_tuples = calculate_popular_scores(db, now=now, limit=limit)
+            fallback_excluded: Set[int] = set()
+            try:
+                from app.services.offer_service import get_eligible_deals
+                d_data = get_eligible_deals(db, limit=8, enforce_diversity=True, now=now, min_discount=10.0)
+                fallback_excluded.update(d["product_id"] for d in d_data.get("items", []))
+            except Exception:
+                pass
+            from app.models.trending import TrendingNowCache
+            latest_t = db.query(func.max(TrendingNowCache.version)).filter(TrendingNowCache.is_active == True).scalar()
+            if latest_t:
+                t_rows = db.query(TrendingNowCache.product_id).filter(TrendingNowCache.version == latest_t, TrendingNowCache.is_active == True).limit(10).all()
+                fallback_excluded.update(r[0] for r in t_rows)
+            ranked_tuples = calculate_popular_scores(db, now=now, limit=limit, excluded_product_ids=fallback_excluded)
         else:
             ranked_tuples = calculate_featured_scores(db, now=now, limit=limit)
 

@@ -36,6 +36,8 @@ from app.services.ranking_service import (
 
 logger = logging.getLogger("markethub.ranking_worker")
 
+_active_worker_instance: Optional[HomepageRankingWorker] = None
+
 
 class HomepageRankingWorker:
     """Embedded background worker for periodic homepage ranking calculation."""
@@ -45,17 +47,25 @@ class HomepageRankingWorker:
         interval_seconds: Optional[float] = None,
         db_factory=SessionLocal,
     ):
+        global _active_worker_instance
         if interval_seconds is None:
-            # Default to 3600 seconds (1 hour); can be overridden via environment
-            env_val = os.getenv("RANKING_WORKER_INTERVAL_SECONDS", "3600")
+            # Default to 900 seconds (15 minutes); can be overridden via environment
+            env_val = os.getenv("RANKING_WORKER_INTERVAL_SECONDS", "900")
             try:
                 interval_seconds = float(env_val)
             except ValueError:
-                interval_seconds = 3600.0
+                interval_seconds = 900.0
 
         self.interval_seconds = max(5.0, float(interval_seconds))
         self.db_factory = db_factory
         self._stop_event = threading.Event()
+        self.last_successful_run_at: Optional[datetime] = None
+        self.last_attempt_at: Optional[datetime] = None
+        self.last_run_duration_ms: float = 0.0
+        self.last_error: Optional[str] = None
+        self.run_count: int = 0
+        self.success_count: int = 0
+        _active_worker_instance = self
 
     def stop(self) -> None:
         """Signal the worker to stop processing."""
@@ -66,10 +76,27 @@ class HomepageRankingWorker:
     def is_stopped(self) -> bool:
         return self._stop_event.is_set()
 
+    def get_status(self) -> dict[str, Any]:
+        """Return runtime diagnostic telemetry for health monitoring."""
+        return {
+            "worker": "HomepageRankingWorker",
+            "interval_seconds": self.interval_seconds,
+            "is_stopped": self.is_stopped,
+            "run_count": self.run_count,
+            "success_count": self.success_count,
+            "last_attempt_at": self.last_attempt_at.isoformat() if self.last_attempt_at else None,
+            "last_successful_run_at": self.last_successful_run_at.isoformat() if self.last_successful_run_at else None,
+            "last_run_duration_ms": round(self.last_run_duration_ms, 2),
+            "last_error": self.last_error,
+        }
+
     def run_once(self) -> bool:
         """Execute a single atomic ranking refresh with advisory lock protection.
         Returns True if execution ran, False if skipped due to locked or error.
         """
+        start_t = time.perf_counter()
+        self.last_attempt_at = datetime.now(timezone.utc)
+        self.run_count += 1
         db = self.db_factory()
         lock_acquired = False
         try:
@@ -81,11 +108,28 @@ class HomepageRankingWorker:
 
             logger.info("Ranking advisory lock acquired. Refreshing homepage rankings cache...")
             now = datetime.now(timezone.utc)
+
+            # 1. Execute Phase 3 Trending Now Engine (Retention + Demand Aggregation + External Trends + Scoring)
+            try:
+                from app.services.trending_engine_service import trending_engine_service
+                trending_summary = trending_engine_service.execute_trending_pipeline(db, now=now)
+                logger.info("Phase 3 Trending Now Engine executed: status=%s, items=%s", trending_summary.get("status"), trending_summary.get("cached_items_count"))
+            except Exception as t_exc:
+                logger.error("Error executing Phase 3 Trending Now pipeline: %s", t_exc, exc_info=True)
+
+            # 2. Refresh Popular Picks and Featured Products rankings
             stats = refresh_homepage_rankings_cache(db, now=now)
             logger.info("Homepage rankings refreshed successfully: %s", stats)
+
+            self.last_successful_run_at = now
+            self.last_run_duration_ms = (time.perf_counter() - start_t) * 1000.0
+            self.success_count += 1
+            self.last_error = None
             return True
 
         except Exception as exc:
+            self.last_error = str(exc)
+            self.last_run_duration_ms = (time.perf_counter() - start_t) * 1000.0
             logger.error("Error executing homepage ranking refresh: %s", exc, exc_info=True)
             db.rollback()
             return False
@@ -121,3 +165,14 @@ class HomepageRankingWorker:
                 self.run_once()
 
         logger.info("HomepageRankingWorker stopped.")
+
+
+def get_active_ranking_worker_status() -> dict[str, Any]:
+    """Return runtime diagnostic telemetry for health monitoring."""
+    if _active_worker_instance is not None:
+        return _active_worker_instance.get_status()
+    return {
+        "worker": "HomepageRankingWorker",
+        "status": "NOT_INITIALIZED",
+        "interval_seconds": float(os.getenv("RANKING_WORKER_INTERVAL_SECONDS", "900")),
+    }

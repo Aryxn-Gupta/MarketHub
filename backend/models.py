@@ -35,4 +35,7 @@ from app.models import (
     SellerNotification,
     SellerAuditLog,
     SellerOffer,
+    ProductDemandEvent,
+    SearchDemandEvent,
+    TrendingNowCache,
 )

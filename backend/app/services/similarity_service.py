@@ -9,14 +9,17 @@ Provides:
 
 from __future__ import annotations
 
+from collections import defaultdict
 import logging
 import os
+import re
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import case
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app.models.order import OrderItem
 from app.models.product import Product, ProductEmbedding
 from app.models.user import SellerApplication
 from app.schemas.base import PublicProductItem
@@ -25,6 +28,18 @@ from embeddings import cosine_similarity
 from product_visibility import public_product_filters
 
 logger = logging.getLogger("markethub.similarity.service")
+
+
+def _tokenize_title(title: str) -> set[str]:
+    """Tokenize product title into normalized lowercase words for token overlap evaluation."""
+    return set(re.findall(r"\b[a-z0-9]{2,}\b", (title or "").lower()))
+
+
+def _title_token_overlap(tokens_a: set[str], tokens_b: set[str]) -> float:
+    """Compute token overlap ratio between two token sets."""
+    if not tokens_a or not tokens_b:
+        return 0.0
+    return len(tokens_a & tokens_b) / max(len(tokens_a), len(tokens_b))
 
 
 def _get_store_names(db: Session, seller_ids: set[int]) -> dict[int, str]:
@@ -99,8 +114,18 @@ def get_similar_products(
     if source_emb and source_emb.embedding:
         pub_filters = public_product_filters(require_available_stock=True)
 
-        # Pool A: Same-category candidates (bounded to 50 items)
-        same_cat_rows = (
+        # Pre-compute demand subquery for hybrid candidate selection (orders-based demand)
+        demand_sq = (
+            db.query(
+                OrderItem.product_id.label("pid"),
+                func.count(OrderItem.id).label("demand_score"),
+            )
+            .group_by(OrderItem.product_id)
+            .subquery()
+        )
+
+        # Pool A: Same-category candidates (25 recent + 25 highest-demand, up to 50 deduplicated)
+        recent_same_cat = (
             db.query(Product, ProductEmbedding.embedding)
             .join(ProductEmbedding, Product.id == ProductEmbedding.product_id)
             .options(
@@ -113,16 +138,38 @@ def get_similar_products(
                 *pub_filters,
             )
             .order_by(Product.created_at.desc())
-            .limit(50)
+            .limit(25)
             .all()
         )
+        recent_same_ids = {prod.id for prod, _ in recent_same_cat}
 
+        demand_same_cat = (
+            db.query(Product, ProductEmbedding.embedding)
+            .join(ProductEmbedding, Product.id == ProductEmbedding.product_id)
+            .outerjoin(demand_sq, Product.id == demand_sq.c.pid)
+            .options(
+                joinedload(Product.category),
+                selectinload(Product.variants),
+            )
+            .filter(
+                Product.id != product_id,
+                Product.id.notin_(recent_same_ids),
+                Product.category_id == source_product.category_id,
+                *pub_filters,
+            )
+            .order_by(func.coalesce(demand_sq.c.demand_score, 0).desc(), Product.created_at.desc())
+            .limit(25)
+            .all()
+        )
+        same_cat_rows = recent_same_cat + demand_same_cat
         same_cat_ids = {prod.id for prod, _ in same_cat_rows}
         excluded_ids = same_cat_ids | {product_id}
 
-        # Pool B: Cross-category candidates (bounded to 50 items + any deficit from Pool A)
+        # Pool B: Cross-category candidates (25 recent + 25 highest-demand + deficit from Pool A)
         cross_cat_limit = 50 + max(0, 50 - len(same_cat_rows))
-        cross_cat_rows = (
+        half_cross = cross_cat_limit // 2
+
+        recent_cross = (
             db.query(Product, ProductEmbedding.embedding)
             .join(ProductEmbedding, Product.id == ProductEmbedding.product_id)
             .options(
@@ -135,9 +182,29 @@ def get_similar_products(
                 *pub_filters,
             )
             .order_by(Product.created_at.desc())
-            .limit(cross_cat_limit)
+            .limit(half_cross)
             .all()
         )
+        recent_cross_ids = {prod.id for prod, _ in recent_cross}
+
+        demand_cross = (
+            db.query(Product, ProductEmbedding.embedding)
+            .join(ProductEmbedding, Product.id == ProductEmbedding.product_id)
+            .outerjoin(demand_sq, Product.id == demand_sq.c.pid)
+            .options(
+                joinedload(Product.category),
+                selectinload(Product.variants),
+            )
+            .filter(
+                Product.id.notin_(excluded_ids | recent_cross_ids),
+                Product.category_id != source_product.category_id,
+                *pub_filters,
+            )
+            .order_by(func.coalesce(demand_sq.c.demand_score, 0).desc(), Product.created_at.desc())
+            .limit(cross_cat_limit - len(recent_cross))
+            .all()
+        )
+        cross_cat_rows = recent_cross + demand_cross
 
         # Combined stratified candidate pool (max 100 total candidates, 0 duplicates)
         candidate_rows = same_cat_rows + cross_cat_rows
@@ -150,7 +217,39 @@ def get_similar_products(
 
         # Sort descending by similarity score
         scored.sort(key=lambda x: x[1], reverse=True)
-        top_candidates = scored[:limit]
+
+        # Phase 4 P1: Near-duplicate title suppression & seller diversity cap (max 2 per seller)
+        selected_candidates: list[tuple[Product, float]] = []
+        seller_counts: dict[int, int] = defaultdict(int)
+
+        for prod, sim in scored:
+            sid = prod.seller_id
+            # Enforce seller diversity cap: max 2 products per seller in similar products
+            if sid is not None and seller_counts[sid] >= 2:
+                continue
+
+            # Enforce near-duplicate title suppression (same seller with >= 0.80 token overlap)
+            prod_tokens = _tokenize_title(prod.name)
+            is_near_duplicate = False
+            for existing_prod, _ in selected_candidates:
+                if existing_prod.seller_id == sid:
+                    existing_tokens = _tokenize_title(existing_prod.name)
+                    overlap = _title_token_overlap(prod_tokens, existing_tokens)
+                    if overlap >= 0.80:
+                        is_near_duplicate = True
+                        break
+
+            if is_near_duplicate:
+                continue
+
+            selected_candidates.append((prod, sim))
+            if sid is not None:
+                seller_counts[sid] += 1
+
+            if len(selected_candidates) >= limit:
+                break
+
+        top_candidates = selected_candidates
 
     # 5. Build response: Semantic or Fallback
     if top_candidates:

@@ -5,6 +5,7 @@
 
 import { CART_ENDPOINTS } from '../constants/auth'
 import { getToken, handleSessionExpired } from './authService'
+import { telemetryService } from './telemetryService'
 import type { CartResponse } from '../types/order'
 
 export interface CartItem {
@@ -231,6 +232,9 @@ class CartService {
 
     this.saveCart(cart)
 
+    // Fire-and-forget demand telemetry
+    telemetryService.trackCartAdd(item.productId, 'CART')
+
     // Background sync to backend if user is authenticated
     const token = getToken()
     if (token && this.activeUserId !== null) {
@@ -269,6 +273,11 @@ class CartService {
     const item = cart.find((i) => i.id === id)
     const updated = cart.filter((i) => i.id !== id)
     this.saveCart(updated)
+
+    // Fire-and-forget demand telemetry
+    if (item) {
+      telemetryService.trackCartRemove(item.productId, 'CART')
+    }
 
     const token = getToken()
     if (token && this.activeUserId !== null && item) {

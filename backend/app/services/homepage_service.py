@@ -5,7 +5,9 @@ the ranking engine (Phase 2 & Phase 4), seller deals (Phase 3), and categories.
 Manual curation has been completely deprecated and removed.
 """
 
+from collections import defaultdict
 from datetime import datetime, timezone
+import time
 from typing import Any, Dict, List, Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -69,6 +71,7 @@ AUTOMATIC_HOMEPAGE_SECTIONS_SPEC = [
 def serialize_public_product_model(
     p: Product,
     store_names: Optional[Dict[int, str]] = None,
+    extra_specs: Optional[Dict[str, Any]] = None,
 ) -> PublicProductItem:
     """Serializes a Product ORM model into PublicProductItem."""
     cat_name = p.category.name if p.category else ""
@@ -86,6 +89,8 @@ def serialize_public_product_model(
         avail_status = "IN_STOCK"
 
     specs = dict(p.specifications or {})
+    if extra_specs:
+        specs.update(extra_specs)
 
     return PublicProductItem(
         id=p.id,
@@ -143,6 +148,20 @@ def serialize_deal_to_public_product(
     if not p:
         return None
 
+    # Guard against invalid or sub-10% discounts for homepage Deals
+    disc_percentage = float(deal_dict.get("discount_percentage") or 0.0)
+    if disc_percentage < 10.0:
+        return None
+
+    # Guard against invalid negative discounts where offer price exceeds base catalog price
+    off_price = float(deal_dict.get("offer_price") or 0.0)
+    if p.price is not None and float(p.price) > 0 and off_price > float(p.price):
+        logger.warning(
+            "Excluding deal for product %d: offer price %.2f exceeds catalog base price %.2f",
+            p.id, off_price, float(p.price)
+        )
+        return None
+
     cat_name = p.category.name if p.category else ""
     s_name = (store_names.get(p.seller_id) if store_names else None) or deal_dict.get("seller_shop_name") or "MarketHub Merchant"
 
@@ -186,11 +205,32 @@ def serialize_deal_to_public_product(
     )
 
 
-def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse]:
-    """Generates all 6 autonomous homepage sections dynamically from database and ranking cache."""
-    now = datetime.now(timezone.utc)
+# Phase 4 P2: Thread-safe in-memory 5-minute TTL caching for homepage metadata
+_METADATA_CACHE: Dict[str, Any] = {
+    "cat_counts": None,
+    "store_names": None,
+    "last_updated": 0.0,
+}
+_METADATA_CACHE_TTL_SECONDS = 300.0  # 5 minutes
 
-    # Pre-fetch category counts and store names for optimal query performance
+
+def invalidate_homepage_metadata_cache() -> None:
+    """Clear homepage metadata cache for testing or immediate invalidation."""
+    _METADATA_CACHE["cat_counts"] = None
+    _METADATA_CACHE["store_names"] = None
+    _METADATA_CACHE["last_updated"] = 0.0
+
+
+def _get_cached_homepage_metadata(db: Session) -> tuple[Dict[int, int], Dict[int, str]]:
+    """Retrieve pre-fetched category counts and approved store names with 5-minute TTL caching."""
+    now_ts = time.time()
+    if (
+        _METADATA_CACHE["cat_counts"] is not None
+        and _METADATA_CACHE["store_names"] is not None
+        and (now_ts - _METADATA_CACHE["last_updated"]) < _METADATA_CACHE_TTL_SECONDS
+    ):
+        return _METADATA_CACHE["cat_counts"], _METADATA_CACHE["store_names"]
+
     cat_counts = dict(
         db.query(Product.category_id, func.count(Product.id))
         .filter(*public_product_filters())
@@ -202,6 +242,20 @@ def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse
         .filter(SellerApplication.status == "APPROVED")
         .all()
     )
+
+    _METADATA_CACHE["cat_counts"] = cat_counts
+    _METADATA_CACHE["store_names"] = store_names
+    _METADATA_CACHE["last_updated"] = now_ts
+
+    return cat_counts, store_names
+
+
+def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse]:
+    """Generates all 6 autonomous homepage sections dynamically from database and ranking cache."""
+    now = datetime.now(timezone.utc)
+
+    # Pre-fetch category counts and store names using 5-minute TTL cache
+    cat_counts, store_names = _get_cached_homepage_metadata(db)
 
     sections_response: List[HomepageSectionResponse] = []
 
@@ -228,13 +282,107 @@ def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse
             categories_resp = [serialize_category_model(c, cat_counts) for c in all_cats]
 
         elif sec_key == "trending":
-            from app.services.ranking_service import get_cached_ranking_products
-            auto_prods = get_cached_ranking_products(db, "trending", limit=limit)
-            products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
+            from app.models.trending import TrendingNowCache
+            target_limit = max(10, limit)
+            latest_t_ver = db.query(func.max(TrendingNowCache.version)).scalar()
+            trending_rows: List[TrendingNowCache] = []
+            if latest_t_ver:
+                trending_rows = (
+                    db.query(TrendingNowCache)
+                    .filter(TrendingNowCache.version == latest_t_ver, TrendingNowCache.is_active == True)
+                    .order_by(TrendingNowCache.rank.asc())
+                    .limit(30)
+                    .all()
+                )
+
+            if trending_rows:
+                t_pids = [r.product_id for r in trending_rows]
+                eligible_prods = (
+                    db.query(Product)
+                    .options(joinedload(Product.category), selectinload(Product.variants))
+                    .filter(Product.id.in_(t_pids), *public_product_filters(require_available_stock=True))
+                    .all()
+                )
+                prod_map = {p.id: p for p in eligible_prods}
+
+                # Phase 4 P0 & P1: Attrition backfill with Category (max 3) & Seller (max 2) diversity
+                cat_counts_top: Dict[int, int] = defaultdict(int)
+                seller_counts_top: Dict[int, int] = defaultdict(int)
+                selected_rows: List[TrendingNowCache] = []
+                deferred_rows: List[TrendingNowCache] = []
+                seen_pids = set()
+
+                # Pass 1: Strict diversity enforcement (in rank order): cat < 3 AND seller < 2
+                for r in trending_rows:
+                    pid = r.product_id
+                    if pid in prod_map and pid not in seen_pids:
+                        p_obj = prod_map[pid]
+                        c_id = p_obj.category_id
+                        s_id = p_obj.seller_id
+                        if (c_id is None or cat_counts_top[c_id] < 3) and (s_id is None or seller_counts_top[s_id] < 2):
+                            if c_id is not None:
+                                cat_counts_top[c_id] += 1
+                            if s_id is not None:
+                                seller_counts_top[s_id] += 1
+                            selected_rows.append(r)
+                            seen_pids.add(pid)
+                            if len(selected_rows) >= target_limit:
+                                break
+                        else:
+                            deferred_rows.append(r)
+
+                # Pass 2: Progressive backfill - if under target_limit, relax seller cap while preserving category cap < 3
+                if len(selected_rows) < target_limit:
+                    remaining_deferred = []
+                    for r in deferred_rows:
+                        pid = r.product_id
+                        if pid not in seen_pids:
+                            p_obj = prod_map[pid]
+                            c_id = p_obj.category_id
+                            if c_id is None or cat_counts_top[c_id] < 3:
+                                if c_id is not None:
+                                    cat_counts_top[c_id] += 1
+                                selected_rows.append(r)
+                                seen_pids.add(pid)
+                                if len(selected_rows) >= target_limit:
+                                    break
+                            else:
+                                remaining_deferred.append(r)
+                    deferred_rows = remaining_deferred
+
+                # Pass 3: Final backfill - relax category cap only if insufficient categories exist in candidate pool
+                if len(selected_rows) < target_limit:
+                    for r in deferred_rows:
+                        pid = r.product_id
+                        if pid not in seen_pids:
+                            seen_pids.add(pid)
+                            selected_rows.append(r)
+                            if len(selected_rows) >= target_limit:
+                                break
+
+                for r in selected_rows:
+                    p_obj = prod_map[r.product_id]
+                    badge_label = "Trending Now"
+                    if r.classification == "EMERGING_TREND":
+                        badge_label = "Emerging Trend"
+                    elif r.classification == "SEASONAL_CONTEXT":
+                        badge_label = "Seasonal Pick"
+
+                    extra = {
+                        "badge": badge_label,
+                        "trend_reason": r.trend_reason or "Trending Now",
+                        "trending_classification": r.classification,
+                        "trending_score": float(r.score),
+                    }
+                    products_resp.append(serialize_public_product_model(p_obj, store_names=store_names, extra_specs=extra))
+            else:
+                from app.services.ranking_service import get_cached_ranking_products
+                auto_prods = get_cached_ranking_products(db, "trending", limit=target_limit)
+                products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
 
         elif sec_key == "deals":
             from app.services.offer_service import get_eligible_deals
-            eligible_deals_data = get_eligible_deals(db, limit=limit, enforce_diversity=True)
+            eligible_deals_data = get_eligible_deals(db, limit=limit, enforce_diversity=True, min_discount=10.0)
             deal_items = eligible_deals_data.get("items", [])
             deal_pids = [d["product_id"] for d in deal_items if "product_id" in d]
             deal_prods_map: Dict[int, Product] = {}

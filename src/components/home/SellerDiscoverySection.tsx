@@ -5,6 +5,8 @@ import { resolveProductImageUrl } from '../../services/productService'
 interface SellerDiscoverySectionProps {
   products: PublicProduct[]
   onNavigateToStore: (sellerId: number) => void
+  title?: string
+  subtitle?: string
 }
 
 interface DiscoveredSeller {
@@ -18,6 +20,8 @@ interface DiscoveredSeller {
 export function SellerDiscoverySection({
   products,
   onNavigateToStore,
+  title,
+  subtitle,
 }: SellerDiscoverySectionProps) {
   // Aggregate real sellers from loaded active storefront products
   const sellers = useMemo<DiscoveredSeller[]>(() => {
@@ -62,10 +66,16 @@ export function SellerDiscoverySection({
           <div className="section-header-row">
             <div>
               <h2 className="homepage-section-title">
-                Brand &amp; <span className="title-highlight-lime">Boutique</span> Discovery
+                {title ? (
+                  title
+                ) : (
+                  <>
+                    Brand &amp; <span className="title-highlight-lime">Boutique</span> Discovery
+                  </>
+                )}
               </h2>
               <p className="homepage-section-subtitle">
-                Support independent ateliers, craft studios, and verified makers directly
+                {subtitle || 'Support independent ateliers, craft studios, and verified makers directly'}
               </p>
             </div>
             <span className="section-meta-count">

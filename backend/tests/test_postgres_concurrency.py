@@ -20,12 +20,15 @@ from fastapi import HTTPException
 
 from app.db.session import Base
 from app.models.user import User, SellerApplication
-from app.models.product import Category, Product, ProductVariant
+from app.models.product import Category, Product, ProductVariant, SearchSyncOutbox
 from app.models.order import Order, OrderItem
 from app.schemas.base import OrderCreateRequest, DirectBuyItem
 from app.api.routes.orders import create_customer_order
 from app.services.product_service import _sync_parent_stock_from_variants
 from app.services.order_service import _restore_order_item_inventory
+from search_sync_worker import SearchSyncWorker
+from datetime import datetime, timezone, timedelta
+import uuid
 
 PG_PORT = 5433
 PG_DATA = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "pgdata"))
@@ -41,13 +44,37 @@ def pg_server():
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    time.sleep(2)
+    # Poll until PostgreSQL is fully started and accepting connections
+    import psycopg
+    deadline = time.time() + 15
+    connected = False
+    raw_conn_url = f"postgresql://postgres@127.0.0.1:{PG_PORT}/postgres"
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            _, err = proc.communicate()
+            raise RuntimeError(f"PostgreSQL exited prematurely: {err.decode('utf-8', errors='ignore')}")
+        try:
+            with psycopg.connect(raw_conn_url, connect_timeout=2) as conn:
+                connected = True
+                break
+        except Exception:
+            time.sleep(0.5)
+
+    if not connected:
+        proc.terminate()
+        raise RuntimeError("PostgreSQL test instance on port 5433 timed out starting up.")
+
     yield proc
-    proc.terminate()
+    subprocess.run(
+        [r"C:\Program Files\PostgreSQL\17\bin\pg_ctl.exe", "stop", "-D", PG_DATA, "-m", "immediate"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
         proc.kill()
+    except Exception:
+        pass
 
 
 @pytest.fixture(scope="module")
@@ -78,8 +105,9 @@ def concurrency_fixtures(pg_engine):
     Session = sessionmaker(bind=pg_engine, expire_on_commit=False)
     db = Session()
 
+    run_id = uuid.uuid4().hex[:8]
     seller = User(
-        email="concurrent_seller@example.com",
+        email=f"concurrent_seller_{run_id}@example.com",
         name="Concurrency Artisan",
         role="SELLER",
         account_status="ACTIVE",
@@ -93,8 +121,8 @@ def concurrency_fixtures(pg_engine):
         status="APPROVED",
     )
     cat = Category(
-        name="Concurrency Goods",
-        slug="concurrency-goods",
+        name=f"Concurrency Goods {run_id}",
+        slug=f"concurrency-goods-{run_id}",
         description="Concurrency test category",
     )
     db.add_all([seller_app, cat])
@@ -104,7 +132,7 @@ def concurrency_fixtures(pg_engine):
     buyer_ids = []
     for i in range(1, 21):
         b = User(
-            email=f"concurrent_buyer_{i}@example.com",
+            email=f"concurrent_buyer_{run_id}_{i}@example.com",
             name=f"Concurrent Buyer #{i}",
             role="BUYER",
             account_status="ACTIVE",
@@ -357,4 +385,142 @@ def test_concurrent_cancellation_and_inventory_restoration(pg_session_factory, c
     verify_db = pg_session_factory()
     restored_prod = verify_db.query(Product).filter(Product.id == prod_id).first()
     assert restored_prod.stock_quantity == 10
+    verify_db.close()
+
+
+def test_concurrent_outbox_claiming_skip_locked(pg_session_factory):
+    """Test multi-worker outbox job claiming using PostgreSQL SELECT ... FOR UPDATE SKIP LOCKED.
+    
+    Guarantees:
+    - Multiple concurrent workers claiming jobs simultaneously never claim the same job.
+    - Zero duplicate claims, exactly one worker claims each job.
+    """
+    setup_db = pg_session_factory()
+    setup_db.query(SearchSyncOutbox).delete()
+    setup_db.commit()
+    job_ids = []
+    for i in range(20):
+        job = SearchSyncOutbox(
+            job_id=str(uuid.uuid4()),
+            action="SYNC_PRODUCT",
+            entity_id=1000 + i,
+            status="PENDING",
+            retry_count=0,
+            max_retries=5,
+        )
+        setup_db.add(job)
+        setup_db.flush()
+        job_ids.append(job.id)
+    setup_db.commit()
+    setup_db.close()
+
+    worker = SearchSyncWorker(db_factory=pg_session_factory, batch_size=5)
+    claimed_by_thread = []
+    lock = threading.Lock()
+
+    def claim_batch():
+        db = pg_session_factory()
+        try:
+            claimed = worker.claim_jobs(db)
+            with lock:
+                claimed_by_thread.extend(claimed)
+        finally:
+            db.close()
+
+    threads = [threading.Thread(target=claim_batch) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    # Verify 20 distinct jobs were claimed with 0 duplicates
+    assert len(claimed_by_thread) == 20
+    assert len(set(claimed_by_thread)) == 20
+    assert set(claimed_by_thread) == set(job_ids)
+
+
+def test_abandoned_job_recovery_after_worker_crash(pg_session_factory):
+    """Test recovery of PROCESSING jobs abandoned by crashed workers.
+    
+    Recovers:
+    - Jobs in PROCESSING with locked_at older than timeout.
+    - Jobs in PROCESSING with locked_at is NULL.
+    """
+    setup_db = pg_session_factory()
+    stale_time = datetime.now(timezone.utc) - timedelta(minutes=15)
+
+    j1 = SearchSyncOutbox(
+        job_id=str(uuid.uuid4()),
+        action="SYNC_PRODUCT",
+        entity_id=2001,
+        status="PROCESSING",
+        locked_at=stale_time,
+        retry_count=1,
+        max_retries=5,
+    )
+    j2 = SearchSyncOutbox(
+        job_id=str(uuid.uuid4()),
+        action="SYNC_PRODUCT",
+        entity_id=2002,
+        status="PROCESSING",
+        locked_at=None,
+        retry_count=0,
+        max_retries=5,
+    )
+    setup_db.add_all([j1, j2])
+    setup_db.commit()
+    j1_id, j2_id = j1.id, j2.id
+    setup_db.close()
+
+    worker = SearchSyncWorker(db_factory=pg_session_factory, stale_timeout_minutes=5)
+    db = pg_session_factory()
+    recovered = worker.recover_abandoned_jobs(db)
+    db.close()
+
+    assert recovered == 2
+
+    verify_db = pg_session_factory()
+    rec1 = verify_db.query(SearchSyncOutbox).filter(SearchSyncOutbox.id == j1_id).first()
+    rec2 = verify_db.query(SearchSyncOutbox).filter(SearchSyncOutbox.id == j2_id).first()
+
+    assert rec1.status == "PENDING"
+    assert rec1.retry_count == 2
+    assert rec1.locked_at is None
+    assert rec1.next_retry_at is not None
+
+    assert rec2.status == "PENDING"
+    assert rec2.retry_count == 1
+    assert rec2.locked_at is None
+    verify_db.close()
+
+
+def test_abandoned_job_moves_to_dead_letter_when_max_retries_exceeded(pg_session_factory):
+    """Test that abandoned jobs reaching max_retries move to DEAD_LETTER."""
+    setup_db = pg_session_factory()
+    stale_time = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+    j = SearchSyncOutbox(
+        job_id=str(uuid.uuid4()),
+        action="SYNC_PRODUCT",
+        entity_id=3001,
+        status="PROCESSING",
+        locked_at=stale_time,
+        retry_count=4,
+        max_retries=5,
+    )
+    setup_db.add(j)
+    setup_db.commit()
+    j_id = j.id
+    setup_db.close()
+
+    worker = SearchSyncWorker(db_factory=pg_session_factory, stale_timeout_minutes=5)
+    db = pg_session_factory()
+    worker.recover_abandoned_jobs(db)
+    db.close()
+
+    verify_db = pg_session_factory()
+    dead = verify_db.query(SearchSyncOutbox).filter(SearchSyncOutbox.id == j_id).first()
+    assert dead.status == "DEAD_LETTER"
+    assert dead.retry_count == 5
+    assert "max retries" in dead.last_error.lower()
     verify_db.close()

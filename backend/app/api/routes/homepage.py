@@ -91,3 +91,48 @@ def admin_refresh_homepage_rankings(
         "message": "Storefront ranking caches refreshed successfully.",
         "counts": counts,
     }
+
+
+@router.get("/api/homepage/trending/status")
+def get_trending_status(db: Session = Depends(get_db)):
+    """Diagnostic status for Phase 3 Trending Now Engine."""
+    from app.services.trending_engine_service import trending_engine_service
+    return trending_engine_service.get_admin_status(db)
+
+
+@router.get("/api/admin/homepage/trending/status")
+def admin_get_trending_status(
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Administrator inspects Phase 3 Trending Now Engine diagnostics."""
+    from app.services.trending_engine_service import trending_engine_service
+    return trending_engine_service.get_admin_status(db)
+
+
+@router.post("/api/admin/homepage/trending/refresh")
+def admin_refresh_trending_now_cache(
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Administrator manually triggers Phase 3 Trending Now Engine pipeline."""
+    from app.services.trending_engine_service import trending_engine_service
+    summary = trending_engine_service.execute_trending_pipeline(db, force_refresh_external=True)
+    record_admin_audit(
+        db=db,
+        admin_user=current_admin,
+        action="REFRESH_TRENDING_ENGINE",
+        entity_type="HOMEPAGE",
+        entity_id=None,
+        previous_value=None,
+        new_value=summary,
+        reason="Manual trigger of Phase 3 Trending Now Engine pipeline",
+        request=request,
+    )
+    db.commit()
+    return {
+        "message": "Phase 3 Trending Now Engine pipeline executed successfully.",
+        "summary": summary,
+    }
+

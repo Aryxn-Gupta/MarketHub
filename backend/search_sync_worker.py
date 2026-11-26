@@ -438,6 +438,69 @@ class SearchSyncWorker:
         logger.info("SearchSyncWorker stopped cleanly.")
 
 
+    def get_health(self) -> dict[str, Any]:
+        """Query database outbox and Meilisearch health status."""
+        db = self.db_factory()
+        try:
+            from sqlalchemy import func
+            status_counts = (
+                db.query(SearchSyncOutbox.status, func.count(SearchSyncOutbox.id))
+                .group_by(SearchSyncOutbox.status)
+                .all()
+            )
+            stats = {st: cnt for st, cnt in status_counts}
+            total = sum(stats.values())
+
+            oldest_pending = (
+                db.query(SearchSyncOutbox.created_at)
+                .filter(SearchSyncOutbox.status == "PENDING")
+                .order_by(SearchSyncOutbox.created_at.asc())
+                .first()
+            )
+
+            latest_dead = (
+                db.query(SearchSyncOutbox.job_id, SearchSyncOutbox.last_error, SearchSyncOutbox.updated_at)
+                .filter(SearchSyncOutbox.status == "DEAD_LETTER")
+                .order_by(SearchSyncOutbox.updated_at.desc())
+                .first()
+            )
+
+            # Check Meilisearch health
+            meili_healthy = False
+            meili_status = "UNKNOWN"
+            try:
+                client = get_meilisearch_client()
+                h = client.health()
+                meili_status = h.get("status", "AVAILABLE") if isinstance(h, dict) else "AVAILABLE"
+                meili_healthy = True
+            except Exception as m_err:
+                meili_status = f"UNAVAILABLE: {sanitize_error(str(m_err))}"
+
+            return {
+                "worker": "SearchSyncWorker",
+                "healthy": meili_healthy and stats.get("DEAD_LETTER", 0) == 0,
+                "meilisearch": {
+                    "healthy": meili_healthy,
+                    "status": meili_status,
+                },
+                "outbox": {
+                    "total": total,
+                    "pending": stats.get("PENDING", 0),
+                    "processing": stats.get("PROCESSING", 0),
+                    "succeeded": stats.get("SUCCEEDED", 0),
+                    "dead_letter": stats.get("DEAD_LETTER", 0),
+                    "oldest_pending_at": oldest_pending[0].isoformat() if oldest_pending and oldest_pending[0] else None,
+                    "latest_dead_letter": {
+                        "job_id": latest_dead[0],
+                        "error": latest_dead[1],
+                        "updated_at": latest_dead[2].isoformat() if latest_dead and latest_dead[2] else None,
+                    } if latest_dead else None,
+                },
+            }
+        finally:
+            db.close()
+
+
 def main() -> None:
     """CLI entrypoint for the SearchSyncWorker."""
     parser = argparse.ArgumentParser(
@@ -460,6 +523,16 @@ def main() -> None:
         action="store_true",
         help="Process currently pending jobs once and exit",
     )
+    parser.add_argument(
+        "--health",
+        action="store_true",
+        help="Output health and outbox status JSON and exit",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Alias for --health",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -471,6 +544,12 @@ def main() -> None:
         poll_interval=args.interval,
         batch_size=args.batch_size,
     )
+
+    if args.health or args.status:
+        import json
+        health_info = worker.get_health()
+        print(json.dumps(health_info, indent=2))
+        sys.exit(0)
 
     # Register OS signal handlers for graceful termination
     def handle_signal(sig, frame):

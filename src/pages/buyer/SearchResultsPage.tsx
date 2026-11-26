@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { PublicProduct, StorefrontCategory, ProductSortOption } from '../../types/product'
 import { ProductCard } from '../../components/ProductCard'
 import { searchProducts } from '../../services/productService'
+import { telemetryService } from '../../services/telemetryService'
 import '../../styles/components/SearchResultsPage.css'
 
 interface SearchResultsPageProps {
@@ -200,6 +201,10 @@ export function SearchResultsPage({
         setSearchMode(response.search_mode || null)
         setIsLoading(false)
         setSearchError(null)
+
+        if (query.trim()) {
+          telemetryService.trackSearchQuery(query.trim(), response.total ?? response.products?.length ?? 0, 'SEARCH')
+        }
 
         // Sync browser address bar
         updateUrl({
@@ -612,6 +617,7 @@ export function SearchResultsPage({
                   key={product.id}
                   product={product}
                   onSelectProduct={onSelectProduct}
+                  source="SEARCH"
                 />
               ))}
             </div>

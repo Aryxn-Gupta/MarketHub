@@ -37,3 +37,30 @@ from app.services.google_auth_service import (
     verify_google_id_token,
     GoogleAuthVerificationError,
 )
+from app.services.trend_intelligence_service import (
+    trend_intelligence_service,
+    TrendIntelligenceService,
+    ContextType,
+    ContextPhase,
+    TrendContext,
+    TrendTheme,
+    ActiveContextEvaluation,
+    MatchedProduct,
+    AggregatedMatchedProduct,
+)
+from app.services.trend_ai_service import (
+    trend_ai_service,
+    TrendAIService,
+    AITrendAnalysis,
+    AITrendMatchedProduct,
+    OllamaTrendClassifier,
+    normalize_cosine_similarity,
+)
+from app.services.demand_telemetry_service import (
+    demand_telemetry_service,
+    DemandTelemetryService,
+    ProductEventCreate,
+    SearchEventCreate,
+    sanitize_search_query,
+    verify_product_public_visibility,
+)
