@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { PublicProduct, StorefrontCategory, ProductSortOption } from '../../types/product'
 import { ProductCard } from '../../components/ProductCard'
-import { AiBundleModal } from '../../components/search/AiBundleModal'
 import { searchProducts } from '../../services/productService'
 import { telemetryService } from '../../services/telemetryService'
 import '../../styles/components/SearchResultsPage.css'
@@ -19,7 +18,7 @@ interface SearchResultsPageProps {
   onRetry?: () => void
 }
 
-const PAGE_SIZE = 12
+const PAGE_SIZE = 10
 
 function getPageNumbers(current: number, total: number): (number | 'ellipsis')[] {
   if (total <= 7) {
@@ -110,7 +109,6 @@ export function SearchResultsPage({
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState<number>(0)
-  const [isBundleModalOpen, setIsBundleModalOpen] = useState<boolean>(false)
 
   // When query changes, immediately clear stale results and reset pagination to page 1 during render.
   // This guarantees that products belonging to an older query are NEVER displayed under the latest search heading,
@@ -450,25 +448,15 @@ export function SearchResultsPage({
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+            {hasActiveFilters && (
               <button
                 type="button"
                 className="search-results-clear-btn"
-                onClick={() => setIsBundleModalOpen(true)}
-                title="Let AI curate a multi-item bundle for your occasion or setup"
+                onClick={handleClearFilters}
               >
-                Build AI Bundle
+                Reset All Filters
               </button>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  className="search-results-clear-btn"
-                  onClick={handleClearFilters}
-                >
-                  Reset All Filters
-                </button>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Department Filter Pills */}
@@ -637,7 +625,7 @@ export function SearchResultsPage({
         {/* Content States */}
         {isLoading ? (
           <div className="products-grid" aria-label="Loading search results">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
               <article key={n} className="product-card" style={{ pointerEvents: 'none' }}>
                 <div className="product-skeleton-image" />
                 <div className="product-body">
@@ -790,11 +778,6 @@ export function SearchResultsPage({
           </>
         )}
       </div>
-      <AiBundleModal
-        isOpen={isBundleModalOpen}
-        initialPrompt={query}
-        onClose={() => setIsBundleModalOpen(false)}
-      />
     </main>
   )
 }

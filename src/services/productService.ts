@@ -459,4 +459,43 @@ export async function fetchSimilarProducts(
   return (await res.json()) as SimilarProductsResponse
 }
 
+export interface PickedForYouResponse {
+  items: PublicProduct[]
+  source: 'hybrid' | 'recent_views' | 'account_history' | 'none'
+  is_semantic: boolean
+}
+
+/**
+ * Fetches personalized 'Picked For You' products based on recent views + Cart/Wishlist/Orders embeddings.
+ */
+export async function fetchPickedForYouProducts(params: {
+  recentIds: number[]
+  excludeId?: number
+  limit?: number
+  token?: string | null
+}): Promise<PickedForYouResponse> {
+  const qs = new URLSearchParams()
+  if (params.recentIds.length > 0) {
+    qs.set('recent_ids', params.recentIds.join(','))
+  }
+  if (params.excludeId !== undefined) {
+    qs.set('exclude_id', String(params.excludeId))
+  }
+  qs.set('limit', String(params.limit ?? 10))
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (params.token) {
+    headers.Authorization = `Bearer ${params.token}`
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/products/recommendations/picked-for-you?${qs.toString()}`, {
+    method: 'GET',
+    headers,
+  })
+  if (!res.ok) {
+    return { items: [], source: 'none', is_semantic: false }
+  }
+  return (await res.json()) as PickedForYouResponse
+}
+
 

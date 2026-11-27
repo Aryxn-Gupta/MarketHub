@@ -48,8 +48,8 @@ export function CategoryPage({
     return null
   }, [category, categorySlug, allCategories])
 
-  // Pagination & data fetching state (12 products per page)
-  const pageSize = 12
+  // Pagination & data fetching state (10 products per page: 2 rows of 5)
+  const pageSize = 10
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [categoryProducts, setCategoryProducts] = useState<PublicProduct[]>([])
   const [totalProducts, setTotalProducts] = useState<number>(0)
@@ -184,7 +184,7 @@ export function CategoryPage({
             <div className="category-skeleton-title" />
             <div className="category-skeleton-desc" />
             <div className="products-grid" style={{ marginTop: '2.5rem' }} aria-label="Loading department products">
-              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
                 <article key={n} className="product-card" style={{ pointerEvents: 'none' }}>
                   <div className="product-skeleton-image" />
                   <div className="product-body">

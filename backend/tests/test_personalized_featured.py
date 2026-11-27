@@ -106,6 +106,101 @@ class TestPersonalizedFeaturedProducts(unittest.TestCase):
         mock_sections.assert_called_once()
         self.assertIsNone(mock_sections.call_args.kwargs.get("current_user_id"))
 
+    def test_featured_section_sets_personalized_subtitle_only_when_personalized(self) -> None:
+        from app.services.homepage_service import get_automatic_homepage_sections
+
+        prod = _make_prod(1, cat_id=10, seller_id=5, name="Artisan Mug")
+        prod.slug = "artisan-mug"
+        prod.original_price = None
+        prod.category_name = "Home"
+        prod.created_at = None
+
+        mock_db = MagicMock()
+        mock_db.query.return_value.filter.return_value.all.return_value = []
+
+        mock_prod_payload = {
+            "id": 1,
+            "name": "Artisan Mug",
+            "price": 499.0,
+            "category_id": 10,
+            "stock_quantity": 5,
+            "is_in_stock": True,
+        }
+
+        with (
+            patch("app.services.homepage_service._get_cached_homepage_metadata", return_value=({}, {})),
+            patch("app.services.homepage_service.AUTOMATIC_HOMEPAGE_SECTIONS_SPEC", [
+                {
+                    "section_key": "featured",
+                    "title": "Featured Products",
+                    "subtitle": "Handpicked selections curated by our styling editors",
+                    "display_order": 1,
+                    "max_items": 8,
+                }
+            ]),
+            patch(
+                "app.services.personalized_homepage_service.get_personalized_featured_products_with_meta",
+                return_value=([prod], True),
+            ),
+            patch("app.services.homepage_service.serialize_public_product_model", return_value=mock_prod_payload),
+        ):
+            personalized_sections = get_automatic_homepage_sections(mock_db, current_user_id=7)
+
+        self.assertEqual(len(personalized_sections), 1)
+        self.assertIn("Personalized for your taste", personalized_sections[0].subtitle)
+
+        with (
+            patch("app.services.homepage_service._get_cached_homepage_metadata", return_value=({}, {})),
+            patch("app.services.homepage_service.AUTOMATIC_HOMEPAGE_SECTIONS_SPEC", [
+                {
+                    "section_key": "featured",
+                    "title": "Featured Products",
+                    "subtitle": "Handpicked selections curated by our styling editors",
+                    "display_order": 1,
+                    "max_items": 8,
+                }
+            ]),
+            patch(
+                "app.services.personalized_homepage_service.get_personalized_featured_products_with_meta",
+                return_value=([prod], False),
+            ),
+            patch("app.services.homepage_service.serialize_public_product_model", return_value=mock_prod_payload),
+        ):
+            global_sections = get_automatic_homepage_sections(mock_db, current_user_id=None)
+
+        self.assertEqual(
+            global_sections[0].subtitle,
+            "Handpicked selections curated by our styling editors",
+        )
+
+    def test_picked_for_you_endpoint_uses_recent_ids_and_excludes_current(self) -> None:
+        from app.services.personalized_homepage_service import get_picked_for_you_products
+
+        # Cold-start guest with no recent_ids returns empty
+        prods, source, is_sem = get_picked_for_you_products(MagicMock(), user_id=None, recent_product_ids=[], exclude_product_id=6)
+        self.assertEqual(prods, [])
+        self.assertEqual(source, "none")
+        self.assertFalse(is_sem)
+
+        # Endpoint delegates properly with recent_ids & exclude_id
+        client = TestClient(app)
+        p9 = _make_prod(9, cat_id=52, seller_id=101, name="Wool Scarf")
+        with (
+            patch(
+                "app.services.personalized_homepage_service.get_picked_for_you_products",
+                return_value=([p9], "recent_views", True),
+            ),
+            patch("app.services.homepage_service._get_cached_homepage_metadata", return_value=({}, {})),
+            patch("app.api.routes.products.serialize_public_product_model", return_value={"id": 9, "name": "Wool Scarf"}),
+        ):
+            resp = client.get("/api/products/recommendations/picked-for-you?recent_ids=6,2&exclude_id=6&limit=8")
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["source"], "recent_views")
+        self.assertTrue(body["is_semantic"])
+        self.assertEqual([x["id"] for x in body["items"]], [9])
+
 
 if __name__ == "__main__":
     unittest.main()

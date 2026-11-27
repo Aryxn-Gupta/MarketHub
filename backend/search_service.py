@@ -877,11 +877,11 @@ def validate_and_rank_search_items(
         meaningful_tokens = [t for t in analysis.tokens if len(t) >= 3]
         token_hit = any(_contains_whole_word(full_blob, t) for t in meaningful_tokens)
         sim = semantic_sims.get(item.id, 0.0)
-        if not has_keyword and not token_hit and sim < 0.65:
+        if not token_hit and sim < (0.72 if has_keyword else 0.65):
             continue
 
         rank_key = (1 if token_hit else 0, 0, 0, scores.get(item.id, 0.0), -item.id)
-        if allow_llm and (scope in ("ambiguous", "direct") or not has_keyword):
+        if allow_llm and (scope in ("ambiguous", "direct") or not has_keyword or not token_hit):
             needs_ai_judge.append((rank_key, item))
         else:
             validated.append((rank_key, item))

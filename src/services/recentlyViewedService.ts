@@ -6,7 +6,7 @@
 import type { PublicProduct } from '../types/product'
 
 const RECENTLY_VIEWED_KEY = 'markethub_recently_viewed'
-const MAX_RECENT_ITEMS = 8
+const MAX_RECENT_ITEMS = 10
 
 class RecentlyViewedService {
   getRecentlyViewed(excludeProductId?: number): PublicProduct[] {

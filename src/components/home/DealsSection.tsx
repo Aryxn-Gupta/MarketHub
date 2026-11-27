@@ -51,7 +51,8 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
 
   const handleScroll = (direction: 'left' | 'right') => {
     if (!scrollRef.current) return
-    const offset = direction === 'left' ? -380 : 380
+    const step = Math.max(320, Math.round(scrollRef.current.clientWidth * 0.8))
+    const offset = direction === 'left' ? -step : step
     scrollRef.current.scrollBy({ left: offset, behavior: 'smooth' })
   }
 
@@ -60,28 +61,19 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
       <div className="container">
         <div className="deals-banner-card">
           <div className="deals-banner-content">
-            <div className="section-eyebrow-wrapper">
+            <div className="deals-banner-title-row">
+              <h2 className="deals-banner-title">
+                {title || (
+                  <>
+                    Today’s Best <span className="title-highlight-lime">Deals</span>
+                  </>
+                )}
+              </h2>
               <span className="section-eyebrow-pill section-eyebrow-lime">⚡ LIMITED TIME SAVINGS</span>
             </div>
-            <h2 className="deals-banner-title">
-              {title || (
-                <>
-                  Today’s Best <span className="title-highlight-lime">Deals</span>
-                </>
-              )}
-            </h2>
             <p className="deals-banner-subtitle">
               {subtitle || 'Authentic pricing direct from verified workshops. Genuine deals, no inflated markup.'}
             </p>
-            <div>
-              <button
-                type="button"
-                className="deals-view-all-btn"
-                onClick={handleNavigateDeals}
-              >
-                View All Deals &rarr;
-              </button>
-            </div>
           </div>
 
           <div className="deals-banner-controls-group">
@@ -111,7 +103,7 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                   <line x1="5" y1="12" x2="19" y2="12" />
-                  <polyline points="12 5 19 12 12 5" />
+                  <polyline points="12 5 19 12 12 19" />
                 </svg>
               </button>
             </div>
@@ -137,7 +129,7 @@ export function DealsSection({ products, onSelectProduct, onAddToCart, onNavigat
           ))}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '1.5rem' }}>
           <button
             type="button"
             className="deals-view-all-btn-outline"

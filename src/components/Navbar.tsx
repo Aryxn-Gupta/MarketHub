@@ -51,7 +51,7 @@ export function Navbar({
   onOpenOrders,
   onOpenAddresses,
   onNavigateWishlist,
-  onNavigateDeals,
+  onNavigateDeals: _onNavigateDeals,
   onOpenSettings,
 }: NavbarProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
@@ -280,36 +280,6 @@ export function Navbar({
               </li>
               <li>
                 <a
-                  href="#trending"
-                  onClick={(e) => {
-                    if (onNavigateHome) {
-                      e.preventDefault()
-                      onNavigateHome('#trending')
-                    }
-                  }}
-                >
-                  Trending
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/deals"
-                  className="nav-link-deals"
-                  onClick={(e) => {
-                    if (onNavigateDeals) {
-                      e.preventDefault()
-                      onNavigateDeals()
-                    } else if (onNavigateHome) {
-                      e.preventDefault()
-                      onNavigateHome('#deals')
-                    }
-                  }}
-                >
-                  ⚡ Deals
-                </a>
-              </li>
-              <li>
-                <a
                   href="#categories"
                   onClick={(e) => {
                     if (onNavigateHome) {
@@ -323,15 +293,29 @@ export function Navbar({
               </li>
               <li>
                 <a
-                  href="#arrivals"
+                  href="#trending"
                   onClick={(e) => {
                     if (onNavigateHome) {
                       e.preventDefault()
-                      onNavigateHome('#arrivals')
+                      onNavigateHome('#trending')
                     }
                   }}
                 >
-                  New In
+                  Trending
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#deals"
+                  className="nav-link-deals"
+                  onClick={(e) => {
+                    if (onNavigateHome) {
+                      e.preventDefault()
+                      onNavigateHome('#deals')
+                    }
+                  }}
+                >
+                  ⚡ Deals
                 </a>
               </li>
               <li>
@@ -345,6 +329,19 @@ export function Navbar({
                   }}
                 >
                   Featured
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#arrivals"
+                  onClick={(e) => {
+                    if (onNavigateHome) {
+                      e.preventDefault()
+                      onNavigateHome('#arrivals')
+                    }
+                  }}
+                >
+                  New In
                 </a>
               </li>
             </ul>
@@ -1092,40 +1089,6 @@ export function Navbar({
               </li>
               <li>
                 <a
-                  href="#trending"
-                  className="mobile-nav-link"
-                  onClick={(e) => {
-                    if (onNavigateHome) {
-                      e.preventDefault()
-                      onNavigateHome('#trending')
-                    }
-                    closeMenus()
-                  }}
-                >
-                  Trending Drops
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/deals"
-                  className="mobile-nav-link"
-                  style={{ color: 'var(--color-coral)', fontWeight: 700 }}
-                  onClick={(e) => {
-                    if (onNavigateDeals) {
-                      e.preventDefault()
-                      onNavigateDeals()
-                    } else if (onNavigateHome) {
-                      e.preventDefault()
-                      onNavigateHome('#deals')
-                    }
-                    closeMenus()
-                  }}
-                >
-                  ⚡ Today’s Deals
-                </a>
-              </li>
-              <li>
-                <a
                   href="#categories"
                   className="mobile-nav-link"
                   onClick={(e) => {
@@ -1136,22 +1099,38 @@ export function Navbar({
                     closeMenus()
                   }}
                 >
-                  Departments
+                  Categories
                 </a>
               </li>
               <li>
                 <a
-                  href="#arrivals"
+                  href="#trending"
                   className="mobile-nav-link"
                   onClick={(e) => {
                     if (onNavigateHome) {
                       e.preventDefault()
-                      onNavigateHome('#arrivals')
+                      onNavigateHome('#trending')
                     }
                     closeMenus()
                   }}
                 >
-                  New In
+                  Trending
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#deals"
+                  className="mobile-nav-link"
+                  style={{ color: 'var(--color-coral)', fontWeight: 700 }}
+                  onClick={(e) => {
+                    if (onNavigateHome) {
+                      e.preventDefault()
+                      onNavigateHome('#deals')
+                    }
+                    closeMenus()
+                  }}
+                >
+                  ⚡ Deals
                 </a>
               </li>
               <li>
@@ -1167,6 +1146,21 @@ export function Navbar({
                   }}
                 >
                   Featured
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#arrivals"
+                  className="mobile-nav-link"
+                  onClick={(e) => {
+                    if (onNavigateHome) {
+                      e.preventDefault()
+                      onNavigateHome('#arrivals')
+                    }
+                    closeMenus()
+                  }}
+                >
+                  New In
                 </a>
               </li>
               <li>

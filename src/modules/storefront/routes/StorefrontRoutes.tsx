@@ -191,7 +191,7 @@ export function StorefrontRoutes({
                     products={prodsToUse}
                     onSelectProduct={onSelectProduct}
                     onAddToCart={onAddToCart}
-                    onViewAll={() => onNavigateHome('#products')}
+                    onViewAll={() => {}}
                     title={sec.title}
                     subtitle={sec.subtitle || undefined}
                   />

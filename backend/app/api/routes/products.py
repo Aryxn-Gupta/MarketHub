@@ -611,6 +611,44 @@ def get_similar_products_endpoint(
     return get_similar_products(db, product_id, limit=limit, min_similarity=min_similarity)
 
 
+@router.get("/api/products/recommendations/picked-for-you")
+def get_picked_for_you_recommendations(
+    recent_ids: str | None = Query(None, description="Comma-separated recently viewed product IDs"),
+    exclude_id: int | None = Query(None, description="Current product ID to exclude"),
+    limit: int = Query(10, ge=1, le=20, description="Max recommended products"),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+    db: Session = Depends(get_db),
+):
+    """Return personalized 'Picked For You' products using Recent Views + Cart/Wishlist/Orders embeddings."""
+    from app.services.homepage_service import _get_cached_homepage_metadata
+    from app.services.personalized_homepage_service import get_picked_for_you_products
+
+    parsed_recent: list[int] = []
+    if recent_ids:
+        for part in recent_ids.split(","):
+            part = part.strip()
+            if part.isdigit():
+                parsed_recent.append(int(part))
+
+    user = get_optional_current_user(credentials, db)
+    user_id = user.id if user else None
+
+    prods, source_label, is_semantic = get_picked_for_you_products(
+        db=db,
+        user_id=user_id,
+        recent_product_ids=parsed_recent,
+        exclude_product_id=exclude_id,
+        limit=limit,
+    )
+    _, store_names = _get_cached_homepage_metadata(db)
+    items = [serialize_public_product_model(p, store_names=store_names) for p in prods]
+    return {
+        "items": items,
+        "source": source_label,
+        "is_semantic": is_semantic,
+    }
+
+
 @router.get("/api/products/{product_id}/reviews", response_model=ProductReviewsSummaryResponse)
 def get_product_reviews(
     product_id: int,

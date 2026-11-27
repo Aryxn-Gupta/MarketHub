@@ -14,13 +14,14 @@
 }
 
 .homepage-section {
-  padding: 4.75rem 0 5.25rem;
+  padding: 2.25rem 0 3.25rem;
+  scroll-margin-top: 66px;
   border-bottom: 1px solid var(--border-subtle);
   position: relative;
 }
 
 .homepage-section-header {
-  margin-bottom: 2.75rem;
+  margin-bottom: 1.5rem;
 }
 
 .section-eyebrow-wrapper {
@@ -118,7 +119,7 @@
    3. Hero Editorial Section
    -------------------------------------------------------------------------- */
 .hero-editorial {
-  padding: 4.5rem 0 3.5rem;
+  padding: 2.5rem 0 4.75rem;
   background-color: var(--bg-primary);
   border-bottom: 1px solid var(--border-subtle);
   position: relative;
@@ -130,7 +131,7 @@
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: center;
   gap: clamp(2.5rem, 5vw, 5rem);
-  margin-bottom: 3.5rem;
+  margin-bottom: 2.25rem;
 }
 
 .hero-editorial-left {
@@ -150,7 +151,7 @@
   border: 1px solid rgba(124, 58, 237, 0.28);
   padding: 0.38rem 0.95rem;
   border-radius: var(--radius-full);
-  margin-bottom: 1.5rem;
+  margin-bottom: 1.15rem;
 }
 
 .hero-badge-sparkle {
@@ -261,9 +262,10 @@
 .hero-trust-row {
   display: flex;
   align-items: center;
-  gap: clamp(1rem, 2.5vw, 2.25rem);
+  gap: clamp(1.5rem, 3.5vw, 3.25rem);
   flex-wrap: wrap;
   padding-top: 1.5rem;
+  margin-top: 0.75rem;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -724,26 +726,57 @@
 }
 
 .trending-carousel-track,
-.deals-carousel-track {
+.deals-carousel-track,
+.homepage-carousel-track {
   display: flex;
-  gap: clamp(1rem, 1.8vw, 1.75rem);
+  flex-wrap: nowrap;
+  gap: 1rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  padding: 0.5rem 0.25rem 1.25rem;
-  margin: 0 -0.25rem;
+  -ms-overflow-style: none;
+  padding: 0.35rem 0 0.5rem;
 }
 
 .trending-carousel-track::-webkit-scrollbar,
-.deals-carousel-track::-webkit-scrollbar {
+.deals-carousel-track::-webkit-scrollbar,
+.homepage-carousel-track::-webkit-scrollbar {
   display: none;
 }
 
 .trending-carousel-item,
-.deals-carousel-item {
-  flex: 0 0 clamp(260px, 24vw, 320px);
-  max-width: 320px;
+.deals-carousel-item,
+.homepage-carousel-item {
+  flex: 0 0 calc((100% - 4rem) / 5);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+@media (max-width: 1100px) {
+
+  .trending-carousel-item,
+  .deals-carousel-item,
+  .homepage-carousel-item {
+    flex: 0 0 calc((100% - 2rem) / 3);
+  }
+}
+
+@media (max-width: 640px) {
+
+  .trending-carousel-track,
+  .deals-carousel-track,
+  .homepage-carousel-track {
+    gap: 0.85rem;
+  }
+
+  .trending-carousel-item,
+  .deals-carousel-item,
+  .homepage-carousel-item {
+    flex: 0 0 calc((100% - 0.85rem) / 2);
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -751,41 +784,54 @@
    -------------------------------------------------------------------------- */
 .section-deals {
   background-color: var(--bg-surface-hover);
+  padding: 2rem 0 2.5rem;
 }
 
 .deals-banner-card {
   background: linear-gradient(135deg, rgba(200, 241, 105, 0.15) 0%, var(--bg-surface) 100%);
   border: 1.5px solid var(--border-medium);
-  border-radius: 24px;
-  padding: 2.25rem 2.5rem;
+  border-radius: 16px;
+  padding: 0.9rem 1.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 2rem;
-  margin-bottom: 2.5rem;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.15rem;
   box-shadow: var(--shadow-sm);
 }
 
+.deals-banner-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.2rem;
+}
+
 .deals-banner-title {
-  font-size: clamp(2rem, 3.5vw, 2.75rem);
+  font-size: clamp(1.45rem, 2.2vw, 1.85rem);
   font-weight: 900;
   letter-spacing: -0.035em;
   color: var(--text-primary);
-  margin-bottom: 0.4rem;
+  margin: 0;
+  line-height: 1.15;
 }
 
 .deals-banner-subtitle {
-  font-size: 1.05rem;
+  font-size: 0.9rem;
   color: var(--text-secondary);
   font-weight: 500;
   max-width: 580px;
+  margin: 0;
 }
 
 .deals-banner-controls-group {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1.15rem;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.9rem;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
 
@@ -822,12 +868,12 @@
   color: var(--bg-surface, #FFFFFF);
   border: none;
   border-radius: 9999px;
-  padding: 0.55rem 1.25rem;
-  font-size: 0.85rem;
+  padding: 0.45rem 1.05rem;
+  font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
   transition: all 0.2s ease;
-  margin-top: 0.75rem;
+  margin-top: 0;
 }
 
 .deals-view-all-btn:hover {
@@ -864,8 +910,27 @@
 }
 
 /* --------------------------------------------------------------------------
-   7. New Arrivals & Popular Picks Grids
+   7. New Arrivals, Popular Picks & Featured 5-Column Alignment
    -------------------------------------------------------------------------- */
+.section-featured .products-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 1100px) {
+  .section-featured .products-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .section-featured .products-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+  }
+}
+
 .arrivals-grid,
 .popular-products-grid {
   display: grid;
@@ -1598,4 +1663,3 @@
     grid-column: span 1;
   }
 }
-

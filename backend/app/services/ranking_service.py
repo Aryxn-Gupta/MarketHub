@@ -883,7 +883,7 @@ def calculate_featured_scores(
                     if pid in selected_pids:
                         continue
 
-                    # In top 8, category cap <= 2 is strictly preserved
+                    # In top 10, category cap <= 2 is strictly preserved
                     if category_counts.get(cid, 0) >= 2:
                         continue
 
@@ -892,13 +892,13 @@ def calculate_featured_scores(
                     seller_counts[sid] = seller_counts.get(sid, 0) + 1
                     interleaved.append((pid, candidate["score"], candidate["metadata"]))
 
-                    if len(interleaved) >= limit or len(interleaved) >= 8:
+                    if len(interleaved) >= limit or len(interleaved) >= 10:
                         break
-            if len(interleaved) >= limit or len(interleaved) >= 8:
+            if len(interleaved) >= limit or len(interleaved) >= 10:
                 break
 
-    # Pass 3: Beyond top 8 up to limit, fill remaining eligible items
-    if len(interleaved) >= 8 and len(interleaved) < limit:
+    # Pass 3: Beyond top 10 up to limit, fill remaining eligible items
+    if len(interleaved) >= 10 and len(interleaved) < limit:
         for depth in range(max_depth):
             for cid in sorted(category_buckets.keys()):
                 bucket = category_buckets[cid]
@@ -957,11 +957,11 @@ def refresh_homepage_rankings_cache(
     if now is None:
         now = datetime.now(timezone.utc)
 
-    # 0. Fetch Top 8 Deals for cross-section deduplication cascade
+    # 0. Fetch Top 10 Deals for cross-section deduplication cascade
     deals_pids: Set[int] = set()
     try:
         from app.services.offer_service import get_eligible_deals
-        deals_data = get_eligible_deals(db, limit=8, enforce_diversity=True, now=now, min_discount=10.0)
+        deals_data = get_eligible_deals(db, limit=10, enforce_diversity=True, now=now, min_discount=10.0)
         deals_pids = set(d["product_id"] for d in deals_data.get("items", []))
     except Exception as exc:
         logger.warning("Could not fetch eligible deals for deduplication cascade: %s", exc)
@@ -985,17 +985,17 @@ def refresh_homepage_rankings_cache(
     else:
         # Fallback to Phase 1 calculated trending velocity if Phase 3 cache is not yet seeded
         trending_ranked = calculate_trending_scores(db, now=now, limit=30)
-        trending_pids = set(item[0] for item in trending_ranked[:8])
+        trending_pids = set(item[0] for item in trending_ranked[:10])
 
     # 2. Compute Popular Picks with Deals + Trending deduplication cascade
-    # Preserve current active Featured top-8 candidates from being consumed by Popular cold-start backfill
+    # Preserve current active Featured top-10 candidates from being consumed by Popular cold-start backfill
     latest_f_ver = db.query(func.max(HomepageRankingsCache.version)).filter(HomepageRankingsCache.section_key == "featured").scalar()
     active_featured_pids: Set[int] = set()
     if latest_f_ver:
         active_featured_pids = set(
             r[0] for r in db.query(HomepageRankingsCache.product_id)
             .filter(HomepageRankingsCache.section_key == "featured", HomepageRankingsCache.version == latest_f_ver)
-            .limit(8).all()
+            .limit(10).all()
         )
 
     popular_excluded = deals_pids | trending_pids | active_featured_pids
@@ -1005,7 +1005,7 @@ def refresh_homepage_rankings_cache(
         limit=30,
         excluded_product_ids=popular_excluded,
     )
-    popular_pids = set(item[0] for item in popular_ranked[:8])
+    popular_pids = set(item[0] for item in popular_ranked[:10])
 
     # 3. Compute Featured Products with full cross-section deduplication cascade (Deals + Trending + Popular)
     featured_excluded = deals_pids | trending_pids | popular_pids
@@ -1119,7 +1119,7 @@ def refresh_homepage_rankings_cache(
 def get_cached_ranking_products(
     db: Session,
     section_key: str,
-    limit: int = 8,
+    limit: int = 10,
 ) -> List[Product]:
     """Retrieve ranked products for a section validated against real-time public filters.
     If the cache is empty or stale, deterministically falls back on-the-fly.
@@ -1152,7 +1152,7 @@ def get_cached_ranking_products(
             fallback_excluded: Set[int] = set()
             try:
                 from app.services.offer_service import get_eligible_deals
-                d_data = get_eligible_deals(db, limit=8, enforce_diversity=True, now=now, min_discount=10.0)
+                d_data = get_eligible_deals(db, limit=10, enforce_diversity=True, now=now, min_discount=10.0)
                 fallback_excluded.update(d["product_id"] for d in d_data.get("items", []))
             except Exception:
                 pass

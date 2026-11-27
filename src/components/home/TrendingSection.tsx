@@ -30,7 +30,8 @@ export function TrendingSection({
 
   const handleScroll = (direction: 'left' | 'right') => {
     if (!scrollRef.current) return
-    const offset = direction === 'left' ? -380 : 380
+    const step = Math.max(320, Math.round(scrollRef.current.clientWidth * 0.8))
+    const offset = direction === 'left' ? -step : step
     scrollRef.current.scrollBy({ left: offset, behavior: 'smooth' })
   }
 

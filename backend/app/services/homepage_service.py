@@ -35,35 +35,35 @@ AUTOMATIC_HOMEPAGE_SECTIONS_SPEC = [
         "title": "Trending Now",
         "subtitle": "Most popular styles and viral essentials this week",
         "display_order": 2,
-        "max_items": 8,
+        "max_items": 10,
     },
     {
         "section_key": "deals",
         "title": "Deals of the Day",
         "subtitle": "Unbeatable flash discounts and limited-time savings",
         "display_order": 3,
-        "max_items": 8,
+        "max_items": 10,
     },
     {
         "section_key": "featured",
         "title": "Featured Products",
         "subtitle": "Handpicked selections curated by our styling editors",
         "display_order": 4,
-        "max_items": 8,
+        "max_items": 10,
     },
     {
         "section_key": "new_arrivals",
         "title": "New Arrivals",
         "subtitle": "Fresh drops and the latest arrivals added daily",
         "display_order": 5,
-        "max_items": 8,
+        "max_items": 10,
     },
     {
         "section_key": "popular",
         "title": "Popular Picks",
         "subtitle": "Customer favorites with proven track records",
         "display_order": 6,
-        "max_items": 8,
+        "max_items": 10,
     },
 ]
 
@@ -268,6 +268,7 @@ def get_automatic_homepage_sections(
 
         products_resp: List[PublicProductItem] = []
         categories_resp: List[CategoryResponse] = []
+        subtitle_override: Optional[str] = None
 
         if sec_key == "categories":
             all_cats = (
@@ -409,9 +410,13 @@ def get_automatic_homepage_sections(
                     products_resp.append(serialized_p)
 
         elif sec_key == "featured":
-            from app.services.personalized_homepage_service import get_personalized_featured_products
-            auto_prods = get_personalized_featured_products(db, user_id=current_user_id, limit=limit)
+            from app.services.personalized_homepage_service import get_personalized_featured_products_with_meta
+            auto_prods, is_personalized = get_personalized_featured_products_with_meta(
+                db, user_id=current_user_id, limit=limit
+            )
             products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
+            if is_personalized:
+                subtitle_override = "Personalized for your taste • Based on your bag, wishlist & orders"
 
         elif sec_key == "new_arrivals":
             auto_prods = (
@@ -434,7 +439,7 @@ def get_automatic_homepage_sections(
                 id=idx,
                 section_key=sec_key,
                 title=spec["title"],
-                subtitle=spec["subtitle"],
+                subtitle=subtitle_override or spec["subtitle"],
                 is_enabled=True,
                 display_order=spec["display_order"],
                 mode="AUTOMATIC",

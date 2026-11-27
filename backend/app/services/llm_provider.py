@@ -168,6 +168,7 @@ class GroqLLMProvider(BaseLLMProvider):
 
     DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
     DEFAULT_MODEL = "openai/gpt-oss-120b"
+    FALLBACK_MODELS = ("openai/gpt-oss-20b", "qwen/qwen3.8-27b")
     DEFAULT_TIMEOUT_SECONDS = 30.0
 
     def __init__(
@@ -225,70 +226,94 @@ class GroqLLMProvider(BaseLLMProvider):
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
-            "model": self.model_name,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "response_format": {"type": "json_object"},
-            "temperature": 0.1,
-            "max_tokens": max_tokens,
-        }
         eff_timeout = timeout_seconds if timeout_seconds is not None else self.timeout_seconds
+        candidate_models: List[str] = []
+        for m in (self.model_name, *self.FALLBACK_MODELS):
+            if m and m not in candidate_models:
+                candidate_models.append(m)
 
-        try:
-            response = requests.post(
-                endpoint,
-                headers=headers,
-                json=payload,
-                timeout=eff_timeout,
-            )
+        last_exc: Optional[Exception] = None
+        for idx, model_id in enumerate(candidate_models):
+            is_reasoning_model = "gpt-oss" in model_id.lower()
+            payload: Dict[str, Any] = {
+                "model": model_id,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1,
+                "max_tokens": max(max_tokens, 1024) if is_reasoning_model else max_tokens,
+            }
+            if is_reasoning_model:
+                payload["reasoning_effort"] = "low"
 
-            if response.status_code in (401, 403):
-                raise LLMAuthenticationError(
-                    f"Groq API authentication failed (HTTP {response.status_code}): Invalid or expired API key."
+            try:
+                response = requests.post(
+                    endpoint,
+                    headers=headers,
+                    json=payload,
+                    timeout=eff_timeout,
                 )
-            if response.status_code == 429:
-                raise LLMTransientError("Groq API rate limit reached (HTTP 429).")
-            if response.status_code >= 500:
+
+                if response.status_code in (401, 403):
+                    raise LLMAuthenticationError(
+                        f"Groq API authentication failed (HTTP {response.status_code}): Invalid or expired API key."
+                    )
+                if response.status_code == 429:
+                    last_exc = LLMTransientError("Groq API rate limit reached (HTTP 429).")
+                    if idx < len(candidate_models) - 1:
+                        logger.warning("Groq model '%s' hit 429 rate limit; trying '%s'.", model_id, candidate_models[idx + 1])
+                        continue
+                    raise last_exc
+                if response.status_code >= 500:
+                    raise LLMTransientError(
+                        f"Groq API server error (HTTP {response.status_code}): {sanitize_llm_error(response.text[:200])}"
+                    )
+                if response.status_code == 400 and "json_validate_failed" in (response.text or "") and idx < len(candidate_models) - 1:
+                    last_exc = LLMProviderError(
+                        f"Groq API returned unexpected HTTP {response.status_code}: {sanitize_llm_error(response.text[:200])}"
+                    )
+                    logger.warning("Groq model '%s' failed JSON validation; trying '%s'.", model_id, candidate_models[idx + 1])
+                    continue
+                if response.status_code != 200:
+                    raise LLMProviderError(
+                        f"Groq API returned unexpected HTTP {response.status_code}: {sanitize_llm_error(response.text[:200])}"
+                    )
+
+                data = response.json()
+                choices = data.get("choices")
+                if not choices or not isinstance(choices, list):
+                    raise LLMResponseValidationError(
+                        f"Groq API returned invalid response structure: missing 'choices'. {sanitize_llm_error(str(data)[:200])}"
+                    )
+
+                raw_content = choices[0].get("message", {}).get("content", "").strip()
+                if not raw_content:
+                    raise LLMResponseValidationError("Groq API returned an empty message content string.")
+
+                clean_json = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
+                parsed = json.loads(clean_json)
+                if not isinstance(parsed, dict):
+                    raise LLMResponseValidationError("Groq JSON output is not a JSON object.")
+                return parsed
+
+            except requests.exceptions.Timeout as t_err:
                 raise LLMTransientError(
-                    f"Groq API server error (HTTP {response.status_code}): {sanitize_llm_error(response.text[:200])}"
-                )
-            if response.status_code != 200:
-                raise LLMProviderError(
-                    f"Groq API returned unexpected HTTP {response.status_code}: {sanitize_llm_error(response.text[:200])}"
-                )
-
-            data = response.json()
-            choices = data.get("choices")
-            if not choices or not isinstance(choices, list):
+                    f"Groq API request timed out after {eff_timeout}s: {sanitize_llm_error(str(t_err))}"
+                ) from t_err
+            except requests.exceptions.ConnectionError as c_err:
+                raise LLMTransientError(
+                    f"Groq API connection failure: {sanitize_llm_error(str(c_err))}"
+                ) from c_err
+            except json.JSONDecodeError as j_err:
                 raise LLMResponseValidationError(
-                    f"Groq API returned invalid response structure: missing 'choices'. {sanitize_llm_error(str(data)[:200])}"
-                )
+                    f"Failed to parse Groq response as JSON: {sanitize_llm_error(str(j_err))}"
+                ) from j_err
 
-            raw_content = choices[0].get("message", {}).get("content", "").strip()
-            if not raw_content:
-                raise LLMResponseValidationError("Groq API returned an empty message content string.")
-
-            clean_json = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
-            parsed = json.loads(clean_json)
-            if not isinstance(parsed, dict):
-                raise LLMResponseValidationError("Groq JSON output is not a JSON object.")
-            return parsed
-
-        except requests.exceptions.Timeout as t_err:
-            raise LLMTransientError(
-                f"Groq API request timed out after {eff_timeout}s: {sanitize_llm_error(str(t_err))}"
-            ) from t_err
-        except requests.exceptions.ConnectionError as c_err:
-            raise LLMTransientError(
-                f"Groq API connection failure: {sanitize_llm_error(str(c_err))}"
-            ) from c_err
-        except json.JSONDecodeError as j_err:
-            raise LLMResponseValidationError(
-                f"Failed to parse Groq response as JSON: {sanitize_llm_error(str(j_err))}"
-            ) from j_err
+        if last_exc is not None:
+            raise last_exc
+        raise LLMTransientError("All Groq candidate models failed.")
 
     def generate_trend_understanding(
         self,

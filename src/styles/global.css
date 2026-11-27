@@ -71,10 +71,16 @@ img {
 }
 
 /* Section Anchor Offsets for Fixed Header */
-#home,
-#categories,
-#products {
+#home {
   scroll-margin-top: 78px;
+}
+
+#categories,
+#trending,
+#deals,
+#products,
+#arrivals {
+  scroll-margin-top: 44px;
 }
 
 /* Keyboard Focus Accessibility */
@@ -729,8 +735,14 @@ button:focus-visible {
 /* High-Density Responsive Products Grid */
 .products-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: clamp(1.25rem, 2vw, 2rem);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 1100px) {
+  .products-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 /* Reusable Product Card */
@@ -1275,10 +1287,16 @@ button:focus-visible {
 }
 
 @media (max-width: 768px) {
-  #home,
-  #categories,
-  #products {
+  #home {
     scroll-margin-top: 72px;
+  }
+
+  #categories,
+  #trending,
+  #deals,
+  #products,
+  #arrivals {
+    scroll-margin-top: 40px;
   }
 
   .categories-grid {
@@ -1374,10 +1392,16 @@ button:focus-visible {
 }
 
 @media (max-width: 480px) {
-  #home,
-  #categories,
-  #products {
+  #home {
     scroll-margin-top: 66px;
+  }
+
+  #categories,
+  #trending,
+  #deals,
+  #products,
+  #arrivals {
+    scroll-margin-top: 36px;
   }
 
   .container {

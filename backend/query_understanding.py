@@ -390,6 +390,18 @@ def _build_analysis_from_ai_intent(
     scope = ai_intent.intent_scope or "direct"
     is_broad_cat = scope == "broad_category"
 
+    # Guard against LLM misclassifying a specific product query (e.g. "jacket", "laptop")
+    # as "broad_category" when it does not match any category's broad browse terms.
+    if is_broad_cat:
+        all_broad_terms: set[str] = set()
+        for cat in TAXONOMY_REGISTRY.values():
+            all_broad_terms.update(cat.broad_intent_terms)
+        candidate_phrases = {norm, *tokens, *lemmatized_tokens}
+        matches_broad_dept = any(p in all_broad_terms for p in candidate_phrases if p)
+        if not matches_broad_dept:
+            scope = "specific_product"
+            is_broad_cat = False
+
     expanded_terms: list[str] = []
     if norm:
         expanded_terms.append(norm)
@@ -403,10 +415,17 @@ def _build_analysis_from_ai_intent(
         t_norm = normalize_text(t)
         if t_norm and t_norm not in req_prod_terms:
             req_prod_terms.append(t_norm)
-    if scope in ("specific_product", "brand_model") and not req_prod_terms and ai_intent.product_type:
-        pt_norm = normalize_text(ai_intent.product_type)
-        if pt_norm:
-            req_prod_terms.append(pt_norm)
+    if scope in ("specific_product", "brand_model") and not req_prod_terms:
+        if ai_intent.product_type:
+            pt_norm = normalize_text(ai_intent.product_type)
+            if pt_norm:
+                req_prod_terms.append(pt_norm)
+        elif tokens:
+            for tok in lemmatized_tokens or tokens:
+                if len(tok) >= 3 and tok not in req_prod_terms:
+                    req_prod_terms.append(tok)
+                    if not tok.endswith("s"):
+                        req_prod_terms.append(f"{tok}s")
 
     strategy = "direct"
     thematic_intent: ThematicIntent | None = None

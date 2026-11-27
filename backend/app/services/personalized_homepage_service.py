@@ -159,32 +159,32 @@ def _build_user_preference_profile(
     return pref_vec, cat_affinity
 
 
-def get_personalized_featured_products(
+def get_personalized_featured_products_with_meta(
     db: Session,
     user_id: Optional[int],
-    limit: int = 8,
-) -> List[Product]:
-    """Return Featured Products for either guest (global) or authenticated user.
+    limit: int = 10,
+) -> Tuple[List[Product], bool]:
+    """Return Featured Products and whether personalization signals were applied.
 
     Preserves existing Featured quality scores from HomepageRankingsCache and layers
     personal semantic + category relevance on top for authenticated buyers.
     """
     global_featured = get_cached_ranking_products(db, "featured", limit=max(limit * 4, 32))
     if user_id is None:
-        return global_featured[:limit]
+        return global_featured[:limit], False
 
     try:
         signal_weights, cart_pids = _collect_user_signals(db, user_id)
     except Exception as exc:
         logger.warning("Failed to collect user signals for user_id=%s: %s", user_id, exc)
-        return global_featured[:limit]
+        return global_featured[:limit], False
 
     if not signal_weights:
-        return global_featured[:limit]
+        return global_featured[:limit], False
 
     pref_vec, cat_affinity = _build_user_preference_profile(db, signal_weights)
     if pref_vec is None and not cat_affinity:
-        return global_featured[:limit]
+        return global_featured[:limit], False
 
     # Load existing global featured quality scores from HomepageRankingsCache
     latest_ver = (
@@ -231,7 +231,7 @@ def get_personalized_featured_products(
                 candidate_map.setdefault(p.id, p)
 
     if not candidate_map:
-        return global_featured[:limit]
+        return global_featured[:limit], False
 
     candidate_pids = list(candidate_map.keys())
     emb_map: Dict[int, Sequence[float]] = {}
@@ -286,4 +286,147 @@ def get_personalized_featured_products(
             if len(selected) >= limit:
                 break
 
-    return selected[:limit]
+    return selected[:limit], True
+
+
+def get_personalized_featured_products(
+    db: Session,
+    user_id: Optional[int],
+    limit: int = 10,
+) -> List[Product]:
+    """Return Featured Products for either guest (global) or authenticated user."""
+    products, _ = get_personalized_featured_products_with_meta(db, user_id=user_id, limit=limit)
+    return products
+
+
+def get_picked_for_you_products(
+    db: Session,
+    user_id: Optional[int],
+    recent_product_ids: Sequence[int] = (),
+    exclude_product_id: Optional[int] = None,
+    limit: int = 10,
+) -> Tuple[List[Product], str, bool]:
+    """Return personalized 'Picked For You' products from Recent Views + Cart/Wishlist/Orders embeddings.
+
+    Works for both guests (using client recent_product_ids) and authenticated buyers
+    (combining account Cart/Wishlist/Orders with recent_product_ids).
+    """
+    signal_weights: Dict[int, float] = defaultdict(float)
+    cart_pids: Set[int] = set()
+    has_account_signals = False
+    has_recent_signals = False
+
+    if user_id is not None:
+        try:
+            acct_weights, cart_pids = _collect_user_signals(db, user_id)
+            for pid, w in acct_weights.items():
+                signal_weights[pid] += w
+            has_account_signals = bool(acct_weights)
+        except Exception as exc:
+            logger.warning("Failed to collect account signals for picked-for-you user_id=%s: %s", user_id, exc)
+
+    clean_recent_ids: List[int] = []
+    seen_recent: Set[int] = set()
+    for raw_pid in recent_product_ids:
+        pid = int(raw_pid)
+        if pid > 0 and pid not in seen_recent:
+            seen_recent.add(pid)
+            clean_recent_ids.append(pid)
+            if len(clean_recent_ids) >= 8:
+                break
+
+    for idx, pid in enumerate(clean_recent_ids):
+        decayed_w = max(0.6, 1.8 - idx * 0.2)
+        signal_weights[pid] += decayed_w
+        has_recent_signals = True
+
+    if not signal_weights:
+        return [], "none", False
+
+    pref_vec, cat_affinity = _build_user_preference_profile(db, dict(signal_weights))
+    if pref_vec is None and not cat_affinity:
+        return [], "none", False
+
+    exclude_pids: Set[int] = set(cart_pids) | seen_recent
+    if exclude_product_id is not None:
+        exclude_pids.add(int(exclude_product_id))
+
+    candidate_map: Dict[int, Product] = {}
+    preferred_cids = sorted(cat_affinity.keys(), key=lambda c: -cat_affinity[c])[:5]
+    if preferred_cids:
+        cat_candidates = (
+            db.query(Product)
+            .options(joinedload(Product.category), selectinload(Product.variants))
+            .filter(
+                *public_product_filters(),
+                Product.category_id.in_(preferred_cids),
+            )
+            .order_by(Product.created_at.desc(), Product.id.desc())
+            .limit(80)
+            .all()
+        )
+        for p in cat_candidates:
+            if p.id not in exclude_pids and effective_product_stock(p) > 0:
+                candidate_map[p.id] = p
+
+    global_featured = get_cached_ranking_products(db, "featured", limit=32)
+    for p in global_featured:
+        if p.id not in exclude_pids and effective_product_stock(p) > 0:
+            candidate_map.setdefault(p.id, p)
+
+    if not candidate_map:
+        return [], "none", False
+
+    candidate_pids = list(candidate_map.keys())
+    emb_map: Dict[int, Sequence[float]] = {}
+    if pref_vec is not None:
+        emb_rows = (
+            db.query(ProductEmbedding.product_id, ProductEmbedding.embedding)
+            .filter(ProductEmbedding.product_id.in_(candidate_pids))
+            .all()
+        )
+        for pid, vec in emb_rows:
+            if vec and isinstance(vec, (list, tuple)):
+                emb_map[int(pid)] = vec
+
+    scored: List[Tuple[float, int, Product]] = []
+    for pid, prod in candidate_map.items():
+        sim_score = 0.0
+        if pref_vec is not None and pid in emb_map:
+            sim_score = max(0.0, min(1.0, cosine_similarity(pref_vec, emb_map[pid])))
+
+        cat_score = cat_affinity.get(prod.category_id, 0.0)
+        personal_score = (0.75 * sim_score + 0.25 * cat_score) if pref_vec is not None else cat_score
+        scored.append((round(personal_score, 6), pid, prod))
+
+    scored.sort(key=lambda row: (-row[0], row[1]))
+
+    selected: List[Product] = []
+    deferred: List[Product] = []
+    seller_counts: Dict[int, int] = defaultdict(int)
+    cat_counts: Dict[int, int] = defaultdict(int)
+
+    for _score, _pid, prod in scored:
+        if seller_counts[prod.seller_id] < 2 and cat_counts[prod.category_id] < 3:
+            seller_counts[prod.seller_id] += 1
+            cat_counts[prod.category_id] += 1
+            selected.append(prod)
+            if len(selected) >= limit:
+                break
+        else:
+            deferred.append(prod)
+
+    if len(selected) < limit:
+        for prod in deferred:
+            selected.append(prod)
+            if len(selected) >= limit:
+                break
+
+    if has_account_signals and has_recent_signals:
+        source_label = "hybrid"
+    elif has_recent_signals:
+        source_label = "recent_views"
+    else:
+        source_label = "account_history"
+
+    return selected[:limit], source_label, pref_vec is not None

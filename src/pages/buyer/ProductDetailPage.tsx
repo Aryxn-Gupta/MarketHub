@@ -29,6 +29,8 @@ import {
   checkProductDelivery,
   fetchProductInquiries,
   fetchSimilarProducts,
+  fetchPickedForYouProducts,
+  type PickedForYouResponse,
 } from '../../services/productService'
 import { cartService } from '../../services/cartService'
 import { wishlistService } from '../../services/wishlistService'
@@ -370,7 +372,7 @@ export function ProductDetailPage({
   useEffect(() => {
     let isCancelled = false
 
-    fetchSimilarProducts(productId, 8)
+    fetchSimilarProducts(productId, 10)
       .then((res) => {
         if (!isCancelled) {
           setSimilarProducts(res.items || [])
@@ -404,6 +406,59 @@ export function ProductDetailPage({
   const recentlyViewed = useMemo(() => {
     return recentlyViewedService.getRecentlyViewed(productId)
   }, [productId])
+
+  // Personalized 'Picked For You' (Recent Views + Cart/Wishlist/Orders Embeddings)
+  const [pickedForYouProducts, setPickedForYouProducts] = useState<PublicProduct[]>([])
+  const [pickedForYouSource, setPickedForYouSource] = useState<PickedForYouResponse['source']>('none')
+  const [pickedForYouIsSemantic, setPickedForYouIsSemantic] = useState<boolean>(false)
+  const [isPickedForYouLoading, setIsPickedForYouLoading] = useState<boolean>(false)
+
+  useEffect(() => {
+    let isCancelled = false
+    const recentIds = recentlyViewed.map((p) => p.id)
+    const token = getToken()
+    if (recentIds.length === 0 && !token) {
+      setPickedForYouProducts([])
+      setPickedForYouSource('none')
+      return
+    }
+
+    setIsPickedForYouLoading(true)
+    fetchPickedForYouProducts({ recentIds, excludeId: productId, limit: 10, token })
+      .then((res) => {
+        if (!isCancelled) {
+          setPickedForYouProducts(res.items || [])
+          setPickedForYouSource(res.source || 'none')
+          setPickedForYouIsSemantic(Boolean(res.is_semantic))
+        }
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setPickedForYouProducts([])
+          setPickedForYouSource('none')
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setIsPickedForYouLoading(false)
+        }
+      })
+
+    return () => {
+      isCancelled = true
+    }
+  }, [productId, recentlyViewed])
+
+  const similarRowRef = useRef<HTMLDivElement | null>(null)
+  const pickedRowRef = useRef<HTMLDivElement | null>(null)
+  const recentRowRef = useRef<HTMLDivElement | null>(null)
+
+  const scrollRow = useCallback((ref: React.RefObject<HTMLDivElement | null>, dir: 'left' | 'right') => {
+    if (!ref.current) return
+    const step = Math.max(320, Math.round(ref.current.clientWidth * 0.8))
+    const delta = dir === 'left' ? -step : step
+    ref.current.scrollBy({ left: delta, behavior: 'smooth' })
+  }, [])
 
   // Category Title
   const categoryTitle = product?.category_name || product?.category || categoryObject?.name || 'Curated Collection'
@@ -1737,19 +1792,7 @@ export function ProductDetailPage({
                     Similar Items You Might Like
                   </h2>
                   {similarIsSemantic && (
-                    <span
-                      style={{
-                        fontSize: '0.72rem',
-                        fontWeight: 600,
-                        letterSpacing: '0.04em',
-                        textTransform: 'uppercase',
-                        padding: '0.2rem 0.55rem',
-                        borderRadius: '9999px',
-                        background: 'rgba(99, 102, 241, 0.12)',
-                        color: 'var(--color-primary, #6366f1)',
-                        border: '1px solid rgba(99, 102, 241, 0.25)',
-                      }}
-                    >
+                    <span className="pdp-ai-badge">
                       AI Semantic Match
                     </span>
                   )}
@@ -1760,21 +1803,43 @@ export function ProductDetailPage({
                     : `Curated recommendations from ${categoryTitle}`}
                 </p>
               </div>
-              {categoryObject && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => onSelectCategory(categoryObject)}
-                  style={{ padding: '0.45rem 1.15rem', fontSize: '0.85rem' }}
-                >
-                  View All in {categoryTitle} &rarr;
-                </button>
-              )}
+              <div className="pdp-scroll-header-actions">
+                {!isSimilarLoading && similarProducts.length > 1 && (
+                  <div className="pdp-scroll-controls" aria-label="Scroll similar items">
+                    <button
+                      type="button"
+                      className="pdp-scroll-nav-btn"
+                      onClick={() => scrollRow(similarRowRef, 'left')}
+                      aria-label="Scroll left"
+                    >
+                      &lsaquo;
+                    </button>
+                    <button
+                      type="button"
+                      className="pdp-scroll-nav-btn"
+                      onClick={() => scrollRow(similarRowRef, 'right')}
+                      aria-label="Scroll right"
+                    >
+                      &rsaquo;
+                    </button>
+                  </div>
+                )}
+                {categoryObject && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => onSelectCategory(categoryObject)}
+                    style={{ padding: '0.45rem 1.15rem', fontSize: '0.85rem' }}
+                  >
+                    View All in {categoryTitle} &rarr;
+                  </button>
+                )}
+              </div>
             </div>
 
             {isSimilarLoading ? (
               <div
-                className="products-grid"
+                className="pdp-scroll-track"
                 role="region"
                 aria-label="Loading similar products"
                 style={{ opacity: 0.6 }}
@@ -1793,7 +1858,12 @@ export function ProductDetailPage({
                 ))}
               </div>
             ) : (
-              <div className="products-grid" role="region" aria-label={`Similar products for ${product.name}`}>
+              <div
+                ref={similarRowRef}
+                className="pdp-scroll-track"
+                role="region"
+                aria-label={`Similar products for ${product.name}`}
+              >
                 {similarProducts.map((sim) => (
                   <ProductCard key={sim.id} product={sim} onSelectProduct={onSelectProduct} />
                 ))}
@@ -1802,16 +1872,121 @@ export function ProductDetailPage({
           </section>
         )}
 
-        {/* SECTION 8: Recently Viewed Products */}
-        {recentlyViewed.length > 0 && (
-          <section className="pdp-section pdp-recent-section" aria-labelledby="recent-heading">
-            <div className="pdp-section-header">
-              <h2 id="recent-heading" className="pdp-section-title">Recently Viewed</h2>
-              <p className="pdp-section-subtitle">Pick up right where you left off</p>
+        {/* SECTION 8: Personalized Picked For You (Recent Views + Cart/Wishlist/Orders Embeddings) */}
+        {(isPickedForYouLoading || pickedForYouProducts.length > 0) && (
+          <section className="pdp-section pdp-related-section" aria-labelledby="picked-for-you-heading">
+            <div className="pdp-section-header pdp-related-header-bar">
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <h2 id="picked-for-you-heading" className="pdp-section-title" style={{ margin: 0 }}>
+                    Picked For You
+                  </h2>
+                  <span className="pdp-ai-badge is-personalized">
+                    {pickedForYouIsSemantic ? 'Inspired by Your Recent Views' : 'Personalized Picks'}
+                  </span>
+                </div>
+                <p className="pdp-section-subtitle" style={{ marginTop: '0.25rem' }}>
+                  {pickedForYouSource === 'hybrid'
+                    ? 'Matched from your recently viewed items, bag, wishlist & past orders'
+                    : pickedForYouSource === 'recent_views'
+                      ? 'Inspired by products you recently viewed'
+                      : 'Curated from your bag, wishlist & order activity'}
+                </p>
+              </div>
+              {!isPickedForYouLoading && pickedForYouProducts.length > 1 && (
+                <div className="pdp-scroll-controls" aria-label="Scroll personalized picks">
+                  <button
+                    type="button"
+                    className="pdp-scroll-nav-btn"
+                    onClick={() => scrollRow(pickedRowRef, 'left')}
+                    aria-label="Scroll left"
+                  >
+                    &lsaquo;
+                  </button>
+                  <button
+                    type="button"
+                    className="pdp-scroll-nav-btn"
+                    onClick={() => scrollRow(pickedRowRef, 'right')}
+                    aria-label="Scroll right"
+                  >
+                    &rsaquo;
+                  </button>
+                </div>
+              )}
             </div>
 
-            <div className="products-grid" role="region" aria-label="Recently viewed products">
-              {recentlyViewed.slice(0, 4).map((rec) => (
+            {isPickedForYouLoading ? (
+              <div
+                className="pdp-scroll-track"
+                role="region"
+                aria-label="Loading personalized picks"
+                style={{ opacity: 0.6 }}
+              >
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={n}
+                    className="product-card skeleton-card"
+                    style={{
+                      height: '320px',
+                      borderRadius: '12px',
+                      background: 'rgba(150, 150, 150, 0.08)',
+                      animation: 'pulse 1.5s ease-in-out infinite',
+                    }}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div
+                ref={pickedRowRef}
+                className="pdp-scroll-track"
+                role="region"
+                aria-label="Personalized picks for you"
+              >
+                {pickedForYouProducts.map((picked) => (
+                  <ProductCard key={picked.id} product={picked} onSelectProduct={onSelectProduct} />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* SECTION 9: Recently Viewed Products */}
+        {recentlyViewed.length > 0 && (
+          <section className="pdp-section pdp-recent-section" aria-labelledby="recent-heading">
+            <div className="pdp-section-header pdp-related-header-bar">
+              <div>
+                <h2 id="recent-heading" className="pdp-section-title">Recently Viewed</h2>
+                <p className="pdp-section-subtitle">Pick up right where you left off</p>
+              </div>
+              {recentlyViewed.length > 1 && (
+                <div className="pdp-scroll-controls" aria-label="Scroll recently viewed">
+                  <button
+                    type="button"
+                    className="pdp-scroll-nav-btn"
+                    onClick={() => scrollRow(recentRowRef, 'left')}
+                    aria-label="Scroll left"
+                  >
+                    &lsaquo;
+                  </button>
+                  <button
+                    type="button"
+                    className="pdp-scroll-nav-btn"
+                    onClick={() => scrollRow(recentRowRef, 'right')}
+                    aria-label="Scroll right"
+                  >
+                    &rsaquo;
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              ref={recentRowRef}
+              className="pdp-scroll-track"
+              role="region"
+              aria-label="Recently viewed products"
+            >
+              {recentlyViewed.map((rec) => (
                 <ProductCard key={rec.id} product={rec} onSelectProduct={onSelectProduct} />
               ))}
             </div>
