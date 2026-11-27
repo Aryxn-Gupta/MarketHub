@@ -30,14 +30,14 @@
   align-items: center;
   justify-content: space-between;
   height: 68px;
-  gap: 1.5rem;
+  gap: clamp(0.75rem, 1.4vw, 1.5rem);
 }
 
 /* 2. Left: Brand Logo & Desktop Navigation Links */
 .navbar-left {
   display: flex;
   align-items: center;
-  gap: 2rem;
+  gap: clamp(1rem, 1.6vw, 2rem);
   flex-shrink: 0;
 }
 
@@ -90,7 +90,7 @@
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 1.75rem;
+  gap: clamp(0.85rem, 1.35vw, 1.75rem);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -140,7 +140,7 @@
   position: relative;
   flex: 1;
   max-width: 440px;
-  min-width: 200px;
+  min-width: 140px;
   margin: 0 auto;
 }
 

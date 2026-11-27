@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import re
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Protocol
 
@@ -97,6 +98,7 @@ def validate_search_parameters(
 
 def build_meilisearch_filter(
     category_id: int | None = None,
+    category_ids: list[int] | None = None,
     min_price: float | None = None,
     max_price: float | None = None,
     in_stock: bool | None = None,
@@ -109,6 +111,12 @@ def build_meilisearch_filter(
 
     if category_id is not None:
         conditions.append(f"category_id = {int(category_id)}")
+    elif category_ids:
+        clean_ids = [str(int(cid)) for cid in category_ids]
+        if len(clean_ids) == 1:
+            conditions.append(f"category_id = {clean_ids[0]}")
+        else:
+            conditions.append(f"category_id IN [{', '.join(clean_ids)}]")
 
     if seller_id is not None:
         conditions.append(f"seller_id = {int(seller_id)}")
@@ -123,6 +131,40 @@ def build_meilisearch_filter(
     # covers the explicit in_stock=True request.
 
     return " AND ".join(conditions) if conditions else None
+
+
+def _safe_selling_price(item: PublicProductItem, missing_high: bool = True) -> float:
+    """Safely extract numeric selling price for sorting (handles None/invalid prices)."""
+    raw = item.min_price if item.min_price is not None else item.price
+    if raw is None:
+        return float("inf") if missing_high else float("-inf")
+    try:
+        val = float(raw)
+        if math.isnan(val):
+            return float("inf") if missing_high else float("-inf")
+        return val
+    except (TypeError, ValueError):
+        return float("inf") if missing_high else float("-inf")
+
+
+def _safe_created_timestamp(item: PublicProductItem) -> float:
+    """Safely extract numeric creation timestamp for 'newest' sorting."""
+    raw = getattr(item, "created_at", None)
+    if raw is None:
+        return 0.0
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, datetime):
+        return raw.timestamp()
+    if isinstance(raw, str):
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            try:
+                return float(raw)
+            except ValueError:
+                return 0.0
+    return 0.0
 
 
 def build_meilisearch_sort(sort: str) -> list[str]:
@@ -167,6 +209,7 @@ def normalize_meilisearch_hit(hit: dict[str, Any]) -> PublicProductItem:
         is_in_stock=bool(is_in_stock),
         availability_status=str(avail_status),
         store_name=store_name,
+        created_at=hit.get("created_at"),
     )
 
 
@@ -213,7 +256,7 @@ class SemanticVectorRetriever:
     def __init__(
         self,
         is_enabled: bool | None = None,
-        min_similarity: float = 0.55,
+        min_similarity: float = 0.56,
         provider: BaseEmbeddingProvider | None = None,
     ):
         if is_enabled is not None:
@@ -248,7 +291,7 @@ class SemanticVectorRetriever:
         if not self.is_available():
             return []
 
-        query_text = (analysis.raw_query or analysis.normalized_query or "").strip()
+        query_text = (analysis.normalized_query or analysis.raw_query or "").strip()
         if len(query_text) < 2:
             return []
 
@@ -264,7 +307,26 @@ class SemanticVectorRetriever:
 
         # 2. Query eligible products with embeddings from PostgreSQL
         try:
-            candidate_limit = max(50, min(2000, int(os.getenv("SEMANTIC_CANDIDATE_LIMIT", "500"))))
+            candidate_limit = max(50, min(5000, int(os.getenv("SEMANTIC_CANDIDATE_LIMIT", "2000"))))
+
+            # Effective Category Filter (only hard-filter on broad category/thematic browse so cross-category items aren't missed)
+            eff_cat_id = category_id
+            eff_cat_ids: list[int] = []
+            if eff_cat_id is None:
+                if analysis.is_broad_category_intent and analysis.inferred_category_id:
+                    eff_cat_id = analysis.inferred_category_id
+                elif analysis.thematic_intent and analysis.thematic_intent.target_category_id:
+                    eff_cat_id = analysis.thematic_intent.target_category_id
+                elif (
+                    getattr(analysis, "intent_scope", "") in ("broad_category", "broad_thematic")
+                    and getattr(analysis, "ai_category_ids", None)
+                    and (getattr(analysis, "ai_confidence", 0.0) or 0.0) >= 0.80
+                ):
+                    if len(analysis.ai_category_ids) == 1:
+                        eff_cat_id = analysis.ai_category_ids[0]
+                    else:
+                        eff_cat_ids = list(analysis.ai_category_ids)
+
             query = (
                 db.query(
                     Product,
@@ -282,16 +344,10 @@ class SemanticVectorRetriever:
                 .filter(*public_product_filters())
             )
 
-            # Effective Category Filter
-            eff_cat_id = category_id
-            if eff_cat_id is None:
-                if analysis.is_broad_category_intent and analysis.inferred_category_id:
-                    eff_cat_id = analysis.inferred_category_id
-                elif analysis.thematic_intent and analysis.thematic_intent.target_category_id:
-                    eff_cat_id = analysis.thematic_intent.target_category_id
-
             if eff_cat_id is not None:
                 query = query.filter(Product.category_id == eff_cat_id)
+            elif eff_cat_ids:
+                query = query.filter(Product.category_id.in_(eff_cat_ids))
 
             if seller_id is not None:
                 query = query.filter(Product.seller_id == seller_id)
@@ -302,9 +358,16 @@ class SemanticVectorRetriever:
             if max_price is not None:
                 query = query.filter(Product.price <= Decimal(str(max_price)))
 
-            # JSONB vectors have no pgvector index in this deployment. Bound the
-            # CPU and memory cost to a bounded set of newest eligible products.
-            rows = query.order_by(Product.created_at.desc(), Product.id.desc()).limit(candidate_limit).all()
+            if eff_cat_id is not None:
+                rows = query.order_by(Product.created_at.desc(), Product.id.desc()).limit(candidate_limit).all()
+            else:
+                # Fair category-stratified candidate ordering prevents newest-seeded categories
+                # from starving older categories (e.g. Fashion) when catalog grows past candidate_limit.
+                cat_rn = func.row_number().over(
+                    partition_by=Product.category_id,
+                    order_by=[Product.created_at.desc(), Product.id.desc()],
+                )
+                rows = query.order_by(cat_rn.asc(), Product.created_at.desc(), Product.id.desc()).limit(candidate_limit).all()
 
         except Exception as exc:
             logger.warning(
@@ -349,6 +412,7 @@ class SemanticVectorRetriever:
                 is_in_stock=is_in_stock,
                 availability_status=avail_status,
                 store_name=s_name,
+                created_at=getattr(p, "created_at", None),
             )
             results.append((item, sim))
 
@@ -375,16 +439,27 @@ class MeilisearchRetriever:
     ) -> SearchProductsResponse:
         index = get_products_index()
 
-        # Effective Category: explicit filter takes precedence, followed by inferred intent
+        # Effective Category: explicit filter takes precedence, followed by broad category/thematic intent
         eff_cat_id = category_id
+        eff_cat_ids: list[int] = []
         if eff_cat_id is None:
             if analysis.is_broad_category_intent and analysis.inferred_category_id:
                 eff_cat_id = analysis.inferred_category_id
             elif analysis.thematic_intent and analysis.thematic_intent.target_category_id:
                 eff_cat_id = analysis.thematic_intent.target_category_id
+            elif (
+                getattr(analysis, "intent_scope", "") in ("broad_category", "broad_thematic")
+                and getattr(analysis, "ai_category_ids", None)
+                and (getattr(analysis, "ai_confidence", 0.0) or 0.0) >= 0.80
+            ):
+                if len(analysis.ai_category_ids) == 1:
+                    eff_cat_id = analysis.ai_category_ids[0]
+                else:
+                    eff_cat_ids = list(analysis.ai_category_ids)
 
         filter_str = build_meilisearch_filter(
             category_id=eff_cat_id,
+            category_ids=eff_cat_ids if eff_cat_id is None else None,
             min_price=min_price,
             max_price=max_price,
             in_stock=in_stock,
@@ -425,12 +500,12 @@ class MeilisearchRetriever:
                 category_facets=_extract_category_facets(res),
             )
 
-        # Strategy 2: Thematic Intent (e.g. "winter wear" -> query thematic expansion terms within category)
-        if analysis.thematic_intent and analysis.expanded_search_terms:
+        # Strategy 2: Thematic Intent (e.g. "winter wear" or AI-understood broad thematic query)
+        if (analysis.thematic_intent or getattr(analysis, "intent_scope", "") == "broad_thematic") and analysis.expanded_search_terms:
             seen_ids: set[int] = set()
             all_hits: list[dict[str, Any]] = []
             thematic_facets: dict[str, int] = {}
-            for term in analysis.expanded_search_terms:
+            for term in analysis.expanded_search_terms[:10]:
                 sub_params = dict(search_params)
                 sub_params["hitsPerPage"] = limit * 2
                 sub_res = index.search(term, sub_params)
@@ -441,6 +516,13 @@ class MeilisearchRetriever:
                         all_hits.append(h)
                         cid_str = str(h.get("category_id"))
                         thematic_facets[cid_str] = thematic_facets.get(cid_str, 0) + 1
+
+            if sort == "price_asc":
+                all_hits.sort(key=lambda h: (float(h.get("price") or 0.0), int(h.get("id") or 0)))
+            elif sort == "price_desc":
+                all_hits.sort(key=lambda h: (-float(h.get("price") or 0.0), int(h.get("id") or 0)))
+            elif sort == "newest":
+                all_hits.sort(key=lambda h: (-float(h.get("created_at") or 0.0), -int(h.get("id") or 0)))
 
             total = len(all_hits)
             total_pages = math.ceil(total / limit) if total > 0 else 0
@@ -464,6 +546,21 @@ class MeilisearchRetriever:
         total = res.get("totalHits", len(hits))
         total_pages = res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
         facets = _extract_category_facets(res)
+
+        # Controlled multi-word fallback: strip harmless filler stop-words before retrying
+        if total == 0 and len(analysis.tokens) > 1:
+            _STOP_WORDS = {"for", "the", "a", "an", "in", "on", "of", "with", "to", "and", "or"}
+            stripped_tokens = [t for t in analysis.tokens if t not in _STOP_WORDS]
+            stripped_query = " ".join(stripped_tokens).strip()
+            if stripped_query and stripped_query != analysis.normalized_query:
+                logger.debug("Meilisearch stop-word fallback: %r -> %r", analysis.normalized_query, stripped_query)
+                sw_res = index.search(stripped_query, search_params)
+                sw_hits = sw_res.get("hits", [])
+                if sw_hits:
+                    hits = sw_hits
+                    total = sw_res.get("totalHits", len(sw_hits))
+                    total_pages = sw_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
+                    facets = _extract_category_facets(sw_res)
 
         # If zero matches and taxonomy provided equivalent terms, try canonical term
         if total == 0 and len(analysis.expanded_search_terms) > 1:
@@ -635,6 +732,7 @@ class PostgresqlRetriever:
                     is_in_stock=is_in_stock,
                     availability_status=avail_status,
                     store_name=s_name,
+                    created_at=getattr(p, "created_at", None),
                 )
             )
 
@@ -649,6 +747,229 @@ class PostgresqlRetriever:
             category_facets=category_facets,
             search_mode="postgresql_fallback",
         )
+
+
+_WINTER_RELEVANCE_TERMS = {
+    "jacket", "coat", "overcoat", "trench", "hoodie", "sweater", "cardigan",
+    "pullover", "scarf", "muffler", "shawl", "blazer", "wool", "cashmere",
+    "fleece", "thermal", "winter", "warm", "waxed", "hooded",
+}
+
+
+def _contains_whole_word(text: str, term: str) -> bool:
+    """Return True if term (or all words of multi-word term) appears as whole word(s) in text."""
+    if not text or not term:
+        return False
+    parts = term.strip().lower().split()
+    if len(parts) > 1:
+        return all(bool(re.search(rf"\b{re.escape(p)}\b", text)) for p in parts)
+    return bool(re.search(rf"\b{re.escape(parts[0])}\b", text))
+
+
+def validate_and_rank_search_items(
+    items: list[PublicProductItem],
+    analysis: QueryAnalysis,
+    scores: dict[int, float] | None = None,
+    semantic_sims: dict[int, float] | None = None,
+    sort: str = "relevance",
+    has_keyword: bool = True,
+    allow_llm: bool = False,
+    judge_meta: dict[str, Any] | None = None,
+) -> list[PublicProductItem]:
+    """Hybrid deterministic + AI-assisted product-intent validation and relevance ranking.
+
+    Ensures:
+    - Specific product & brand/model queries only return products matching the requested product type
+      in title, compatible category (when AI confidence >= 0.85), and requested attributes.
+    - Broad thematic winter queries only return winter-relevant apparel in Fashion.
+    - Uncertain / direct / ambiguous / semantic-only candidates are evaluated in ONE batch AI call
+      when allow_llm=True (Groq primary, Ollama fallback), never relaxing constraints to pad results.
+    """
+    if not items or analysis.is_empty or analysis.intent_scope in ("empty", "broad_category"):
+        return items
+
+    scope = getattr(analysis, "intent_scope", "direct")
+    req_terms: list[str] = getattr(analysis, "required_product_terms", []) or []
+    req_attrs: dict[str, list[str]] = getattr(analysis, "requested_attributes", {}) or {}
+    ai_cat_ids: list[int] = getattr(analysis, "ai_category_ids", []) or []
+    ai_conf: float = float(getattr(analysis, "ai_confidence", 0.0) or 0.0)
+    scores = scores or {}
+    semantic_sims = semantic_sims or {}
+
+    validated: list[tuple[tuple[int, int, int, float, int], PublicProductItem]] = []
+    needs_ai_judge: list[tuple[tuple[int, int, int, float, int], PublicProductItem]] = []
+
+    for item in items:
+        title_l = (item.name or "").lower()
+        desc_l = (item.description or "").lower()
+        cat_l = (item.category_name or item.category or "").lower()
+        full_blob = f"{title_l} {desc_l} {cat_l}"
+
+        # 1. Specific Product / Brand-Model Intent validation
+        if scope in ("specific_product", "brand_model") and (req_terms or (getattr(analysis, "ai_intent", None) and analysis.ai_intent.brand_or_model)):
+            if req_terms:
+                title_matched = any(_contains_whole_word(title_l, t) for t in req_terms)
+                if not title_matched:
+                    continue
+
+            ai_intent_obj = getattr(analysis, "ai_intent", None)
+            brand_model = (ai_intent_obj.brand_or_model or "").strip().lower() if ai_intent_obj else ""
+            if brand_model:
+                bm_tokens = [t for t in brand_model.split() if len(t) >= 2 or t.isdigit()]
+                if bm_tokens and not all(_contains_whole_word(full_blob, bt) for bt in bm_tokens):
+                    continue
+
+            # Validate explicit non-seasonal attributes
+            attrs_ok = True
+            attr_title_hits = 0
+            for attr_key, attr_vals in req_attrs.items():
+                if attr_key == "season":
+                    continue
+                for val in attr_vals:
+                    if not _contains_whole_word(full_blob, val):
+                        attrs_ok = False
+                        break
+                    if _contains_whole_word(title_l, val):
+                        attr_title_hits += 1
+                if not attrs_ok:
+                    break
+            if not attrs_ok:
+                continue
+
+            # Seasonal attribute scoring (exclude explicitly summer-only items)
+            season_hits = 0
+            if "season" in req_attrs:
+                if _contains_whole_word(title_l, "summer") and not _contains_whole_word(title_l, "winter"):
+                    continue
+                season_hits = sum(1 for wt in _WINTER_RELEVANCE_TERMS if _contains_whole_word(full_blob, wt))
+
+            exact_title_hits = sum(1 for t in req_terms if _contains_whole_word(title_l, t))
+            rank_key = (
+                1 if exact_title_hits > 0 else 0,
+                attr_title_hits,
+                season_hits,
+                scores.get(item.id, 0.0),
+                -item.id,
+            )
+            validated.append((rank_key, item))
+            continue
+
+        # 2. Broad Thematic Intent validation (e.g. "winter clothes", "thand k liye kapde")
+        if scope == "broad_thematic" and analysis.inferred_category_id == 2:
+            if item.category_id != 2:
+                continue
+            winter_blob = f"{title_l} {desc_l}"
+            winter_hits = sum(1 for wt in _WINTER_RELEVANCE_TERMS if _contains_whole_word(winter_blob, wt))
+            if winter_hits == 0:
+                continue
+            rank_key = (1, 0, winter_hits, scores.get(item.id, 0.0), -item.id)
+            validated.append((rank_key, item))
+            continue
+
+        if scope == "broad_thematic":
+            if ai_cat_ids and ai_conf >= 0.80 and item.category_id not in ai_cat_ids:
+                continue
+            rank_key = (0, 0, 0, scores.get(item.id, 0.0), -item.id)
+            needs_ai_judge.append((rank_key, item))
+            continue
+
+        # 3. Direct / Ambiguous / Semantic-only guard
+        meaningful_tokens = [t for t in analysis.tokens if len(t) >= 3]
+        token_hit = any(_contains_whole_word(full_blob, t) for t in meaningful_tokens)
+        sim = semantic_sims.get(item.id, 0.0)
+        if not has_keyword and not token_hit and sim < 0.65:
+            continue
+
+        rank_key = (1 if token_hit else 0, 0, 0, scores.get(item.id, 0.0), -item.id)
+        if allow_llm and (scope in ("ambiguous", "direct") or not has_keyword):
+            needs_ai_judge.append((rank_key, item))
+        else:
+            validated.append((rank_key, item))
+
+    # Batch AI relevance evaluation for uncertain / thematic / ambiguous candidates
+    if needs_ai_judge:
+        if allow_llm:
+            from ai_search_service import evaluate_candidates_with_ai
+
+            cand_items = [pair[1] for pair in needs_ai_judge[:20]]
+            batch_res = evaluate_candidates_with_ai(
+                raw_query=analysis.raw_query,
+                intent=getattr(analysis, "ai_intent", None),
+                candidates=cand_items,
+                allow_llm=True,
+                max_candidates=20,
+            )
+            if batch_res is not None:
+                if judge_meta is not None:
+                    judge_meta["relevance_judge_provider"] = batch_res.provider
+                    judge_meta["relevance_judge_fallback"] = batch_res.is_fallback
+                    judge_meta["relevance_judge_latency_ms"] = batch_res.latency_ms
+                    judge_meta["relevance_judge_cache_hit"] = batch_res.cache_hit
+                verdict_map = {v.id: v for v in batch_res.verdicts}
+                for rk, item in needs_ai_judge[:20]:
+                    v = verdict_map.get(item.id)
+                    if v is not None and v.relevant and v.confidence >= 0.60:
+                        validated.append((rk, item))
+            else:
+                # Conservative fallback when both Groq & Ollama fail
+                for rk, item in needs_ai_judge:
+                    title_l = (item.name or "").lower()
+                    desc_l = (item.description or "").lower()
+                    blob_l = f"{title_l} {desc_l}"
+                    meaningful_tokens = [t for t in analysis.tokens if len(t) >= 3]
+                    if has_keyword and meaningful_tokens and all(_contains_whole_word(blob_l, t) for t in meaningful_tokens):
+                        validated.append((rk, item))
+                    elif not has_keyword and semantic_sims.get(item.id, 0.0) >= 0.68:
+                        if not ai_cat_ids or item.category_id in ai_cat_ids:
+                            validated.append((rk, item))
+        else:
+            validated.extend(needs_ai_judge)
+
+    # 4. Semantic + Batch AI Judge Rescue Path:
+    # When strict title/attribute matching yields 0 results for specific/descriptive queries,
+    # evaluate top semantic/keyword candidates in ONE batch AI call (never relaxing blindly).
+    if not validated and not needs_ai_judge and allow_llm and scope in ("specific_product", "brand_model") and items:
+        from ai_search_service import evaluate_candidates_with_ai
+
+        rescue_candidates = [
+            it for it in items
+            if has_keyword or semantic_sims.get(it.id, 0.0) >= 0.56
+        ][:15]
+        if rescue_candidates:
+            batch_res = evaluate_candidates_with_ai(
+                raw_query=analysis.raw_query,
+                intent=getattr(analysis, "ai_intent", None),
+                candidates=rescue_candidates,
+                allow_llm=True,
+                max_candidates=15,
+            )
+            if batch_res is not None:
+                if judge_meta is not None:
+                    judge_meta["relevance_judge_provider"] = batch_res.provider
+                    judge_meta["relevance_judge_fallback"] = batch_res.is_fallback
+                    judge_meta["relevance_judge_latency_ms"] = batch_res.latency_ms
+                    judge_meta["relevance_judge_cache_hit"] = batch_res.cache_hit
+                    judge_meta["relevance_rescue_used"] = True
+                verdict_map = {v.id: v for v in batch_res.verdicts}
+                for it in rescue_candidates:
+                    v = verdict_map.get(it.id)
+                    if v is not None and v.relevant and v.confidence >= 0.70:
+                        cat_boost = 1 if (ai_cat_ids and it.category_id in ai_cat_ids) else 0
+                        rk = (cat_boost, 0, 0, scores.get(it.id, 0.0), -it.id)
+                        validated.append((rk, it))
+
+    if sort == "relevance":
+        validated.sort(key=lambda pair: pair[0], reverse=True)
+    elif sort == "price_asc":
+        validated.sort(key=lambda pair: (_safe_selling_price(pair[1], missing_high=True), pair[1].id))
+    elif sort == "price_desc":
+        validated.sort(key=lambda pair: (-_safe_selling_price(pair[1], missing_high=False), pair[1].id))
+    elif sort == "newest":
+        validated.sort(key=lambda pair: (-_safe_created_timestamp(pair[1]), -pair[1].id))
+    else:
+        validated.sort(key=lambda pair: pair[0], reverse=True)
+
+    return [item for _rk, item in validated]
 
 
 class HybridSearchCoordinator:
@@ -692,8 +1013,16 @@ class HybridSearchCoordinator:
         sort: str = "relevance",
         page: int = 1,
         limit: int = 20,
+        allow_llm: bool = True,
     ) -> SearchProductsResponse:
         # 1. Attempt keyword search via Meilisearch
+        # For non-empty / non-broad-category queries, fetch a wider candidate pool so
+        # relevance validation & sorting still produce accurate pagination.
+        scope = getattr(analysis, "intent_scope", "direct")
+        needs_pool = not analysis.is_empty and scope not in ("empty", "broad_category")
+        kw_page = 1 if needs_pool else page
+        kw_limit = max(limit * 10, 200) if needs_pool else limit
+
         meili_response: SearchProductsResponse | None = None
         try:
             meili_response = self.keyword_retriever.search(
@@ -705,8 +1034,8 @@ class HybridSearchCoordinator:
                 in_stock=in_stock,
                 seller_id=seller_id,
                 sort=sort,
-                page=page,
-                limit=limit,
+                page=kw_page,
+                limit=kw_limit,
             )
         except Exception as exc:
             logger.warning(
@@ -720,7 +1049,6 @@ class HybridSearchCoordinator:
         semantic_hits: list[tuple[PublicProductItem, float]] = []
         if (
             self.semantic_retriever.is_available()
-            and sort == "relevance"
             and (analysis.raw_query or analysis.normalized_query)
         ):
             try:
@@ -738,63 +1066,58 @@ class HybridSearchCoordinator:
                 logger.warning("Semantic vector search execution failed: %s", exc)
 
         # 3. Decision Matrix & Fusion:
+        has_keyword = meili_response is not None and meili_response.total > 0
+        has_semantic = len(semantic_hits) > 0
+
+        judge_meta: dict[str, Any] = {}
+
         # Case A: Both Meilisearch and Semantic produced results -> Reciprocal Rank Fusion (hybrid)
-        if meili_response is not None and semantic_hits:
-            return self._fuse_rrf(
+        if has_keyword and has_semantic:
+            resp = self._fuse_rrf(
                 meili_response=meili_response,
                 semantic_hits=semantic_hits,
                 analysis=analysis,
                 page=page,
                 limit=limit,
                 sort=sort,
+                allow_llm=allow_llm,
+                judge_meta=judge_meta,
             )
+            return self._with_diagnostics(resp, analysis, judge_meta)
 
-        # Case B: Meilisearch succeeded and semantic produced no results (or disabled) -> keyword mode
-        if meili_response is not None:
-            if meili_response.total > 0:
-                meili_response.search_mode = "keyword"
-                return meili_response
-
-            # If Meilisearch returned 0 hits, query PostgreSQL fallback
-            # to protect against index desynchronization or unindexed items.
-            pg_resp = self.postgres_retriever.search(
-                db=db,
-                analysis=analysis,
-                category_id=category_id,
-                min_price=min_price,
-                max_price=max_price,
-                in_stock=in_stock,
-                seller_id=seller_id,
-                sort=sort,
-                page=page,
-                limit=limit,
-            )
-            if pg_resp.total > 0:
-                logger.info(
-                    "Meilisearch returned 0 hits for query '%s', but PostgreSQL fallback found %d products. Serving fallback.",
-                    analysis.raw_query,
-                    pg_resp.total,
+        # Case B: Meilisearch succeeded with hits and semantic produced no results (or disabled) -> keyword mode
+        if has_keyword:
+            if needs_pool:
+                validated = validate_and_rank_search_items(
+                    meili_response.products,
+                    analysis,
+                    sort=sort,
+                    has_keyword=True,
+                    allow_llm=allow_llm,
+                    judge_meta=judge_meta,
                 )
-                pg_resp.search_mode = "postgresql_fallback"
-                return pg_resp
-
+                resp = self._paginate_validated_response(
+                    validated, analysis, page, limit, search_mode="empty" if not validated else "keyword"
+                )
+                return self._with_diagnostics(resp, analysis, judge_meta)
             meili_response.search_mode = "keyword"
-            return meili_response
+            return self._with_diagnostics(meili_response, analysis, judge_meta)
 
-        # Case C: Meilisearch failed, but Semantic search succeeded -> semantic_fallback mode
-        if semantic_hits:
-            logger.info("Meilisearch unavailable. Serving results via semantic_fallback mode.")
-            return self._build_semantic_response(
+        # Case C: Keyword returned 0 (or Meilisearch offline), but Semantic produced calibrated hits -> semantic mode
+        if has_semantic:
+            logger.info("Keyword search yielded 0 hits; serving calibrated semantic retrieval for '%s'.", analysis.raw_query)
+            resp = self._build_semantic_response(
                 semantic_hits=semantic_hits,
                 analysis=analysis,
                 page=page,
                 limit=limit,
+                sort=sort,
+                allow_llm=allow_llm,
+                judge_meta=judge_meta,
             )
+            return self._with_diagnostics(resp, analysis, judge_meta)
 
-        # Case D: Both Meilisearch and Semantic failed/unavailable -> postgresql_fallback mode
-        logger.warning(
-            "Meilisearch and semantic retrieval unavailable. Executing postgresql_fallback search."
-        )
+        # Case D: Both Meilisearch (0 hits or offline) and Semantic yielded 0 hits -> check PostgreSQL fallback
         pg_resp = self.postgres_retriever.search(
             db=db,
             analysis=analysis,
@@ -804,11 +1127,56 @@ class HybridSearchCoordinator:
             in_stock=in_stock,
             seller_id=seller_id,
             sort=sort,
-            page=page,
-            limit=limit,
+            page=1 if needs_pool else page,
+            limit=max(limit * 10, 200) if needs_pool else limit,
         )
-        pg_resp.search_mode = "postgresql_fallback"
-        return pg_resp
+        if pg_resp.total > 0:
+            if needs_pool:
+                validated = validate_and_rank_search_items(
+                    pg_resp.products,
+                    analysis,
+                    sort=sort,
+                    has_keyword=True,
+                    allow_llm=allow_llm,
+                    judge_meta=judge_meta,
+                )
+                resp = self._paginate_validated_response(
+                    validated,
+                    analysis,
+                    page,
+                    limit,
+                    search_mode="empty" if not validated else "postgresql_fallback",
+                )
+                return self._with_diagnostics(resp, analysis, judge_meta)
+            pg_resp.search_mode = "postgresql_fallback"
+            return self._with_diagnostics(pg_resp, analysis, judge_meta)
+
+        if meili_response is not None:
+            meili_response.search_mode = "empty"
+            return self._with_diagnostics(meili_response, analysis, judge_meta)
+
+        pg_resp.search_mode = "empty"
+        return self._with_diagnostics(pg_resp, analysis, judge_meta)
+
+    def _with_diagnostics(
+        self,
+        resp: SearchProductsResponse,
+        analysis: QueryAnalysis,
+        judge_meta: dict[str, Any],
+    ) -> SearchProductsResponse:
+        """Attach safe, secret-free AI diagnostics to SearchProductsResponse."""
+        resp.search_diagnostics = {
+            "provider": getattr(analysis, "ai_provider", None) or "deterministic",
+            "model": getattr(analysis, "ai_model", None),
+            "latency_ms": getattr(analysis, "ai_latency_ms", 0.0),
+            "confidence": getattr(analysis, "ai_confidence", None),
+            "fallback_used": bool(getattr(analysis, "ai_fallback_used", False)),
+            "cache_hit": bool(getattr(analysis, "ai_cache_hit", False)),
+            "intent_scope": getattr(analysis, "intent_scope", "direct"),
+            "canonical_query": analysis.normalized_query,
+            **judge_meta,
+        }
+        return resp
 
     def _fuse_rrf(
         self,
@@ -818,6 +1186,8 @@ class HybridSearchCoordinator:
         page: int,
         limit: int,
         sort: str,
+        allow_llm: bool = True,
+        judge_meta: dict[str, Any] | None = None,
     ) -> SearchProductsResponse:
         """Fuse keyword and semantic results using Reciprocal Rank Fusion."""
         scores: dict[int, float] = {}
@@ -829,33 +1199,33 @@ class HybridSearchCoordinator:
             items_by_id[item.id] = item
 
         # 2. Score semantic results
-        for rank_idx, (item, _sim) in enumerate(semantic_hits, start=1):
+        semantic_sims: dict[int, float] = {}
+        for rank_idx, (item, sim) in enumerate(semantic_hits, start=1):
             scores[item.id] = scores.get(item.id, 0.0) + (self.weight_semantic / (self.rrf_k + rank_idx))
+            semantic_sims[item.id] = sim
             if item.id not in items_by_id:
                 items_by_id[item.id] = item
 
-        # 3. Deterministic ranking: sort by (-rrf_score, product.id)
-        if sort == "relevance":
-            ranked_ids = sorted(scores.keys(), key=lambda pid: (-scores[pid], pid))
-        elif sort == "price_asc":
-            ranked_ids = sorted(scores.keys(), key=lambda pid: (items_by_id[pid].price, pid))
-        elif sort == "price_desc":
-            ranked_ids = sorted(scores.keys(), key=lambda pid: (-items_by_id[pid].price, pid))
-        else:
-            ranked_ids = sorted(scores.keys(), key=lambda pid: (-scores[pid], pid))
+        # 3. Strict product-intent validation & ranking
+        raw_items = [items_by_id[pid] for pid in sorted(scores.keys(), key=lambda pid: (-scores[pid], pid))]
+        ranked_items = validate_and_rank_search_items(
+            raw_items,
+            analysis=analysis,
+            scores=scores,
+            semantic_sims=semantic_sims,
+            sort=sort,
+            has_keyword=True,
+            allow_llm=allow_llm,
+            judge_meta=judge_meta,
+        )
+        if not ranked_items:
+            return self._paginate_validated_response([], analysis, page, limit, search_mode="empty")
 
-        ranked_items = [items_by_id[pid] for pid in ranked_ids]
-
-        # Dynamic facet calculation across all fused matches
+        # Dynamic facet calculation across all fused & validated matches
         category_facets: dict[str, int] = {}
         for item in ranked_items:
             cid_str = str(item.category_id)
             category_facets[cid_str] = category_facets.get(cid_str, 0) + 1
-
-        # Merge with existing Meilisearch facets if available
-        for cid_str, count in meili_response.category_facets.items():
-            if cid_str not in category_facets:
-                category_facets[cid_str] = count
 
         total = len(ranked_items)
         total_pages = math.ceil(total / limit) if total > 0 else 0
@@ -874,25 +1244,23 @@ class HybridSearchCoordinator:
             search_mode="hybrid",
         )
 
-    def _build_semantic_response(
+    def _paginate_validated_response(
         self,
-        semantic_hits: list[tuple[PublicProductItem, float]],
+        items: list[PublicProductItem],
         analysis: QueryAnalysis,
         page: int,
         limit: int,
+        search_mode: str,
     ) -> SearchProductsResponse:
-        """Construct SearchProductsResponse from semantic hits alone."""
-        items = [item for item, _score in semantic_hits]
+        """Paginate validated items and compute accurate category facets."""
         total = len(items)
         total_pages = math.ceil(total / limit) if total > 0 else 0
         offset = (page - 1) * limit
         paginated = items[offset : offset + limit]
-
         category_facets: dict[str, int] = {}
         for item in items:
             cid_str = str(item.category_id)
             category_facets[cid_str] = category_facets.get(cid_str, 0) + 1
-
         return SearchProductsResponse(
             total=total,
             page=page,
@@ -902,7 +1270,35 @@ class HybridSearchCoordinator:
             original_query=analysis.raw_query,
             normalized_query=analysis.normalized_query,
             category_facets=category_facets,
-            search_mode="semantic_fallback",
+            search_mode=search_mode,
+        )
+
+    def _build_semantic_response(
+        self,
+        semantic_hits: list[tuple[PublicProductItem, float]],
+        analysis: QueryAnalysis,
+        page: int,
+        limit: int,
+        sort: str = "relevance",
+        allow_llm: bool = True,
+        judge_meta: dict[str, Any] | None = None,
+    ) -> SearchProductsResponse:
+        """Construct SearchProductsResponse from semantic hits alone after strict validation."""
+        raw_items = [item for item, _score in semantic_hits]
+        scores = {item.id: score for item, score in semantic_hits}
+        sims = {item.id: score for item, score in semantic_hits}
+        items = validate_and_rank_search_items(
+            raw_items,
+            analysis=analysis,
+            scores=scores,
+            semantic_sims=sims,
+            sort=sort,
+            has_keyword=False,
+            allow_llm=allow_llm,
+            judge_meta=judge_meta,
+        )
+        return self._paginate_validated_response(
+            items, analysis, page, limit, search_mode="empty" if not items else "semantic"
         )
 
 
@@ -958,9 +1354,10 @@ def search_products(
     sort: str = "relevance",
     page: int = 1,
     limit: int = 20,
+    suggest: bool = False,
 ) -> SearchProductsResponse:
-    """Primary search entrypoint: executes intelligent query understanding, hybrid retrieval
-    (Meilisearch keyword + dense semantic vector search via RRF), and automatic multi-tier fallback."""
+    """Primary search entrypoint: executes AI-powered query understanding (Groq primary + Ollama fallback),
+    hybrid retrieval (Meilisearch keyword + dense semantic vector search via RRF), and AI-assisted validation."""
     validate_search_parameters(
         min_price=min_price,
         max_price=max_price,
@@ -969,17 +1366,43 @@ def search_products(
         limit=limit,
     )
 
-    analysis = analyze_query(q, category_id=category_id)
+    allow_llm = not suggest
+    analysis = analyze_query(q, category_id=category_id, use_ai=True, allow_llm=allow_llm)
 
-    return _hybrid_coordinator.search(
+    ai_intent = getattr(analysis, "ai_intent", None)
+    eff_min_price = min_price
+    eff_max_price = max_price
+    ai_applied_min: float | None = None
+    ai_applied_max: float | None = None
+    if ai_intent is not None:
+        if eff_min_price is None and getattr(ai_intent, "extracted_min_price", None) is not None:
+            eff_min_price = ai_intent.extracted_min_price
+            ai_applied_min = eff_min_price
+        if eff_max_price is None and getattr(ai_intent, "extracted_max_price", None) is not None:
+            eff_max_price = ai_intent.extracted_max_price
+            ai_applied_max = eff_max_price
+        if eff_min_price is not None and eff_max_price is not None and eff_min_price > eff_max_price:
+            eff_min_price = min_price
+            eff_max_price = max_price
+            ai_applied_min = None
+            ai_applied_max = None
+
+    resp = _hybrid_coordinator.search(
         db=db,
         analysis=analysis,
         category_id=category_id,
-        min_price=min_price,
-        max_price=max_price,
+        min_price=eff_min_price,
+        max_price=eff_max_price,
         in_stock=in_stock,
         seller_id=seller_id,
         sort=sort,
         page=page,
         limit=limit,
+        allow_llm=allow_llm,
     )
+    if resp.search_diagnostics is not None:
+        if ai_applied_min is not None:
+            resp.search_diagnostics["applied_min_price"] = ai_applied_min
+        if ai_applied_max is not None:
+            resp.search_diagnostics["applied_max_price"] = ai_applied_max
+    return resp

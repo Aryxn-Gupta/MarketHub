@@ -80,8 +80,8 @@ MEILI_INDEX = os.getenv("MEILI_INDEX", "products")
 ENABLE_MEILISEARCH_AUTO_INIT = os.getenv("ENABLE_MEILISEARCH_AUTO_INIT", "true").lower() in ("true", "1", "yes")
 
 # Semantic Search & Embeddings
-ENABLE_SEMANTIC_SEARCH = os.getenv("ENABLE_SEMANTIC_SEARCH", "false").lower() in ("true", "1", "yes")
-EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "gemini")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-004")
+ENABLE_SEMANTIC_SEARCH = os.getenv("ENABLE_SEMANTIC_SEARCH", "true").lower() in ("true", "1", "yes")
+EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "ollama")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "nomic-embed-text:latest")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")

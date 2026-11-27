@@ -279,21 +279,33 @@ class ThematicIntent:
     filter_expression: str | None = None
 
 
+_WINTER_EXPANSION = ("jacket", "coat", "trench coat", "hoodie", "sweater", "scarf", "muffler", "cashmere", "fleece", "wool")
+
 THEMATIC_INTENTS: dict[str, ThematicIntent] = {
     "winter wear": ThematicIntent(
         intent_key="winter wear",
         target_category_id=2,  # Fashion
-        expansion_terms=("jacket", "coat", "trench coat", "scarf", "muffler", "cashmere", "fleece", "wool"),
+        expansion_terms=_WINTER_EXPANSION,
     ),
     "winter clothes": ThematicIntent(
         intent_key="winter clothes",
         target_category_id=2,
-        expansion_terms=("jacket", "coat", "scarf", "muffler", "cashmere", "wool"),
+        expansion_terms=_WINTER_EXPANSION,
     ),
     "winter clothing": ThematicIntent(
         intent_key="winter clothing",
         target_category_id=2,
-        expansion_terms=("jacket", "coat", "scarf", "muffler", "cashmere", "wool"),
+        expansion_terms=_WINTER_EXPANSION,
+    ),
+    "warm clothes": ThematicIntent(
+        intent_key="warm clothes",
+        target_category_id=2,
+        expansion_terms=_WINTER_EXPANSION,
+    ),
+    "warm clothing": ThematicIntent(
+        intent_key="warm clothing",
+        target_category_id=2,
+        expansion_terms=_WINTER_EXPANSION,
     ),
     "living room furniture": ThematicIntent(
         intent_key="living room furniture",

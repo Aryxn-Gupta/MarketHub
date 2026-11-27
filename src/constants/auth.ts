@@ -91,6 +91,7 @@ export const PUBLIC_ENDPOINTS = {
     sort?: string
     page?: number
     limit?: number
+    suggest?: boolean
   }) => {
     const searchParams = new URLSearchParams()
     if (params?.q && params.q.trim()) searchParams.append('q', params.q.trim())
@@ -119,6 +120,9 @@ export const PUBLIC_ENDPOINTS = {
       searchParams.append('limit', String(params.limit))
     } else {
       searchParams.append('limit', '12')
+    }
+    if (params?.suggest) {
+      searchParams.append('suggest', 'true')
     }
     const qs = searchParams.toString()
     return `${API_BASE_URL}/api/search/products${qs ? `?${qs}` : ''}`

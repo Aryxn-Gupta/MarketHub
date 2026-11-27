@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import type { PublicProduct, StorefrontCategory, ProductSortOption } from '../../types/product'
 import { ProductCard } from '../../components/ProductCard'
+import { AiBundleModal } from '../../components/search/AiBundleModal'
 import { searchProducts } from '../../services/productService'
 import { telemetryService } from '../../services/telemetryService'
 import '../../styles/components/SearchResultsPage.css'
@@ -105,9 +106,11 @@ export function SearchResultsPage({
   const [totalPages, setTotalPages] = useState<number>(1)
   const [categoryFacets, setCategoryFacets] = useState<Record<string, number>>({})
   const [searchMode, setSearchMode] = useState<string | null>(null)
+  const [aiBudgetFilter, setAiBudgetFilter] = useState<{ min?: number; max?: number } | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState<number>(0)
+  const [isBundleModalOpen, setIsBundleModalOpen] = useState<boolean>(false)
 
   // When query changes, immediately clear stale results and reset pagination to page 1 during render.
   // This guarantees that products belonging to an older query are NEVER displayed under the latest search heading,
@@ -155,6 +158,38 @@ export function SearchResultsPage({
     []
   )
 
+  // Keep filter/sort state synchronized with browser history navigation (Back/Forward)
+  useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      const catRaw = params.get('category_id')
+      const nextCat: number | 'ALL' = catRaw && !isNaN(Number(catRaw)) ? Number(catRaw) : 'ALL'
+      const sortRaw = params.get('sort')
+      const nextSort: ProductSortOption =
+        sortRaw === 'price_asc' || sortRaw === 'price_desc' || sortRaw === 'newest' || sortRaw === 'relevance'
+          ? sortRaw
+          : 'relevance'
+      const nextInStock = params.get('in_stock') === 'true'
+      const nextMinRaw = params.get('min_price') || ''
+      const nextMaxRaw = params.get('max_price') || ''
+      const pageRaw = params.get('page')
+      const nextPage = pageRaw && !isNaN(Number(pageRaw)) && Number(pageRaw) >= 1 ? Number(pageRaw) : 1
+
+      setIsLoading(true)
+      setSelectedCategory(nextCat)
+      setSelectedSort(nextSort)
+      setInStockOnly(nextInStock)
+      setMinPriceInput(nextMinRaw)
+      setMaxPriceInput(nextMaxRaw)
+      setAppliedMinPrice(nextMinRaw ? Number(nextMinRaw) : undefined)
+      setAppliedMaxPrice(nextMaxRaw ? Number(nextMaxRaw) : undefined)
+      setCurrentPage(nextPage)
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
   // Primary search effect: queries the backend search API
   useEffect(() => {
     let ignore = false
@@ -199,6 +234,12 @@ export function SearchResultsPage({
         setTotalPages(response.total_pages || Math.max(1, Math.ceil((response.total || 0) / PAGE_SIZE)))
         setCategoryFacets(response.category_facets || {})
         setSearchMode(response.search_mode || null)
+        const diag = response.search_diagnostics as { applied_min_price?: number; applied_max_price?: number } | null | undefined
+        if (diag && (typeof diag.applied_min_price === 'number' || typeof diag.applied_max_price === 'number')) {
+          setAiBudgetFilter({ min: diag.applied_min_price, max: diag.applied_max_price })
+        } else {
+          setAiBudgetFilter(null)
+        }
         setIsLoading(false)
         setSearchError(null)
 
@@ -254,28 +295,68 @@ export function SearchResultsPage({
     setIsLoading(true)
     setSelectedCategory(catId)
     setCurrentPage(1)
+    updateUrl({
+      q: query,
+      categoryId: catId,
+      sort: selectedSort,
+      inStock: inStockOnly,
+      minPrice: appliedMinPrice,
+      maxPrice: appliedMaxPrice,
+      page: 1,
+    })
   }
 
   const handleSortChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextSort = e.target.value as ProductSortOption
     setIsLoading(true)
-    setSelectedSort(e.target.value as ProductSortOption)
+    setSelectedSort(nextSort)
     setCurrentPage(1)
+    updateUrl({
+      q: query,
+      categoryId: selectedCategory,
+      sort: nextSort,
+      inStock: inStockOnly,
+      minPrice: appliedMinPrice,
+      maxPrice: appliedMaxPrice,
+      page: 1,
+    })
   }
 
   const handleToggleInStock = () => {
+    const nextInStock = !inStockOnly
     setIsLoading(true)
-    setInStockOnly((prev) => !prev)
+    setInStockOnly(nextInStock)
     setCurrentPage(1)
+    updateUrl({
+      q: query,
+      categoryId: selectedCategory,
+      sort: selectedSort,
+      inStock: nextInStock,
+      minPrice: appliedMinPrice,
+      maxPrice: appliedMaxPrice,
+      page: 1,
+    })
   }
 
   const handleApplyPriceFilter = (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     const parsedMin = minPriceInput.trim() !== '' ? Number(minPriceInput) : undefined
     const parsedMax = maxPriceInput.trim() !== '' ? Number(maxPriceInput) : undefined
+    const nextMin = parsedMin !== undefined && !isNaN(parsedMin) ? parsedMin : undefined
+    const nextMax = parsedMax !== undefined && !isNaN(parsedMax) ? parsedMax : undefined
     setIsLoading(true)
-    setAppliedMinPrice(parsedMin !== undefined && !isNaN(parsedMin) ? parsedMin : undefined)
-    setAppliedMaxPrice(parsedMax !== undefined && !isNaN(parsedMax) ? parsedMax : undefined)
+    setAppliedMinPrice(nextMin)
+    setAppliedMaxPrice(nextMax)
     setCurrentPage(1)
+    updateUrl({
+      q: query,
+      categoryId: selectedCategory,
+      sort: selectedSort,
+      inStock: inStockOnly,
+      minPrice: nextMin,
+      maxPrice: nextMax,
+      page: 1,
+    })
   }
 
   const handleClearFilters = () => {
@@ -288,12 +369,30 @@ export function SearchResultsPage({
     setAppliedMinPrice(undefined)
     setAppliedMaxPrice(undefined)
     setCurrentPage(1)
+    updateUrl({
+      q: query,
+      categoryId: 'ALL',
+      sort: 'relevance',
+      inStock: false,
+      minPrice: undefined,
+      maxPrice: undefined,
+      page: 1,
+    })
   }
 
   const handlePageChange = (newPage: number) => {
     if (newPage < 1 || newPage > totalPages || newPage === currentPage) return
     setIsLoading(true)
     setCurrentPage(newPage)
+    updateUrl({
+      q: query,
+      categoryId: selectedCategory,
+      sort: selectedSort,
+      inStock: inStockOnly,
+      minPrice: appliedMinPrice,
+      maxPrice: appliedMaxPrice,
+      page: newPage,
+    })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -351,15 +450,25 @@ export function SearchResultsPage({
               )}
             </div>
 
-            {hasActiveFilters && (
+            <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
               <button
                 type="button"
                 className="search-results-clear-btn"
-                onClick={handleClearFilters}
+                onClick={() => setIsBundleModalOpen(true)}
+                title="Let AI curate a multi-item bundle for your occasion or setup"
               >
-                Reset All Filters
+                Build AI Bundle
               </button>
-            )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="search-results-clear-btn"
+                  onClick={handleClearFilters}
+                >
+                  Reset All Filters
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Department Filter Pills */}
@@ -466,9 +575,19 @@ export function SearchResultsPage({
           </div>
 
           {/* Active Filter Badges */}
-          {hasActiveFilters && (
+          {(hasActiveFilters || aiBudgetFilter) && (
             <div className="search-active-badges" aria-label="Active filters">
               <span className="search-active-label">Active:</span>
+              {aiBudgetFilter && appliedMinPrice === undefined && appliedMaxPrice === undefined && (
+                <span className="search-active-pill" title="Detected automatically from your search query">
+                  AI Budget:{' '}
+                  {aiBudgetFilter.min !== undefined && aiBudgetFilter.max !== undefined
+                    ? `₹${aiBudgetFilter.min} – ₹${aiBudgetFilter.max}`
+                    : aiBudgetFilter.max !== undefined
+                      ? `Under ₹${aiBudgetFilter.max}`
+                      : `₹${aiBudgetFilter.min}+`}
+                </span>
+              )}
               {activeCategoryObj && (
                 <span className="search-active-pill">
                   {activeCategoryObj.name}
@@ -671,6 +790,11 @@ export function SearchResultsPage({
           </>
         )}
       </div>
+      <AiBundleModal
+        isOpen={isBundleModalOpen}
+        initialPrompt={query}
+        onClose={() => setIsBundleModalOpen(false)}
+      />
     </main>
   )
 }

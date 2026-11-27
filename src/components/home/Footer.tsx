@@ -160,15 +160,6 @@ export function Footer({
               </li>
               <li>
                 <a
-                  href="#sellers"
-                  onClick={(e) => handleHashLink(e, '#sellers')}
-                  className="footer-nav-link"
-                >
-                  Merchant Directory
-                </a>
-              </li>
-              <li>
-                <a
                   href="#about"
                   onClick={(e) => handleHashLink(e, '#about')}
                   className="footer-nav-link"

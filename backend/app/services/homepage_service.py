@@ -250,7 +250,10 @@ def _get_cached_homepage_metadata(db: Session) -> tuple[Dict[int, int], Dict[int
     return cat_counts, store_names
 
 
-def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse]:
+def get_automatic_homepage_sections(
+    db: Session,
+    current_user_id: Optional[int] = None,
+) -> List[HomepageSectionResponse]:
     """Generates all 6 autonomous homepage sections dynamically from database and ranking cache."""
     now = datetime.now(timezone.utc)
 
@@ -406,8 +409,8 @@ def get_automatic_homepage_sections(db: Session) -> List[HomepageSectionResponse
                     products_resp.append(serialized_p)
 
         elif sec_key == "featured":
-            from app.services.ranking_service import get_cached_ranking_products
-            auto_prods = get_cached_ranking_products(db, "featured", limit=limit)
+            from app.services.personalized_homepage_service import get_personalized_featured_products
+            auto_prods = get_personalized_featured_products(db, user_id=current_user_id, limit=limit)
             products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
 
         elif sec_key == "new_arrivals":

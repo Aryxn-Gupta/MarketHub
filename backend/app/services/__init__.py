@@ -54,7 +54,22 @@ from app.services.trend_ai_service import (
     AITrendAnalysis,
     AITrendMatchedProduct,
     OllamaTrendClassifier,
+    AITrendClassifier,
     normalize_cosine_similarity,
+)
+from app.services.llm_provider import (
+    LLMProviderManager,
+    GroqLLMProvider,
+    OllamaLLMProvider,
+    BaseLLMProvider,
+    get_llm_manager,
+    reset_llm_manager,
+    LLMProviderError,
+    LLMConfigurationError,
+    LLMAuthenticationError,
+    LLMTransientError,
+    LLMResponseValidationError,
+    sanitize_llm_error,
 )
 from app.services.demand_telemetry_service import (
     demand_telemetry_service,

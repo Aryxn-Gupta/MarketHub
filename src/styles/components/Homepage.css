@@ -874,175 +874,6 @@
 }
 
 /* --------------------------------------------------------------------------
-   8. Brand & Seller Discovery Section
-   -------------------------------------------------------------------------- */
-.sellers-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: clamp(1.25rem, 2vw, 1.75rem);
-}
-
-.seller-discovery-card {
-  background-color: var(--bg-surface);
-  border: 1.5px solid var(--border-medium);
-  border-radius: 20px;
-  padding: 1.5rem;
-  box-shadow: var(--shadow-card);
-  transition: var(--transition-smooth);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
-
-.seller-discovery-card:hover {
-  transform: translateY(-5px);
-  border-color: var(--color-lime);
-  box-shadow: var(--shadow-card-hover);
-}
-
-.seller-card-header {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  margin-bottom: 1rem;
-}
-
-.seller-avatar-badge {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background-color: #1A1D1F;
-  color: var(--color-lime);
-  font-weight: 900;
-  font-size: 1.05rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  letter-spacing: -0.02em;
-}
-
-[data-theme="dark"] .seller-avatar-badge {
-  background-color: var(--bg-muted);
-  border: 1px solid var(--border-medium);
-  color: var(--color-lime);
-}
-
-.seller-title-group {
-  overflow: hidden;
-}
-
-.seller-name-row {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.15rem;
-}
-
-.seller-shop-name {
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  margin: 0;
-}
-
-.seller-verified-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.2rem;
-  font-size: 0.68rem;
-  font-weight: 800;
-  color: #059669;
-  background-color: rgba(16, 185, 129, 0.12);
-  padding: 0.15rem 0.45rem;
-  border-radius: var(--radius-full);
-}
-
-[data-theme="dark"] .seller-verified-tag {
-  color: #34D399;
-  background-color: rgba(52, 211, 153, 0.18);
-}
-
-.seller-stats-sub {
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  font-weight: 600;
-}
-
-.seller-category-tags {
-  display: flex;
-  gap: 0.4rem;
-  flex-wrap: wrap;
-  margin-bottom: 1.15rem;
-}
-
-.seller-tag-pill {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: var(--text-secondary);
-  background-color: var(--bg-muted);
-  padding: 0.2rem 0.55rem;
-  border-radius: 6px;
-}
-
-.seller-product-previews {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.5rem;
-  margin-bottom: 1.25rem;
-}
-
-.seller-preview-thumb {
-  aspect-ratio: 1 / 1;
-  border-radius: 10px;
-  overflow: hidden;
-  background-color: var(--bg-muted);
-  border: 1px solid var(--border-subtle);
-}
-
-.seller-preview-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 0.3s ease;
-}
-
-.seller-discovery-card:hover .seller-preview-thumb img {
-  transform: scale(1.08);
-}
-
-.seller-preview-placeholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-muted);
-  opacity: 0.4;
-}
-
-.seller-card-action {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.86rem;
-  font-weight: 800;
-  color: var(--text-primary);
-  padding-top: 0.85rem;
-  border-top: 1px solid var(--border-subtle);
-  transition: color 0.18s ease;
-}
-
-.seller-discovery-card:hover .seller-card-action {
-  color: var(--color-purple);
-}
-
-/* --------------------------------------------------------------------------
    10. Newsletter Section
    -------------------------------------------------------------------------- */
 .section-newsletter {
@@ -1604,8 +1435,7 @@
 
   .deals-products-grid,
   .arrivals-grid,
-  .popular-products-grid,
-  .sellers-grid {
+  .popular-products-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
@@ -1668,8 +1498,7 @@
 
   .deals-products-grid,
   .arrivals-grid,
-  .popular-products-grid,
-  .sellers-grid {
+  .popular-products-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
   }
@@ -1737,8 +1566,7 @@
 
   .deals-products-grid,
   .arrivals-grid,
-  .popular-products-grid,
-  .sellers-grid {
+  .popular-products-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.75rem;
   }

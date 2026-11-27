@@ -131,6 +131,7 @@ export interface SearchProductsParams {
   sort?: ProductSortOption
   page?: number
   limit?: number
+  suggest?: boolean
 }
 
 export interface SearchProductsResponse {
@@ -143,4 +144,5 @@ export interface SearchProductsResponse {
   normalized_query?: string
   category_facets?: Record<string, number>
   search_mode?: 'hybrid' | 'keyword' | 'semantic_fallback' | 'postgresql_fallback' | string
+  search_diagnostics?: Record<string, unknown> | null
 }

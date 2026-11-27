@@ -168,7 +168,7 @@ export function Navbar({
       setIsLoadingSuggestions(true)
       setSuggestionsError(null)
 
-      searchProducts({ q: trimmed, limit: 6 }, controller.signal)
+      searchProducts({ q: trimmed, limit: 6, suggest: true }, controller.signal)
         .then((res) => {
           setSuggestions(res.products || [])
           setTotalMatchesCount(res.total || 0)

@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { cartService, type CartItem } from '../../services/cartService'
 import { resolveProductImageUrl } from '../../services/productService'
+import { API_BASE_URL } from '../../constants/auth'
 import { formatPrice } from '../../utils/currency'
+import type { PublicProduct } from '../../types/product'
 import '../../styles/components/CartDrawer.css'
 
 interface CartDrawerProps {
@@ -9,6 +11,7 @@ interface CartDrawerProps {
   onClose: () => void
   onOpenCheckout: () => void
   onNavigateHome?: () => void
+  onSelectProduct?: (product: PublicProduct) => void
 }
 
 export function CartDrawer({
@@ -16,8 +19,41 @@ export function CartDrawer({
   onClose,
   onOpenCheckout,
   onNavigateHome,
+  onSelectProduct,
 }: CartDrawerProps) {
   const [cartItems, setCartItems] = useState<CartItem[]>(() => cartService.getCart())
+  const [crossSellItems, setCrossSellItems] = useState<PublicProduct[]>([])
+
+  const bagProductKey = useMemo(
+    () =>
+      Array.from(new Set(cartItems.map((i) => i.productId)))
+        .sort((a, b) => a - b)
+        .join(','),
+    [cartItems]
+  )
+
+  useEffect(() => {
+    if (!isOpen || !bagProductKey) {
+      setCrossSellItems([])
+      return
+    }
+    const controller = new AbortController()
+    const productIds = bagProductKey.split(',').map(Number).filter((n) => n > 0)
+    fetch(`${API_BASE_URL}/api/cart/recommendations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ product_ids: productIds, limit: 3 }),
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : { items: [] }))
+      .then((data: { items?: PublicProduct[] }) => {
+        setCrossSellItems(Array.isArray(data.items) ? data.items : [])
+      })
+      .catch(() => {
+        // Non-blocking cross-sell
+      })
+    return () => controller.abort()
+  }, [isOpen, bagProductKey])
 
   useEffect(() => {
     // Reactive listener for cart updates
@@ -36,6 +72,18 @@ export function CartDrawer({
       )
     }
   }, [])
+
+  useEffect(() => {
+    if (!isOpen) return
+    const prevBodyOverflow = document.body.style.overflow
+    const prevHtmlOverflow = document.documentElement.style.overflow
+    document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevBodyOverflow
+      document.documentElement.style.overflow = prevHtmlOverflow
+    }
+  }, [isOpen])
 
   if (!isOpen) return null
 
@@ -192,6 +240,64 @@ export function CartDrawer({
                 })}
               </div>
             ))
+          )}
+
+          {cartItems.length > 0 && crossSellItems.length > 0 && (
+            <div className="cart-cross-sell">
+              <div className="cart-cross-sell-title">Pairs Well With Your Bag</div>
+              <div className="cart-cross-sell-list">
+                {crossSellItems.map((rec) => {
+                  const recImg = resolveProductImageUrl(rec.image_url)
+                  const handleOpenRecPdp = () => {
+                    if (!onSelectProduct) return
+                    onClose()
+                    onSelectProduct(rec)
+                  }
+                  return (
+                    <div key={rec.id} className="cart-cross-sell-item">
+                      <img
+                        src={recImg || 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="44" height="44"%3E%3Crect width="44" height="44" fill="%2323272C"/%3E%3C/svg%3E'}
+                        alt={rec.name}
+                        className="cart-cross-sell-img"
+                        style={onSelectProduct ? { cursor: 'pointer' } : undefined}
+                        onClick={handleOpenRecPdp}
+                      />
+                      <div className="cart-cross-sell-info">
+                        <span
+                          className="cart-cross-sell-name"
+                          title={rec.name}
+                          style={onSelectProduct ? { cursor: 'pointer' } : undefined}
+                          onClick={handleOpenRecPdp}
+                        >
+                          {rec.name}
+                        </span>
+                        <span className="cart-cross-sell-price">{formatPrice(rec.price)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="cart-cross-sell-add"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          cartService.addToCart({
+                            productId: rec.id,
+                            name: rec.name,
+                            price: rec.price,
+                            imageUrl: rec.image_url || '',
+                            quantity: 1,
+                            maxStock: rec.stock_quantity || 10,
+                            isAvailable: rec.is_in_stock,
+                            sellerId: rec.seller_id ?? undefined,
+                            storeName: rec.store_name ?? undefined,
+                          })
+                        }}
+                      >
+                        + Add
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           )}
         </div>
 

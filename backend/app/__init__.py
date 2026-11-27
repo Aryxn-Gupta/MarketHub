@@ -1,0 +1,1 @@
+"""MarketHub application package."""

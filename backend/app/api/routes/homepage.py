@@ -9,13 +9,14 @@ The storefront homepage is fully autonomous and database-driven:
 Manual curation and CMS controls have been completely removed.
 """
 
+from typing import Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.user import User
-from app.core.dependencies import get_current_admin, record_admin_audit
+from app.core.dependencies import get_current_admin, get_optional_current_user, record_admin_audit
 from app.schemas.homepage import HomepageConfigResponse
 from app.services.homepage_service import get_automatic_homepage_sections
 
@@ -23,9 +24,12 @@ router = APIRouter(tags=["Homepage"])
 
 
 @router.get("/api/homepage", response_model=HomepageConfigResponse)
-def get_public_homepage(db: Session = Depends(get_db)):
-    """Public endpoint returning live, automatic database-driven homepage sections."""
-    sections = get_automatic_homepage_sections(db)
+def get_public_homepage(
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+):
+    """Public endpoint returning automatic homepage sections (personalized Featured for authenticated buyers)."""
+    sections = get_automatic_homepage_sections(db, current_user_id=current_user.id if current_user else None)
     now = datetime.now(timezone.utc)
     return HomepageConfigResponse(
         sections=sections,

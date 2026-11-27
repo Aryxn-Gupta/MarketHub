@@ -908,6 +908,7 @@ class PublicProductItem(BaseModel):
     variants: list[ProductVariantItem] = Field(default_factory=list)
     seller_info: SellerPublicInfo | None = None
     similarity_score: float | None = None
+    created_at: datetime | float | int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -946,6 +947,10 @@ class SearchProductsResponse(BaseModel):
     search_mode: str = Field(
         default="keyword",
         description="Retrieval strategy: hybrid, keyword, semantic_fallback, or postgresql_fallback",
+    )
+    search_diagnostics: dict[str, Any] | None = Field(
+        default=None,
+        description="Safe AI search diagnostics (provider, latency_ms, confidence, fallback_used, cache_hit)",
     )
 
 

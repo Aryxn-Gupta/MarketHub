@@ -4,6 +4,7 @@
  */
 
 import { HOMEPAGE_ENDPOINTS } from '../constants/auth'
+import { getToken } from './authService'
 import type { HomepageConfig } from '../types/homepage'
 
 export class HomepageApiError extends Error {
@@ -23,7 +24,14 @@ export class HomepageApiError extends Error {
  */
 export async function getPublicHomepage(): Promise<HomepageConfig> {
   try {
-    const res = await fetch(HOMEPAGE_ENDPOINTS.PUBLIC)
+    const token = getToken()
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    }
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
+    const res = await fetch(HOMEPAGE_ENDPOINTS.PUBLIC, { headers })
     if (!res.ok) {
       throw new Error(`Failed to load homepage (Status: ${res.status})`)
     }

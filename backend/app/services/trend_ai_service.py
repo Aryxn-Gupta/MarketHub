@@ -71,6 +71,7 @@ class AITrendAnalysis(BaseModel):
     target_specifications: Dict[str, List[str]] = Field(default_factory=dict, description="Expected specification attributes")
     confidence_score: float = Field(default=0.85, ge=0.0, le=1.0, description="Model confidence in thematic classification")
     is_fallback: bool = Field(default=False, description="Whether this analysis was produced by deterministic fallback")
+    provider: Optional[str] = Field(default=None, description="LLM provider that produced this analysis ('groq', 'ollama', 'deterministic')")
 
 
 # ============================================================================
@@ -131,11 +132,15 @@ def normalize_cosine_similarity(
 
 
 # ============================================================================
-# Ollama Generative Client & Fallback Engine
+# Centralized LLM Trend Classifier (Groq Primary + Ollama Fallback)
 # ============================================================================
 
 class OllamaTrendClassifier:
-    """Generative trend classifier utilizing local Ollama qwen3:4b for topic reasoning."""
+    """Generative trend classifier utilizing LLMProviderManager (Groq primary + Ollama fallback).
+
+    Retains class name, interface, and prompt construction for full backward compatibility
+    across the codebase and existing test suites.
+    """
 
     DEFAULT_BASE_URL = "http://localhost:11434"
     DEFAULT_MODEL = "qwen3:4b"
@@ -146,7 +151,14 @@ class OllamaTrendClassifier:
         base_url: Optional[str] = None,
         model_name: Optional[str] = None,
         timeout_seconds: Optional[float] = None,
+        llm_manager: Optional[Any] = None,
     ):
+        from app.services.llm_provider import (
+            LLMProviderManager,
+            OllamaLLMProvider,
+            get_llm_manager,
+        )
+
         self.base_url = (
             base_url
             or os.getenv("OLLAMA_BASE_URL", self.DEFAULT_BASE_URL)
@@ -159,6 +171,20 @@ class OllamaTrendClassifier:
             os.getenv("OLLAMA_GEN_TIMEOUT_SECONDS", str(self.DEFAULT_TIMEOUT_SECONDS))
         )
 
+        if llm_manager is not None:
+            self.manager = llm_manager
+        elif base_url is not None or model_name is not None:
+            # Explicit parameters provided (e.g., test targeting Ollama directly)
+            ollama_prov = OllamaLLMProvider(
+                base_url=self.base_url,
+                model_name=self.model_name,
+                timeout_seconds=self.timeout_seconds,
+            )
+            self.manager = LLMProviderManager(main_provider=ollama_prov, fallback_provider=None)
+        else:
+            # Default centralized manager (Groq primary + Ollama fallback)
+            self.manager = get_llm_manager()
+
     def _build_classification_prompt(
         self,
         context_name: str,
@@ -166,34 +192,8 @@ class OllamaTrendClassifier:
         theme_key: str,
     ) -> str:
         """Construct the prompt demanding structured JSON topic understanding without internal reasoning."""
-        return (
-            f"You are MarketHub's AI Trend Intelligence Engine.\n"
-            f"Analyze the market-level seasonal or cultural trend below and map it to consumer product demand.\n\n"
-            f"Context: {context_name}\n"
-            f"Description: {context_description}\n"
-            f"Theme Key: {theme_key}\n\n"
-            f"MarketHub catalog departments:\n"
-            f"- fashion (Apparel, Footwear, Outerwear)\n"
-            f"- home-living (Home Decor, Lighting, Furniture, Bedding)\n"
-            f"- electronics (Gadgets, Appliances, Computing)\n"
-            f"- kitchen-dining (Cookware, Tableware, Cutlery)\n"
-            f"- artisan-crafts (Handmade Ceramics, Pottery, Glassware)\n"
-            f"- books-stationery (Journals, Planners, Pens, Paper)\n"
-            f"- art-collectibles (Sculpture, Vintage Chronometers, Decor)\n"
-            f"- high-end-audio (Headphones, Speakers, Sound Systems)\n\n"
-            f"CRITICAL REQUIREMENT:\n"
-            f"Provide immediate JSON output only without internal reasoning, thought process, or chain-of-thought analysis. Immediately close thinking with </think> and return only the valid JSON object.\n\n"
-            f"Respond ONLY with a valid JSON object matching this schema:\n"
-            f"{{\n"
-            f'  "theme_key": "{theme_key}",\n'
-            f'  "theme_summary": "Contextual market interest summary...",\n'
-            f'  "target_categories": ["fashion", "home-living"],\n'
-            f'  "semantic_search_intents": ["warm winter jacket", "room heater"],\n'
-            f'  "target_keywords": ["wool", "jacket", "fleece", "heater"],\n'
-            f'  "target_specifications": {{"material": ["wool", "fleece"], "type": ["jacket", "heater"]}},\n'
-            f'  "confidence_score": 0.90\n'
-            f"}}\n"
-        )
+        from app.services.llm_provider import build_trend_classification_prompt
+        return build_trend_classification_prompt(context_name, context_description, theme_key)
 
     def generate_trend_understanding(
         self,
@@ -201,80 +201,12 @@ class OllamaTrendClassifier:
         context_description: str,
         theme_key: str,
     ) -> AITrendAnalysis:
-        """Call Ollama /api/generate with qwen3:4b and parse structured JSON.
-
-        Fault-tolerant:
-        - Catches timeouts, connection errors, HTTP errors, malformed JSON, and validation failures.
-        - Returns a deterministic Phase 1 fallback AITrendAnalysis on any failure.
-        - Never throws unhandled exceptions that could crash background workers.
-        """
-        endpoint = f"{self.base_url}/api/generate"
-        prompt = self._build_classification_prompt(context_name, context_description, theme_key)
-
-        payload = {
-            "model": self.model_name,
-            "prompt": prompt,
-            "stream": False,
-            "format": "json",
-            "think": False,
-            "options": {
-                "temperature": 0.2,
-                "num_predict": 512,
-            },
-        }
-
-        try:
-            response = requests.post(
-                endpoint,
-                json=payload,
-                timeout=self.timeout_seconds,
-            )
-
-            if response.status_code != 200:
-                logger.warning(
-                    "Ollama generate API returned HTTP %d for theme '%s'. Falling back.",
-                    response.status_code,
-                    theme_key,
-                )
-                return self._fallback_trend_understanding(theme_key, context_name, context_description)
-
-            data = response.json()
-            raw_text = data.get("response", "").strip()
-
-            if not raw_text:
-                logger.warning("Ollama returned empty response for theme '%s'. Falling back.", theme_key)
-                return self._fallback_trend_understanding(theme_key, context_name, context_description)
-
-            parsed_json = json.loads(raw_text)
-
-            # Ensure theme_key matches
-            if "theme_key" not in parsed_json or not parsed_json["theme_key"]:
-                parsed_json["theme_key"] = theme_key
-
-            # Validate against Pydantic schema
-            analysis = AITrendAnalysis.model_validate(parsed_json)
-            logger.info("Successfully generated AI trend understanding for theme '%s'.", theme_key)
-            return analysis
-
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as conn_exc:
-            logger.warning(
-                "Ollama connection unavailable or timed out (%s) for theme '%s'. Using fallback.",
-                conn_exc.__class__.__name__,
-                theme_key,
-            )
-            return self._fallback_trend_understanding(theme_key, context_name, context_description)
-
-        except (json.JSONDecodeError, ValidationError) as val_exc:
-            logger.warning(
-                "Failed to parse or validate Ollama response (%s) for theme '%s'. Using fallback.",
-                val_exc.__class__.__name__,
-                theme_key,
-            )
-            return self._fallback_trend_understanding(theme_key, context_name, context_description)
-
-        except Exception as exc:
-            logger.warning("Unexpected error during Ollama trend classification: %s. Using fallback.", exc)
-            return self._fallback_trend_understanding(theme_key, context_name, context_description)
+        """Call LLM provider manager with Groq primary and Ollama fallback."""
+        return self.manager.generate_trend_understanding(
+            context_name=context_name,
+            context_description=context_description,
+            theme_key=theme_key,
+        )
 
     def _fallback_trend_understanding(
         self,
@@ -283,30 +215,11 @@ class OllamaTrendClassifier:
         context_description: str,
     ) -> AITrendAnalysis:
         """Produce a deterministic, high-quality fallback using Phase 1 theme catalog."""
-        default_theme = DEFAULT_TREND_THEMES.get(theme_key)
-        if default_theme:
-            return AITrendAnalysis(
-                theme_key=theme_key,
-                theme_summary=f"Contextual market interest for {context_name}: {context_description}",
-                target_categories=list(default_theme.target_categories),
-                semantic_search_intents=list(default_theme.search_intents),
-                target_keywords=list(default_theme.target_keywords),
-                target_specifications=dict(default_theme.spec_affinities),
-                confidence_score=0.85,
-                is_fallback=True,
-            )
+        return self.manager._deterministic_fallback(theme_key, context_name, context_description)
 
-        # Generic safe fallback if theme not in pre-configured catalog
-        return AITrendAnalysis(
-            theme_key=theme_key,
-            theme_summary=f"Contextual potential demand for {context_name}.",
-            target_categories=["fashion", "home-living", "electronics"],
-            semantic_search_intents=[f"{context_name.lower()} essentials"],
-            target_keywords=[context_name.lower(), "gift", "special", "seasonal"],
-            target_specifications={},
-            confidence_score=0.70,
-            is_fallback=True,
-        )
+
+# Modern architectural alias
+AITrendClassifier = OllamaTrendClassifier
 
 
 # ============================================================================

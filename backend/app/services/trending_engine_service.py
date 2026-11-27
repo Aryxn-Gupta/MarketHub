@@ -172,13 +172,17 @@ class TrendingEngineService:
                         theme_key="general",
                     )
 
-                if ai_analysis and not getattr(ai_analysis, "is_fallback", False):
-                    ai_status = "OLLAMA_QWEN3_ACTIVE"
+                if ai_analysis and getattr(ai_analysis, "provider", "").lower() != "deterministic":
+                    prov = (getattr(ai_analysis, "provider", None) or "ollama").lower()
+                    if prov == "groq":
+                        ai_status = "GROQ_ACTIVE"
+                    else:
+                        ai_status = "OLLAMA_QWEN3_ACTIVE"
                 else:
                     ai_status = "FALLBACK_DETERMINISTIC"
             except Exception as ai_err:
-                logger.warning("Ollama AI enrichment deferred to deterministic fallback: %s", ai_err)
-                ai_status = "OLLAMA_OFFLINE_FALLBACK"
+                logger.warning("AI enrichment deferred to deterministic fallback: %s", ai_err)
+                ai_status = "AI_OFFLINE_FALLBACK"
 
             # -----------------------------------------------------------------
             # Step 6: Multi-Signal Scoring and Transparent Classification
@@ -323,6 +327,7 @@ class TrendingEngineService:
                 "external_source": ext_status.get("last_status", "GOOGLE_TRENDS_RSS"),
                 "external_freshness": ext_status.get("last_retrieval_time", now.isoformat()),
                 "ai_classification_status": ai_status,
+                "ai_provider": getattr(ai_analysis, "provider", "none") if ai_analysis else "none",
                 "cache_version": new_version,
                 "cached_items_count": len(cache_rows),
                 "duration_seconds": duration,

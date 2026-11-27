@@ -11,7 +11,6 @@ import { DealsSection } from '../components/home/DealsSection'
 import { FeaturedProductsSection } from '../components/home/FeaturedProductsSection'
 import { NewArrivalsSection } from '../components/home/NewArrivalsSection'
 import { PopularPicksSection } from '../components/home/PopularPicksSection'
-import { SellerDiscoverySection } from '../components/home/SellerDiscoverySection'
 import { NewsletterSection } from '../components/home/NewsletterSection'
 
 const SearchResultsPage = lazy(() =>
@@ -273,32 +272,10 @@ export function StorefrontRoutes({
                   />
                 )
               }
-              case 'sellers':
-              case 'seller_discovery': {
-                return (
-                  <SellerDiscoverySection
-                    key={sec.section_key}
-                    products={storefrontProducts}
-                    onNavigateToStore={(sellerId) => onNavigateToStore(sellerId)}
-                    title={sec.title}
-                    subtitle={sec.subtitle || undefined}
-                  />
-                )
-              }
               default:
                 return null
             }
           })}
-
-          {/* Seller Discovery Section (Showcase independent boutique makers when not present in custom homepageSections) */}
-          {!homepageSections.some(
-            (s) => s.section_key === 'sellers' || s.section_key === 'seller_discovery'
-          ) && (
-            <SellerDiscoverySection
-              products={storefrontProducts}
-              onNavigateToStore={(sellerId) => onNavigateToStore(sellerId)}
-            />
-          )}
 
           {/* 10. Newsletter */}
           <NewsletterSection />

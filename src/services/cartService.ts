@@ -300,6 +300,7 @@ class CartService {
     const storageKey = this.getStorageKey()
     const token = this.activeUserId === null ? null : getToken()
     this.saveCartForKey(storageKey, [])
+    this.backendItemIds.clear()
     if (this.activeUserId !== null) {
       this.saveCartForKey(GUEST_CART_STORAGE_KEY, [], false)
     }
@@ -382,6 +383,11 @@ class CartService {
         handleSessionExpired()
         return
       }
+      if (removeResponse.status === 404) {
+        // Item is already absent on the backend; treat removal as complete.
+        this.backendItemIds.delete(compositeId)
+        return
+      }
       if (!removeResponse.ok) {
         let detailMessage = ''
         try {
@@ -408,7 +414,16 @@ class CartService {
         handleSessionExpired()
         return
       }
-      if (!response.ok) {
+      if (response.status === 404) {
+        // Stale backendItemId (e.g. cart cleared/checked out on server): clear it and fall through to POST /api/cart/items.
+        this.backendItemIds.delete(compositeId)
+        const refreshedCart = this.readCart(this.getStorageKey(userId))
+        const target = refreshedCart.find((entry) => entry.id === compositeId)
+        if (target) {
+          delete target.backendItemId
+          this.saveCartForKey(this.getStorageKey(userId), refreshedCart, false)
+        }
+      } else if (!response.ok) {
         let detailMessage = ''
         try {
           const errorData = await response.json()
@@ -419,8 +434,9 @@ class CartService {
           // non-json response
         }
         throw new Error(`Cart quantity update failed (HTTP ${response.status}${detailMessage})`)
+      } else {
+        return
       }
-      return
     }
 
     const response = await fetch(CART_ENDPOINTS.ADD, {
@@ -482,9 +498,18 @@ class CartService {
     }
     latestItem.price = matched.price
     latestItem.maxStock = matched.max_stock
+    latestItem.quantity = Math.min(latestItem.quantity, matched.max_stock)
     this.saveCart(latestCart)
-    if (latestItem.quantity !== matched.quantity) {
-      await this.persistLatestItem(newCompositeId, userId, token)
+    if (latestItem.quantity !== matched.quantity && latestItem.quantity > 0) {
+      // Only sync once if quantity still differs within valid stock
+      const patchRes = await fetch(CART_ENDPOINTS.UPDATE_ITEM(matched.id), {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ quantity: latestItem.quantity }),
+      })
+      if (patchRes.status === 401) {
+        handleSessionExpired()
+      }
     }
   }
 

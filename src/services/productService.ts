@@ -245,9 +245,11 @@ export async function fetchPublicProductsResponse(
     })()
 
     inFlightPublicProductRequests.set(url, sharedPromise)
-    sharedPromise.finally(() => {
-      inFlightPublicProductRequests.delete(url)
-    })
+    sharedPromise
+      .finally(() => {
+        inFlightPublicProductRequests.delete(url)
+      })
+      .catch(() => {})
   }
 
   return wrapWithSignal(sharedPromise, signal)
@@ -311,9 +313,11 @@ export async function fetchProductById(id: number | string, signal?: AbortSignal
     })()
 
     inFlightProductDetailRequests.set(id, sharedPromise)
-    sharedPromise.finally(() => {
-      inFlightProductDetailRequests.delete(id)
-    })
+    sharedPromise
+      .finally(() => {
+        inFlightProductDetailRequests.delete(id)
+      })
+      .catch(() => {})
   }
 
   return wrapWithSignal(sharedPromise, signal)
@@ -366,9 +370,11 @@ export async function searchProducts(
     })()
 
     inFlightSearchRequests.set(url, sharedPromise)
-    sharedPromise.finally(() => {
-      inFlightSearchRequests.delete(url)
-    })
+    sharedPromise
+      .finally(() => {
+        inFlightSearchRequests.delete(url)
+      })
+      .catch(() => {})
   }
 
   return wrapWithSignal(sharedPromise, signal)

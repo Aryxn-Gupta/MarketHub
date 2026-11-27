@@ -76,6 +76,162 @@ INVARIANT_WORDS_ENDING_IN_S: set[str] = {
     "pajamas",
 }
 
+# Deterministic Hinglish phrase & token normalization (zero LLM calls)
+_HINGLISH_PHRASE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:k|ke|ka|ki)\s+liye\b"), ""),
+    (re.compile(r"\b(?:k|ke|ka|ki)\s+lie\b"), ""),
+    (re.compile(r"\b(?:thand|thandi|sardi|sardiyon|sardiyo)\s+(?:ke|k|ka|ki)\b"), "winter"),
+]
+
+_HINGLISH_TOKEN_MAP: dict[str, str] = {
+    "thand": "winter",
+    "thandi": "winter",
+    "sardi": "winter",
+    "sardiyon": "winter",
+    "sardiyo": "winter",
+    "garam": "warm",
+    "garm": "warm",
+    "kapde": "clothes",
+    "kapda": "clothes",
+    "kapdo": "clothes",
+    "vastra": "clothes",
+    "poshak": "clothes",
+    "joota": "shoe",
+    "joote": "shoes",
+    "jute": "shoes",
+    "chashma": "sunglasses",
+    "chashme": "sunglasses",
+    "ghadi": "watch",
+    "kitaab": "book",
+    "kitab": "book",
+    "kitabe": "books",
+    "kambal": "blanket",
+    "rajai": "blanket",
+    "jaket": "jacket",
+    "jeket": "jacket",
+    "hudi": "hoodie",
+    "hoody": "hoodie",
+    "sweter": "sweater",
+    "sveter": "sweater",
+}
+
+_HINGLISH_CONNECTOR_WORDS: set[str] = {"k", "ke", "ka", "ki", "liye", "lie", "wala", "wali", "wale"}
+
+_WINTER_MODIFIER_TOKENS: set[str] = {"winter", "warm", "thermal"}
+_BROAD_CLOTHING_TOKENS: set[str] = {"clothes", "clothing", "wear", "apparel", "outfit"}
+
+# Specific product-type canonical nouns -> accepted whole-word title terms
+_SPECIFIC_PRODUCT_TERMS: dict[str, list[str]] = {
+    "hoodie": ["hoodie", "hoodies"],
+    "hoodies": ["hoodie", "hoodies"],
+    "jacket": ["jacket", "jackets"],
+    "jackets": ["jacket", "jackets"],
+    "coat": ["coat", "coats", "overcoat", "overcoats", "trench coat"],
+    "coats": ["coat", "coats", "overcoat", "overcoats", "trench coat"],
+    "overcoat": ["overcoat", "overcoats", "coat"],
+    "sweater": ["sweater", "sweaters", "pullover", "cardigan"],
+    "sweaters": ["sweater", "sweaters", "pullover", "cardigan"],
+    "scarf": ["scarf", "scarves"],
+    "scarves": ["scarf", "scarves"],
+    "muffler": ["muffler", "mufflers"],
+    "blazer": ["blazer", "blazers"],
+    "shoe": ["shoe", "shoes", "sneaker", "sneakers"],
+    "shoes": ["shoe", "shoes", "sneaker", "sneakers"],
+    "sneaker": ["sneaker", "sneakers", "shoe", "shoes"],
+    "sneakers": ["sneaker", "sneakers", "shoe", "shoes"],
+    "headphone": ["headphone", "headphones", "headset"],
+    "headphones": ["headphone", "headphones", "headset"],
+    "earbud": ["earbud", "earbuds"],
+    "earbuds": ["earbud", "earbuds"],
+    "mouse": ["mouse", "mice"],
+    "mice": ["mouse", "mice"],
+    "keyboard": ["keyboard", "keyboards"],
+    "keyboards": ["keyboard", "keyboards"],
+    "laptop": ["laptop", "laptops", "notebook"],
+    "smartphone": ["smartphone", "smartphones", "phone", "iphone"],
+    "iphone": ["iphone"],
+    "watch": ["watch", "watches", "smartwatch"],
+    "smartwatch": ["smartwatch", "smartwatches"],
+    "camera": ["camera", "cameras"],
+    "curtain": ["curtain", "curtains"],
+    "curtains": ["curtain", "curtains"],
+    "blanket": ["blanket", "blankets"],
+    "blankets": ["blanket", "blankets"],
+    "bed": ["bed", "beds"],
+    "sofa": ["sofa", "sofas", "couch"],
+    "couch": ["couch", "couches", "sofa"],
+    "table": ["table", "tables"],
+    "lamp": ["lamp", "lamps"],
+    "notebook": ["notebook", "notebooks", "journal"],
+    "pen": ["pen", "pens"],
+    "book": ["book", "books"],
+    "painting": ["painting", "paintings"],
+    "vase": ["vase", "vases"],
+    "sculpture": ["sculpture", "sculptures"],
+}
+
+_ATTRIBUTE_LEXICON: dict[str, set[str]] = {
+    "color": {
+        "red", "blue", "black", "white", "green", "brown", "grey", "gray",
+        "yellow", "pink", "purple", "orange", "beige", "navy", "silver", "gold",
+    },
+    "connectivity": {"wireless", "bluetooth", "wired"},
+    "use_case": {"gaming", "running", "athletic", "ergonomic", "waterproof", "outdoor", "formal", "casual"},
+    "material": {
+        "linen", "wool", "cashmere", "cotton", "leather", "silk", "wood",
+        "teak", "walnut", "brass", "ceramic", "stoneware", "denim", "fleece",
+    },
+    "season": {"winter", "warm", "thermal", "summer"},
+}
+
+
+def extract_requested_attributes(tokens: list[str]) -> dict[str, list[str]]:
+    """Extract only attributes explicitly requested in the query tokens."""
+    attrs: dict[str, list[str]] = {}
+    for tok in tokens:
+        for attr_key, vocab in _ATTRIBUTE_LEXICON.items():
+            if tok in vocab:
+                attrs.setdefault(attr_key, [])
+                if tok not in attrs[attr_key]:
+                    attrs[attr_key].append(tok)
+        if tok.isdigit() and 1 <= len(tok) <= 3:
+            attrs.setdefault("model_number", []).append(tok)
+    return attrs
+
+
+def normalize_hinglish_query(norm: str) -> str:
+    """Deterministically normalize common Hinglish shopping terms to canonical English.
+
+    Only transforms tokens when recognized Hinglish shopping vocabulary is present,
+    leaving pure English queries and unknown non-Hinglish strings untouched.
+    """
+    if not norm:
+        return norm
+
+    updated = norm
+    has_hinglish = False
+    for pattern, repl in _HINGLISH_PHRASE_PATTERNS:
+        if pattern.search(updated):
+            updated = pattern.sub(repl, updated)
+            has_hinglish = True
+
+    tokens = [t for t in updated.split() if t]
+    mapped: list[str] = []
+    for tok in tokens:
+        if tok in _HINGLISH_TOKEN_MAP:
+            mapped.append(_HINGLISH_TOKEN_MAP[tok])
+            has_hinglish = True
+        elif has_hinglish and tok in _HINGLISH_CONNECTOR_WORDS:
+            continue
+        else:
+            mapped.append(tok)
+
+    if not has_hinglish:
+        return norm
+
+    result = re.sub(r"\s+", " ", " ".join(mapped)).strip()
+    return result or norm
+
 
 @dataclass
 class QueryAnalysis:
@@ -92,6 +248,17 @@ class QueryAnalysis:
     detected_product_types: list[ProductType] = field(default_factory=list)
     expanded_search_terms: list[str] = field(default_factory=list)
     search_strategy: str = "direct"  # "direct", "category_browse", "thematic_intent", "synonym_expansion"
+    intent_scope: str = "direct"  # "empty", "broad_category", "broad_thematic", "specific_product", "brand_model", "ambiguous", "direct"
+    required_product_terms: list[str] = field(default_factory=list)
+    requested_attributes: dict[str, list[str]] = field(default_factory=dict)
+    ai_intent: Any = None
+    ai_category_ids: list[int] = field(default_factory=list)
+    ai_provider: str | None = None
+    ai_model: str | None = None
+    ai_fallback_used: bool = False
+    ai_cache_hit: bool = False
+    ai_latency_ms: float = 0.0
+    ai_confidence: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert query analysis to serializable dictionary for logs/diagnostics."""
@@ -107,6 +274,15 @@ class QueryAnalysis:
             "product_types": [pt.name for pt in self.detected_product_types],
             "expanded_search_terms": self.expanded_search_terms,
             "search_strategy": self.search_strategy,
+            "intent_scope": self.intent_scope,
+            "required_product_terms": self.required_product_terms,
+            "requested_attributes": self.requested_attributes,
+            "ai_provider": self.ai_provider,
+            "ai_model": self.ai_model,
+            "ai_fallback_used": self.ai_fallback_used,
+            "ai_cache_hit": self.ai_cache_hit,
+            "ai_latency_ms": self.ai_latency_ms,
+            "ai_confidence": self.ai_confidence,
         }
 
 
@@ -173,12 +349,137 @@ def lemmatize_word(word: str) -> str:
     return clean
 
 
+def _build_analysis_from_ai_intent(
+    raw_query: str,
+    ai_intent: Any,
+    category_id: int | None = None,
+) -> QueryAnalysis:
+    """Construct a QueryAnalysis enriched with validated AIQueryIntent."""
+    from ai_search_service import CATEGORY_SLUG_TO_ID
+
+    norm = normalize_text(ai_intent.canonical_english_query) or normalize_hinglish_query(normalize_text(raw_query))
+    tokens = norm.split() if norm else []
+    lemmatized_tokens = [lemmatize_word(t) for t in tokens]
+
+    ai_cat_ids: list[int] = [
+        CATEGORY_SLUG_TO_ID[s]
+        for s in (ai_intent.category_slugs or [])
+        if s in CATEGORY_SLUG_TO_ID
+    ]
+
+    inferred_cat_id: int | None = None
+    inferred_cat_name: str | None = None
+    if category_id is not None:
+        inferred_cat_id = category_id
+    elif len(ai_cat_ids) == 1:
+        inferred_cat_id = ai_cat_ids[0]
+        cat_tax = TAXONOMY_REGISTRY.get(inferred_cat_id)
+        inferred_cat_name = cat_tax.name if cat_tax else None
+
+    # Merge deterministic attribute extraction on canonical English tokens with AI attributes
+    merged_attrs: dict[str, list[str]] = extract_requested_attributes(tokens)
+    for k, vals in (ai_intent.attributes or {}).items():
+        if not vals:
+            continue
+        bucket = merged_attrs.setdefault(k, [])
+        for v in vals:
+            v_clean = str(v).strip().lower()
+            if v_clean and v_clean not in bucket:
+                bucket.append(v_clean)
+
+    scope = ai_intent.intent_scope or "direct"
+    is_broad_cat = scope == "broad_category"
+
+    expanded_terms: list[str] = []
+    if norm:
+        expanded_terms.append(norm)
+    for t in (ai_intent.search_terms or []):
+        t_norm = normalize_text(t)
+        if t_norm and t_norm not in expanded_terms:
+            expanded_terms.append(t_norm)
+
+    req_prod_terms: list[str] = []
+    for t in (ai_intent.required_product_terms or []):
+        t_norm = normalize_text(t)
+        if t_norm and t_norm not in req_prod_terms:
+            req_prod_terms.append(t_norm)
+    if scope in ("specific_product", "brand_model") and not req_prod_terms and ai_intent.product_type:
+        pt_norm = normalize_text(ai_intent.product_type)
+        if pt_norm:
+            req_prod_terms.append(pt_norm)
+
+    strategy = "direct"
+    thematic_intent: ThematicIntent | None = None
+    if is_broad_cat:
+        strategy = "category_browse"
+    elif scope == "broad_thematic":
+        strategy = "thematic_intent"
+        if inferred_cat_id == 2 or 2 in ai_cat_ids:
+            thematic_intent = THEMATIC_INTENTS.get("winter wear")
+    elif len(expanded_terms) > 1:
+        strategy = "synonym_expansion"
+
+    return QueryAnalysis(
+        raw_query=raw_query,
+        normalized_query=norm,
+        tokens=tokens,
+        lemmatized_tokens=lemmatized_tokens,
+        is_empty=not bool(norm),
+        is_broad_category_intent=is_broad_cat,
+        inferred_category_id=inferred_cat_id,
+        inferred_category_name=inferred_cat_name,
+        thematic_intent=thematic_intent,
+        expanded_search_terms=expanded_terms or ([norm] if norm else []),
+        search_strategy=strategy,
+        intent_scope=scope,
+        required_product_terms=req_prod_terms,
+        requested_attributes=merged_attrs,
+        ai_intent=ai_intent,
+        ai_category_ids=ai_cat_ids,
+        ai_provider=ai_intent.provider,
+        ai_model=ai_intent.model,
+        ai_fallback_used=ai_intent.is_fallback,
+        ai_cache_hit=ai_intent.cache_hit,
+        ai_latency_ms=ai_intent.latency_ms,
+        ai_confidence=ai_intent.confidence,
+    )
+
+
 def analyze_query(
     raw_query: str | None,
     category_id: int | None = None,
+    use_ai: bool = False,
+    allow_llm: bool = True,
 ) -> QueryAnalysis:
-    """Perform comprehensive linguistic, category-aware, and taxonomy query understanding."""
-    norm = normalize_text(raw_query)
+    """Perform comprehensive linguistic, AI-powered, category-aware, and taxonomy query understanding."""
+    raw_clean = "" if raw_query is None else raw_query.strip()
+    if not raw_clean:
+        return QueryAnalysis(
+            raw_query="" if raw_query is None else raw_query,
+            normalized_query="",
+            tokens=[],
+            lemmatized_tokens=[],
+            is_empty=True,
+            search_strategy="empty",
+            intent_scope="empty",
+        )
+
+    if use_ai:
+        from ai_search_service import understand_query_with_ai
+
+        ai_intent = understand_query_with_ai(
+            raw_clean,
+            category_id=category_id,
+            allow_llm=allow_llm,
+        )
+        if ai_intent is not None:
+            return _build_analysis_from_ai_intent(
+                raw_query=raw_query or "",
+                ai_intent=ai_intent,
+                category_id=category_id,
+            )
+
+    norm = normalize_hinglish_query(normalize_text(raw_query))
     if not norm:
         return QueryAnalysis(
             raw_query="" if raw_query is None else raw_query,
@@ -187,13 +488,15 @@ def analyze_query(
             lemmatized_tokens=[],
             is_empty=True,
             search_strategy="empty",
+            intent_scope="empty",
         )
 
     tokens = norm.split()
     lemmatized_tokens = [lemmatize_word(t) for t in tokens]
     lemmatized_phrase = " ".join(lemmatized_tokens)
+    req_attrs = extract_requested_attributes(tokens)
 
-    # 1. Check Thematic Intents (e.g. "winter wear", "living room furniture")
+    # 1. Check Broad Thematic Intents (e.g. "winter clothes", "winter wear", "living room furniture")
     for intent_key, intent in THEMATIC_INTENTS.items():
         if norm == intent_key or lemmatized_phrase == intent_key:
             # If user provided category_id, verify it doesn't conflict
@@ -209,7 +512,30 @@ def analyze_query(
                     inferred_category_name=cat_tax.name if cat_tax else None,
                     expanded_search_terms=list(intent.expansion_terms),
                     search_strategy="thematic_intent",
+                    intent_scope="broad_thematic",
+                    requested_attributes=req_attrs,
                 )
+
+    # 1b. Broad winter clothing combinations (only when NO specific product noun like hoodie/jacket is named)
+    lem_set = set(lemmatized_tokens)
+    has_specific_product_noun = any(t in _SPECIFIC_PRODUCT_TERMS for t in tokens)
+    if (lem_set & _WINTER_MODIFIER_TOKENS) and (lem_set & _BROAD_CLOTHING_TOKENS) and not has_specific_product_noun:
+        winter_intent = THEMATIC_INTENTS.get("winter wear")
+        if winter_intent and (category_id is None or category_id == winter_intent.target_category_id):
+            cat_tax = TAXONOMY_REGISTRY.get(winter_intent.target_category_id)
+            return QueryAnalysis(
+                raw_query=raw_query or "",
+                normalized_query=norm,
+                tokens=tokens,
+                lemmatized_tokens=lemmatized_tokens,
+                thematic_intent=winter_intent,
+                inferred_category_id=winter_intent.target_category_id,
+                inferred_category_name=cat_tax.name if cat_tax else None,
+                expanded_search_terms=list(winter_intent.expansion_terms),
+                search_strategy="thematic_intent",
+                intent_scope="broad_thematic",
+                requested_attributes=req_attrs,
+            )
 
     # 2. Check Broad Category Intent (e.g. "clothes", "apparel", "clothing" -> Fashion)
     # Check both raw normalized phrase and lemmatized phrase
@@ -232,7 +558,34 @@ def analyze_query(
                 inferred_category_id=cat.category_id,
                 inferred_category_name=cat.name,
                 search_strategy="category_browse",
+                intent_scope="broad_category",
+                requested_attributes=req_attrs,
             )
+
+    # 2b. Check Specific Product Intent (e.g. "hoodie", "hoodie for winter", "winter jacket",
+    #     "gaming mouse", "red shoes", "wireless headphones", "iphone 17", "cutting board", "linen curtains")
+    req_prod_terms: list[str] = []
+    if "cutting board" in norm or "cutting boards" in norm:
+        req_prod_terms = ["cutting board", "cutting boards"]
+    else:
+        for tok in tokens:
+            if tok in _SPECIFIC_PRODUCT_TERMS:
+                for term in _SPECIFIC_PRODUCT_TERMS[tok]:
+                    if term not in req_prod_terms:
+                        req_prod_terms.append(term)
+
+    if req_prod_terms:
+        return QueryAnalysis(
+            raw_query=raw_query or "",
+            normalized_query=norm,
+            tokens=tokens,
+            lemmatized_tokens=lemmatized_tokens,
+            expanded_search_terms=[norm],
+            search_strategy="direct",
+            intent_scope="specific_product",
+            required_product_terms=req_prod_terms,
+            requested_attributes=req_attrs,
+        )
 
     # 3. Taxonomy Product Type & Equivalent Term Recognition (Category-Aware)
     detected_types: list[ProductType] = []

@@ -210,6 +210,7 @@ export function StorefrontLayout({
           setIsCheckoutModalOpen(true)
         }}
         onNavigateHome={() => onNavigateHome('#products')}
+        onSelectProduct={onSelectProduct}
       />
 
       <CheckoutModal
