@@ -51,7 +51,6 @@ export function Navbar({
   onOpenOrders,
   onOpenAddresses,
   onNavigateWishlist,
-  onNavigateDeals: _onNavigateDeals,
   onOpenSettings,
 }: NavbarProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)

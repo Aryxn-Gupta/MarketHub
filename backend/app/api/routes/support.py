@@ -111,8 +111,8 @@ def submit_support_query(
             detail="Please provide a detailed description of at least 10 characters.",
         )
 
-    # Resolve authenticated user_id if valid Bearer token was provided
-    resolved_user_id = query_data.user_id
+    # Resolve authenticated user_id strictly from verified Bearer token; never trust client-supplied user_id
+    resolved_user_id = None
     if credentials and hasattr(credentials, "credentials") and credentials.credentials:
         try:
             payload = decode_access_token(credentials.credentials)

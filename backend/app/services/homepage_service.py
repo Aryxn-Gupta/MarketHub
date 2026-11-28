@@ -28,7 +28,7 @@ AUTOMATIC_HOMEPAGE_SECTIONS_SPEC = [
         "title": "Shop by Category",
         "subtitle": "Explore products across our curated departments",
         "display_order": 1,
-        "max_items": 8,
+        "max_items": 16,
     },
     {
         "section_key": "trending",
@@ -433,6 +433,10 @@ def get_automatic_homepage_sections(
             from app.services.ranking_service import get_cached_ranking_products
             auto_prods = get_cached_ranking_products(db, "popular", limit=limit)
             products_resp = [serialize_public_product_model(p, store_names=store_names) for p in auto_prods]
+
+        if sec_key in ("trending", "featured", "new_arrivals", "popular") and products_resp:
+            from app.services.offer_service import apply_active_offers_to_public_items
+            apply_active_offers_to_public_items(db, products_resp, now=now)
 
         sections_response.append(
             HomepageSectionResponse(

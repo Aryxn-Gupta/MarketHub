@@ -13,6 +13,7 @@ import {
   publishSellerOffer,
   pauseSellerOffer,
   resumeSellerOffer,
+  endSellerOffer,
   deleteSellerOffer,
   getSellerProducts,
   getSellerProductVariants,
@@ -35,6 +36,7 @@ export function SellerOffersTab() {
   const [offerTitle, setOfferTitle] = useState('')
   const [discountType, setDiscountType] = useState<'FIXED_PRICE' | 'PERCENTAGE'>('FIXED_PRICE')
   const [offerPrice, setOfferPrice] = useState<string>('')
+  const [discountPercent, setDiscountPercent] = useState<string>('')
   const [startDate, setStartDate] = useState<string>('')
   const [endDate, setEndDate] = useState<string>('')
   const [modalError, setModalError] = useState<string | null>(null)
@@ -99,6 +101,7 @@ export function SellerOffersTab() {
     setOfferTitle('')
     setDiscountType('FIXED_PRICE')
     setOfferPrice('')
+    setDiscountPercent('')
     setModalError(null)
 
     // Default dates: starts now, ends in 7 days
@@ -121,8 +124,16 @@ export function SellerOffersTab() {
     setSelectedProductId(off.product_id)
     setSelectedVariantId(off.variant_id || '')
     setOfferTitle(off.title || '')
-    setDiscountType(off.discount_type === 'PERCENTAGE' ? 'PERCENTAGE' : 'FIXED_PRICE')
+    const isPct = off.discount_type === 'PERCENTAGE'
+    setDiscountType(isPct ? 'PERCENTAGE' : 'FIXED_PRICE')
     setOfferPrice(String(off.offer_price))
+    const computedPct =
+      off.discount_value && off.discount_value > 0
+        ? off.discount_value
+        : off.original_price > 0
+          ? Math.round(((off.original_price - off.offer_price) / off.original_price) * 10000) / 100
+          : 0
+    setDiscountPercent(isPct && computedPct > 0 ? String(computedPct) : '')
     setStartDate(new Date(off.start_date).toISOString().slice(0, 16))
     setEndDate(new Date(off.end_date).toISOString().slice(0, 16))
     setModalError(null)
@@ -147,7 +158,12 @@ export function SellerOffersTab() {
     setAvailableVariants([])
     try {
       const vRes = await getSellerProductVariants(pId)
-      setAvailableVariants(vRes || [])
+      const variantsList = vRes || []
+      setAvailableVariants(variantsList)
+      // When product has variants and "All Variants" is selected, default to PERCENTAGE
+      if (variantsList.length > 0 && !editingOffer) {
+        setDiscountType('PERCENTAGE')
+      }
     } catch {
       // variants may not exist
     }
@@ -156,7 +172,13 @@ export function SellerOffersTab() {
   // Base price for calculation
   const selectedProduct = myProducts.find((p) => p.id === Number(selectedProductId))
   const selectedVariant = availableVariants.find((v) => v.id === Number(selectedVariantId))
-  const currentBasePrice = selectedVariant ? selectedVariant.price : selectedProduct ? selectedProduct.price : null
+  const currentBasePrice = selectedVariant
+    ? selectedVariant.price
+    : availableVariants.length === 1
+      ? availableVariants[0].price
+      : selectedProduct
+        ? selectedProduct.price
+        : null
 
   const handleSaveOffer = async (publish: boolean) => {
     setModalError(null)
@@ -166,10 +188,23 @@ export function SellerOffersTab() {
       return
     }
 
-    const priceNum = parseFloat(offerPrice)
-    if (isNaN(priceNum) || priceNum <= 0) {
-      setModalError('Please enter a valid offer price greater than zero.')
-      return
+    let priceNum = parseFloat(offerPrice)
+    if (discountType === 'PERCENTAGE') {
+      const pctNum = parseFloat(discountPercent)
+      if (isNaN(pctNum) || pctNum <= 0 || pctNum >= 100) {
+        setModalError('Please enter a valid discount percentage between 1 and 99.')
+        return
+      }
+      if (currentBasePrice === null || currentBasePrice <= 0) {
+        setModalError('Base price is required to calculate percentage discount.')
+        return
+      }
+      priceNum = Number((currentBasePrice * (1 - pctNum / 100)).toFixed(2))
+    } else {
+      if (isNaN(priceNum) || priceNum <= 0) {
+        setModalError('Please enter a valid offer price greater than zero.')
+        return
+      }
     }
 
     if (currentBasePrice !== null && priceNum >= currentBasePrice) {
@@ -199,6 +234,7 @@ export function SellerOffersTab() {
         const payload: SellerOfferUpdatePayload = {
           title: offerTitle.trim() || undefined,
           discount_type: discountType,
+          discount_value: discountType === 'PERCENTAGE' ? parseFloat(discountPercent) : undefined,
           offer_price: priceNum,
           start_date: new Date(startDate).toISOString(),
           end_date: new Date(endDate).toISOString(),
@@ -212,6 +248,7 @@ export function SellerOffersTab() {
           variant_id: selectedVariantId ? Number(selectedVariantId) : null,
           title: offerTitle.trim() || undefined,
           discount_type: discountType,
+          discount_value: discountType === 'PERCENTAGE' ? parseFloat(discountPercent) : undefined,
           offer_price: priceNum,
           start_date: new Date(startDate).toISOString(),
           end_date: new Date(endDate).toISOString(),
@@ -253,6 +290,16 @@ export function SellerOffersTab() {
       void loadOffers()
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : 'Failed to resume offer.')
+    }
+  }
+
+  const handleEnd = async (id: number) => {
+    if (!window.confirm('End this deal permanently? Ended deals cannot be resumed.')) return
+    try {
+      await endSellerOffer(id)
+      void loadOffers()
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : 'Failed to end offer.')
     }
   }
 
@@ -431,7 +478,7 @@ export function SellerOffersTab() {
                     )}
                     {off.status === 'ENDED' && (
                       <div style={{ marginTop: '4px', fontSize: '0.74rem', color: '#C53030', maxWidth: '220px' }}>
-                        Terminated by Admin{off.admin_action_reason ? `: ${off.admin_action_reason}` : ''}
+                        {off.admin_action_reason ? `Terminated by Admin: ${off.admin_action_reason}` : 'Deal Ended'}
                       </div>
                     )}
                   </td>
@@ -477,6 +524,16 @@ export function SellerOffersTab() {
                           }}
                         >
                           Resume
+                        </button>
+                      )}
+                      {(off.status === 'ACTIVE' || off.status === 'SCHEDULED' || off.status === 'APPROVED' || (off.status === 'PAUSED' && !off.paused_by_admin)) && (
+                        <button
+                          type="button"
+                          className="seller-btn-danger"
+                          onClick={() => handleEnd(off.id)}
+                          style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem', borderRadius: '4px', color: '#E53E3E' }}
+                        >
+                          End Deal
                         </button>
                       )}
                       {off.status !== 'PENDING' && off.status !== 'ENDED' && (
@@ -614,7 +671,48 @@ export function SellerOffersTab() {
                 />
               </div>
 
-              {/* Base Price & Offer Price */}
+              {/* Discount Type Selector */}
+              <div style={{ marginBottom: '1rem' }}>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.35rem' }}>
+                  Discount Type *
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setDiscountType('PERCENTAGE')}
+                    style={{
+                      padding: '0.5rem 0.75rem',
+                      borderRadius: '6px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: discountType === 'PERCENTAGE' ? '1.5px solid #2563EB' : '1px solid var(--border-color, #CBD5E0)',
+                      background: discountType === 'PERCENTAGE' ? 'rgba(37, 99, 235, 0.1)' : 'var(--input-bg, #FFFFFF)',
+                      color: discountType === 'PERCENTAGE' ? '#2563EB' : 'var(--input-text, #1A1D1F)',
+                    }}
+                  >
+                    Percentage (% OFF)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDiscountType('FIXED_PRICE')}
+                    style={{
+                      padding: '0.5rem 0.75rem',
+                      borderRadius: '6px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: discountType === 'FIXED_PRICE' ? '1.5px solid #2563EB' : '1px solid var(--border-color, #CBD5E0)',
+                      background: discountType === 'FIXED_PRICE' ? 'rgba(37, 99, 235, 0.1)' : 'var(--input-bg, #FFFFFF)',
+                      color: discountType === 'FIXED_PRICE' ? '#2563EB' : 'var(--input-text, #1A1D1F)',
+                    }}
+                  >
+                    Offer Price (₹)
+                  </button>
+                </div>
+              </div>
+
+              {/* Base Price & Offer Input */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>
@@ -627,21 +725,51 @@ export function SellerOffersTab() {
                     style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--seller-border-subtle, #E2E8F0)', background: 'var(--input-disabled-bg, #EDF2F7)', color: 'var(--seller-text-muted, #718096)' }}
                   />
                 </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>
-                    Offer Price (₹) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    placeholder="e.g. 799.00"
-                    value={offerPrice}
-                    onChange={(e) => setOfferPrice(e.target.value)}
-                    required
-                    style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color, #CBD5E0)', background: 'var(--input-bg, #FFFFFF)', color: 'var(--input-text, #1A1D1F)' }}
-                  />
-                </div>
+                {discountType === 'PERCENTAGE' ? (
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                      Discount Percentage (%) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="1"
+                      max="99"
+                      placeholder="e.g. 18"
+                      value={discountPercent}
+                      onChange={(e) => setDiscountPercent(e.target.value)}
+                      required
+                      style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color, #CBD5E0)', background: 'var(--input-bg, #FFFFFF)', color: 'var(--input-text, #1A1D1F)' }}
+                    />
+                    {currentBasePrice !== null && parseFloat(discountPercent) > 0 && parseFloat(discountPercent) < 100 && (
+                      <div style={{ fontSize: '0.75rem', color: '#059669', marginTop: '0.25rem', fontWeight: 600 }}>
+                        Deal Price: ₹{(currentBasePrice * (1 - parseFloat(discountPercent) / 100)).toFixed(2)}
+                        {availableVariants.length > 0 && !selectedVariantId ? ' (applies to all variants)' : ''}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                      Offer Price (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      placeholder="e.g. 799.00"
+                      value={offerPrice}
+                      onChange={(e) => setOfferPrice(e.target.value)}
+                      required
+                      style={{ width: '100%', padding: '0.5rem', borderRadius: '6px', border: '1px solid var(--border-color, #CBD5E0)', background: 'var(--input-bg, #FFFFFF)', color: 'var(--input-text, #1A1D1F)' }}
+                    />
+                    {currentBasePrice !== null && parseFloat(offerPrice) > 0 && parseFloat(offerPrice) < currentBasePrice && (
+                      <div style={{ fontSize: '0.75rem', color: '#059669', marginTop: '0.25rem', fontWeight: 600 }}>
+                        {Math.round(((currentBasePrice - parseFloat(offerPrice)) / currentBasePrice) * 100)}% OFF (Save ₹{(currentBasePrice - parseFloat(offerPrice)).toFixed(2)})
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Dates */}

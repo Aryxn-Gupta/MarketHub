@@ -3453,13 +3453,17 @@ def get_seller_reviews(
     """Retrieve all customer reviews for products published by this merchant with pagination."""
     limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     offset = max(offset, 0) if isinstance(offset, int) else 0
+    visible_review_filter = or_(
+        ProductReview.comment.is_(None),
+        ~ProductReview.comment.startswith("[This review has been removed"),
+    )
     query = (
         db.query(
             ProductReview,
             Product.name.label("product_name"),
         )
         .join(Product, Product.id == ProductReview.product_id)
-        .filter(Product.seller_id == seller.seller_id)
+        .filter(Product.seller_id == seller.seller_id, visible_review_filter)
     )
 
     if rating is not None:
@@ -3516,7 +3520,7 @@ def get_seller_reviews(
             func.count(case((ProductReview.rating == 1, ProductReview.id))).label("stars_1"),
         )
         .join(Product, Product.id == ProductReview.product_id)
-        .filter(Product.seller_id == seller.seller_id)
+        .filter(Product.seller_id == seller.seller_id, visible_review_filter)
         .first()
     )
 
@@ -5149,7 +5153,13 @@ def get_product_demand_insights(
                 func.count(ProductReview.id).label("count"),
                 func.coalesce(func.avg(ProductReview.rating), 0.0).label("avg_rating"),
             )
-            .filter(ProductReview.product_id.in_(p_ids))
+            .filter(
+                ProductReview.product_id.in_(p_ids),
+                or_(
+                    ProductReview.comment.is_(None),
+                    ~ProductReview.comment.startswith("[This review has been removed"),
+                ),
+            )
             .group_by(ProductReview.product_id)
             .all()
         )

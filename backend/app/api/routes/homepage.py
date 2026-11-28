@@ -29,6 +29,9 @@ def get_public_homepage(
     db: Session = Depends(get_db),
 ):
     """Public endpoint returning automatic homepage sections (personalized Featured for authenticated buyers)."""
+    if isinstance(current_user, Session):
+        db = current_user
+        current_user = None
     sections = get_automatic_homepage_sections(db, current_user_id=current_user.id if current_user else None)
     now = datetime.now(timezone.utc)
     return HomepageConfigResponse(
@@ -47,6 +50,8 @@ def get_homepage_ranking_cache(
 ):
     """Inspect precomputed ranking cache for algorithm-driven sections."""
     from app.services.ranking_service import get_cached_ranking_products
+    from app.services.offer_service import get_effective_pricing
+    from app.services.product_service import effective_product_stock
     sec = section_key.lower().strip()
     if sec not in ("trending", "popular", "featured"):
         raise HTTPException(status_code=400, detail=f"Invalid ranking section key: {section_key}")
@@ -59,11 +64,11 @@ def get_homepage_ranking_cache(
             {
                 "id": p.id,
                 "name": p.name,
-                "price": p.price,
+                "price": float(round(get_effective_pricing(db, p)[1], 2)),
                 "category_id": p.category_id,
                 "category_name": p.category.name if p.category else None,
                 "image_url": p.image_url,
-                "stock_quantity": p.stock_quantity,
+                "stock_quantity": effective_product_stock(p),
             }
             for p in products
         ],

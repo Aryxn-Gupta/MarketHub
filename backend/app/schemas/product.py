@@ -21,6 +21,10 @@ from app.schemas.base import (
     ReviewHelpfulVoteResponse,
     SearchProductsResponse,
     SimilarProductsResponse,
+    AICompareProductItem,
+    AICompareResponse,
+    ProductAskAIRequest,
+    ProductAskAIResponse,
 )
 
 __all__ = [
@@ -44,4 +48,8 @@ __all__ = [
     "ReviewHelpfulVoteResponse",
     "SearchProductsResponse",
     "SimilarProductsResponse",
+    "AICompareProductItem",
+    "AICompareResponse",
+    "ProductAskAIRequest",
+    "ProductAskAIResponse",
 ]

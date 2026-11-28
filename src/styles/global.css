@@ -1567,4 +1567,186 @@ option {
   transition: background-color 5000s ease-in-out 0s;
 }
 
+/* ==========================================================================
+   Option 2: Storefront Product Card Compare Button & Floating Compare Tray
+   ========================================================================== */
+
+.product-card-compare-btn {
+  position: absolute;
+  top: 0.6rem;
+  left: 0.6rem;
+  z-index: 4;
+  padding: 0.28rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid rgba(17, 24, 39, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: #111827;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  transition: all 0.15s ease;
+}
+
+.product-card-compare-btn:hover {
+  background: #111827;
+  color: #ffffff;
+}
+
+.product-card-compare-btn.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.pdp-btn-add-compare {
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, #d1d5db);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-primary, #111827);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.pdp-btn-add-compare.is-active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+}
+
+.mh-compare-tray {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  width: min(94vw, 920px);
+  background: var(--bg-card, #ffffff);
+  color: var(--text-primary, #111827);
+  border: 1px solid var(--border-subtle, #d1d5db);
+  border-radius: 16px;
+  padding: 0.75rem 1rem;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.2);
+}
+
+.mh-compare-tray-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.mh-compare-tray-items {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.mh-compare-tray-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 10px;
+  background: var(--bg-muted, #f3f4f6);
+  border: 1px solid var(--border-subtle, #e5e7eb);
+  max-width: 210px;
+  flex-shrink: 0;
+}
+
+.mh-compare-tray-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.mh-compare-tray-noimg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  background: var(--border-subtle, #e5e7eb);
+}
+
+.mh-compare-tray-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mh-compare-tray-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mh-compare-tray-price {
+  font-size: 0.72rem;
+  color: var(--text-secondary, #4b5563);
+}
+
+.mh-compare-tray-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-muted, #6b7280);
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.mh-compare-tray-slot {
+  padding: 0.55rem 0.85rem;
+  border-radius: 10px;
+  border: 1px dashed var(--border-subtle, #cbd5e1);
+  color: var(--text-muted, #6b7280);
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.mh-compare-tray-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.mh-compare-tray-clear {
+  padding: 0.48rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, #d1d5db);
+  background: transparent;
+  color: var(--text-secondary, #4b5563);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mh-compare-tray-btn {
+  padding: 0.5rem 1.05rem;
+  border-radius: 8px;
+  border: none;
+  background: var(--color-primary, #111827);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mh-compare-tray-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 

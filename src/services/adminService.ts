@@ -10,6 +10,7 @@ import type {
   AdminSupportQueryItem,
   AdminSupportQueryReplyItem,
   AdminProductItem,
+  AdminProductVariantItem,
   AdminProductsListResponse,
   AdminProductModerationPayload,
   AdminAuditLogsResponse,
@@ -434,6 +435,13 @@ export async function moderateProduct(
     method: 'PATCH',
     body: JSON.stringify(payload),
   })
+}
+
+/**
+ * Fetch SKU variants for a specific product for admin inspection.
+ */
+export async function getAdminProductVariants(productId: number): Promise<AdminProductVariantItem[]> {
+  return authFetch<AdminProductVariantItem[]>(ADMIN_ENDPOINTS.PRODUCT_VARIANTS(productId))
 }
 
 /**

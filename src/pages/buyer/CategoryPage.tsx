@@ -35,7 +35,6 @@ export function CategoryPage({
   category,
   allCategories,
   onNavigateHome,
-  onSelectCategory,
   onSelectProduct,
 }: CategoryPageProps) {
   // Resolve current category from prop or lookup from loaded categories
@@ -112,12 +111,6 @@ export function CategoryPage({
       controller.abort()
     }
   }, [currentCategory, currentPage])
-
-  // Other departments for quick lateral navigation
-  const otherCategories = useMemo(() => {
-    if (!currentCategory) return allCategories
-    return allCategories.filter((c) => c.id !== currentCategory.id)
-  }, [allCategories, currentCategory])
 
   const handlePageChange = (newPage: number) => {
     setCurrentPage(newPage)
@@ -262,28 +255,6 @@ export function CategoryPage({
               {currentCategory.description && (
                 <p className="category-page-desc">{currentCategory.description}</p>
               )}
-
-              <div className="category-page-meta">
-                {/* Other Departments Quick Switcher */}
-                {otherCategories.length > 0 && (
-                  <div className="category-switcher" role="navigation" aria-label="Switch department">
-                    <span className="category-switcher-label">Other Departments:</span>
-                    <div className="category-switcher-pills">
-                      {otherCategories.map((cat) => (
-                        <button
-                          key={cat.id}
-                          type="button"
-                          className="category-switcher-pill"
-                          onClick={() => onSelectCategory(cat)}
-                          title={`Browse ${cat.name}`}
-                        >
-                          {cat.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
             </header>
 
             {/* 6. Empty Category State */}

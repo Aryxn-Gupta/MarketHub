@@ -64,7 +64,7 @@ from app.models import *
 from app.schemas import *
 from notifications import send_seller_notification, send_support_reply_notification
 from product_visibility import effective_product_stock, homepage_item_limit, public_product_filters
-from app.services.offer_service import get_active_offer_for_item
+from app.services.offer_service import get_active_offer_for_item, compute_offer_price_for_base
 import search_sync
 import search_service
 
@@ -188,14 +188,15 @@ def list_public_products(
             .all()
         )
         for v in db_variants:
-            v_off = offers_by_item.get((v.product_id, v.id))
-            v_price = v_off.offer_price if v_off else v.price
+            v_off = offers_by_item.get((v.product_id, v.id)) or offers_by_item.get((v.product_id, None))
+            v_orig = Decimal(str(v.price))
+            v_price = compute_offer_price_for_base(v_orig, v_off) if v_off else v_orig
             v_attrs = dict(v.attributes or {})
-            if v_off:
-                v_attrs["original_price"] = float(v.price)
-                v_attrs["offer_price"] = float(v_off.offer_price)
-                if float(v.price) > 0:
-                    v_attrs["discount_percent"] = round(((float(v.price) - float(v_off.offer_price)) / float(v.price)) * 100, 2)
+            if v_off and v_price < v_orig:
+                v_attrs["original_price"] = float(v_orig)
+                v_attrs["offer_price"] = float(v_price)
+                if float(v_orig) > 0:
+                    v_attrs["discount_percent"] = round(((float(v_orig) - float(v_price)) / float(v_orig)) * 100, 2)
                 v_attrs["badge"] = v_off.title or "DEAL"
 
             v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
@@ -234,10 +235,14 @@ def list_public_products(
             has_variants = True
             variant_count = len(p_vars)
             effective_stock = sum(v.stock_quantity for v in p_vars)
-            has_var_deal = any("offer_price" in (v.attributes or {}) for v in p_vars)
-            if has_var_deal:
+            deal_vars = [v for v in p_vars if "offer_price" in (v.attributes or {})]
+            if deal_vars:
+                best_deal_v = min(deal_vars, key=lambda v: float(v.price))
                 specs["has_deal"] = True
-                specs["badge"] = "LIMITED DEAL"
+                specs["original_price"] = best_deal_v.attributes.get("original_price")
+                specs["deal_price"] = float(best_deal_v.price)
+                specs["discount_percent"] = best_deal_v.attributes.get("discount_percent")
+                specs["badge"] = best_deal_v.attributes.get("badge") or "LIMITED DEAL"
         elif len(p_vars) == 1:
             v1 = p_vars[0]
             v1_p = Decimal(str(v1.price))
@@ -380,16 +385,18 @@ def get_public_product(
 
     # Database-backed Product Variants & Promotional Offers
     now = datetime.now(timezone.utc)
+    p_off = get_active_offer_for_item(db, p.id, variant_id=None, now=now)
     variants_list = []
     for v in db_variants:
-        v_off = get_active_offer_for_item(db, p.id, variant_id=v.id, now=now)
-        v_price = v_off.offer_price if v_off else v.price
+        v_off = get_active_offer_for_item(db, p.id, variant_id=v.id, now=now) or p_off
+        v_orig = Decimal(str(v.price))
+        v_price = compute_offer_price_for_base(v_orig, v_off) if v_off else v_orig
         v_attrs = dict(v.attributes or {})
-        if v_off:
-            v_attrs["original_price"] = float(v.price)
-            v_attrs["offer_price"] = float(v_off.offer_price)
-            if float(v.price) > 0:
-                v_attrs["discount_percent"] = round(((float(v.price) - float(v_off.offer_price)) / float(v.price)) * 100, 2)
+        if v_off and v_price < v_orig:
+            v_attrs["original_price"] = float(v_orig)
+            v_attrs["offer_price"] = float(v_price)
+            if float(v_orig) > 0:
+                v_attrs["discount_percent"] = round(((float(v_orig) - float(v_price)) / float(v_orig)) * 100, 2)
             v_attrs["badge"] = v_off.title or "DEAL"
 
         v_imgs = list(v.attributes.get("images") or []) if isinstance(v.attributes, dict) else []
@@ -414,7 +421,6 @@ def get_public_product(
         )
 
     specs = dict(p.specifications or {})
-    p_off = get_active_offer_for_item(db, p.id, variant_id=None, now=now)
     if len(variants_list) > 1:
         var_prices = [Decimal(str(v.price)) for v in variants_list]
         min_p = min(var_prices)
@@ -428,10 +434,14 @@ def get_public_product(
         specs["min_price"] = float(min_p)
         specs["max_price"] = float(max_p)
         specs["price_range"] = f"₹{min_p:.2f} - ₹{max_p:.2f}"
-        has_var_deal = any("offer_price" in (v.attributes or {}) for v in variants_list)
-        if has_var_deal:
+        deal_vars = [v for v in variants_list if "offer_price" in (v.attributes or {})]
+        if deal_vars:
+            best_deal_v = min(deal_vars, key=lambda v: float(v.price))
             specs["has_deal"] = True
-            specs["badge"] = "LIMITED DEAL"
+            specs["original_price"] = best_deal_v.attributes.get("original_price")
+            specs["deal_price"] = float(best_deal_v.price)
+            specs["discount_percent"] = best_deal_v.attributes.get("discount_percent")
+            specs["badge"] = best_deal_v.attributes.get("badge") or "LIMITED DEAL"
     elif len(variants_list) == 1:
         v1 = variants_list[0]
         v1_p = Decimal(str(v1.price))
@@ -473,11 +483,20 @@ def get_public_product(
     else:
         avail_status = "IN_STOCK"
 
-    # Genuine Seller Rating Calculation across all products by this seller
+    from app.services.offer_service import apply_active_offers_to_public_items
+
+    # Genuine Seller Rating Calculation across all products by this seller (excluding hidden reviews)
     seller_ratings = (
         db.query(ProductReview.rating)
         .join(Product, Product.id == ProductReview.product_id)
-        .filter(Product.seller_id == p.seller_id, Product.is_active == True)
+        .filter(
+            Product.seller_id == p.seller_id,
+            Product.is_active == True,
+            or_(
+                ProductReview.comment.is_(None),
+                ~ProductReview.comment.startswith("[This review has been removed"),
+            ),
+        )
         .all()
     )
     total_seller_revs = len(seller_ratings)
@@ -510,25 +529,30 @@ def get_public_product(
     )
     other_prods_list = []
     for op, op_cat, op_store in other_prods_query:
-        op_in_stock = op.stock_quantity > 0
-        op_status = "OUT_OF_STOCK" if op.stock_quantity <= 0 else ("LOW_STOCK" if op.stock_quantity <= 5 else "IN_STOCK")
+        op_stock = effective_product_stock(op)
+        op_vars = [v for v in (op.variants or []) if v.is_active]
+        op_price = min((float(v.price) for v in op_vars), default=float(op.price))
+        op_in_stock = op_stock > 0
+        op_status = "OUT_OF_STOCK" if op_stock <= 0 else ("LOW_STOCK" if op_stock <= 5 else "IN_STOCK")
         other_prods_list.append(
             PublicProductItem(
                 id=op.id,
                 name=op.name,
                 description=op.description,
-                price=op.price,
+                price=round(op_price, 2),
                 category_id=op.category_id,
                 category_name=op_cat,
                 category=op_cat,
                 image_url=op.image_url,
-                stock_quantity=op.stock_quantity,
+                stock_quantity=op_stock,
                 is_in_stock=op_in_stock,
                 availability_status=op_status,
                 store_name=op_store,
                 seller_id=op.seller_id,
+                specifications=op.specifications or {},
             )
         )
+    apply_active_offers_to_public_items(db, other_prods_list)
 
     # Seller Public Details
     seller_app = (
@@ -611,6 +635,37 @@ def get_similar_products_endpoint(
     return get_similar_products(db, product_id, limit=limit, min_similarity=min_similarity)
 
 
+@router.get("/api/products/{product_id}/ai-compare", response_model=AICompareResponse)
+def get_product_ai_compare_endpoint(
+    product_id: int,
+    compare_ids: str | None = Query(None, description="Optional comma-separated product IDs to compare against (max 2)"),
+    db: Session = Depends(get_db),
+):
+    """Compare a product side-by-side with chosen products or top 2 semantically similar items."""
+    from app.services.pdp_ai_service import get_ai_product_comparison
+    parsed_ids: list[int] | None = None
+    if compare_ids:
+        parsed_ids = []
+        for part in compare_ids.split(","):
+            part = part.strip()
+            if part.isdigit():
+                val = int(part)
+                if val > 0 and val not in parsed_ids:
+                    parsed_ids.append(val)
+    return get_ai_product_comparison(db, product_id, compare_ids=parsed_ids)
+
+
+@router.post("/api/products/{product_id}/ask-ai", response_model=ProductAskAIResponse)
+def ask_product_ai_endpoint(
+    product_id: int,
+    payload: ProductAskAIRequest,
+    db: Session = Depends(get_db),
+):
+    """Answer a customer question grounded strictly in product catalog details & buyer reviews."""
+    from app.services.pdp_ai_service import ask_product_ai
+    return ask_product_ai(db, product_id, payload.question)
+
+
 @router.get("/api/products/recommendations/picked-for-you")
 def get_picked_for_you_recommendations(
     recent_ids: str | None = Query(None, description="Comma-separated recently viewed product IDs"),
@@ -642,6 +697,8 @@ def get_picked_for_you_recommendations(
     )
     _, store_names = _get_cached_homepage_metadata(db)
     items = [serialize_public_product_model(p, store_names=store_names) for p in prods]
+    from app.services.offer_service import apply_active_offers_to_public_items
+    apply_active_offers_to_public_items(db, items)
     return {
         "items": items,
         "source": source_label,
@@ -656,7 +713,11 @@ def get_product_reviews(
     db: Session = Depends(get_db),
 ):
     """Retrieve customer ratings breakdown and verified reviews for a product."""
-    prod = db.query(Product).filter(Product.id == product_id, Product.is_active == True).first()
+    prod = (
+        db.query(Product)
+        .filter(Product.id == product_id, *public_product_filters(require_available_stock=False))
+        .first()
+    )
     if not prod:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -689,7 +750,10 @@ def get_product_reviews(
     user_review_item = None
 
     review_items = []
+    has_any_user_review = False
     for r in reviews:
+        if user and r.user_id == user.id:
+            has_any_user_review = True
         # Exclude reviews hidden by platform moderation from public storefront
         if r.comment and r.comment.startswith("[This review has been removed"):
             continue
@@ -737,12 +801,12 @@ def get_product_reviews(
             is not None
         )
 
-    can_review = bool(user and user_review_item is None)
+    can_review = bool(user and not has_any_user_review)
 
     return ProductReviewsSummaryResponse(
         product_id=product_id,
         average_rating=avg_rating,
-        total_reviews=total_reviews,
+        total_reviews=visible_count,
         rating_distribution=distribution,
         user_review=user_review_item,
         can_review=can_review,
@@ -759,7 +823,11 @@ def submit_product_review(
     db: Session = Depends(get_db),
 ):
     """Submit a verified customer review and rating for a product (Auth required, 1 review per buyer)."""
-    prod = db.query(Product).filter(Product.id == product_id, Product.is_active == True).first()
+    prod = (
+        db.query(Product)
+        .filter(Product.id == product_id, *public_product_filters(require_available_stock=False))
+        .first()
+    )
     if not prod:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -982,7 +1050,11 @@ def check_product_delivery_serviceability(
     db: Session = Depends(get_db),
 ):
     """Verify Indian postal pincode serviceability, estimated delivery timeframe, and COD eligibility."""
-    prod = db.query(Product).filter(Product.id == product_id, Product.is_active == True).first()
+    prod = (
+        db.query(Product)
+        .filter(Product.id == product_id, *public_product_filters(require_available_stock=False))
+        .first()
+    )
     if not prod:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1045,7 +1117,11 @@ def get_product_inquiries(
     db: Session = Depends(get_db),
 ):
     """Retrieve public customer questions and merchant responses for a product."""
-    prod = db.query(Product).filter(Product.id == product_id, Product.is_active == True).first()
+    prod = (
+        db.query(Product)
+        .filter(Product.id == product_id, *public_product_filters(require_available_stock=False))
+        .first()
+    )
     if not prod:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 

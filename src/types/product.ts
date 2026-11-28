@@ -146,3 +146,43 @@ export interface SearchProductsResponse {
   search_mode?: 'hybrid' | 'keyword' | 'semantic_fallback' | 'postgresql_fallback' | string
   search_diagnostics?: Record<string, unknown> | null
 }
+
+export interface AICompareProductItem {
+  id: number
+  name: string
+  image_url?: string | null
+  price: number
+  original_price?: number | null
+  deal_percentage?: number | null
+  average_rating: number
+  review_count: number
+  stock_quantity: number
+  is_in_stock: boolean
+  warranty_duration?: string | null
+  return_window_days: number
+  is_cod_eligible: boolean
+  store_name?: string | null
+  specifications: Record<string, unknown>
+  winner_tag?: string | null
+  is_current: boolean
+}
+
+export interface AICompareResponse {
+  source_product_id: number
+  source_category_id?: number | null
+  source_category_name?: string | null
+  items: AICompareProductItem[]
+  comparison_summary: string
+  spec_keys: string[]
+  provider: string
+  is_fallback: boolean
+}
+
+export interface ProductAskAIResponse {
+  product_id: number
+  question: string
+  answer: string
+  grounded_sources: string[]
+  provider: string
+  is_fallback: boolean
+}

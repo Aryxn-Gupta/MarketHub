@@ -212,7 +212,9 @@ def _format_row_to_document(
     if v_count > 0 and min_variant_price is not None:
         min_p = format_price(min_variant_price)
         max_p = format_price(max_variant_price)
-        doc_price = min_p
+        doc_price = min(min_p, effective_price) if effective_price is not None else min_p
+        if effective_price is not None and effective_price < min_p:
+            min_p = doc_price
         has_vars = (v_count > 1)
     else:
         min_p = format_price(product.price)
@@ -263,9 +265,16 @@ def build_product_document(db: Session, product_id: int) -> dict[str, Any] | Non
 
     product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock, min_var_price, max_var_price = row
 
-    # Check for active promotional offer
+    # Check for active promotional offer (ignore offers on deactivated variants)
     now = datetime.now(timezone.utc)
-    active_offer = (
+    active_var_ids = {
+        vid
+        for (vid,) in db.query(ProductVariant.id).filter(
+            ProductVariant.product_id == product.id,
+            ProductVariant.is_active == True,
+        ).all()
+    }
+    candidate_offers = (
         db.query(SellerOffer)
         .filter(
             SellerOffer.product_id == product.id,
@@ -274,16 +283,27 @@ def build_product_document(db: Session, product_id: int) -> dict[str, Any] | Non
             SellerOffer.end_date >= now,
         )
         .order_by(SellerOffer.offer_price.asc())
-        .first()
+        .all()
+    )
+    active_offer = next(
+        (o for o in candidate_offers if o.variant_id is None or o.variant_id in active_var_ids),
+        None,
     )
 
     eff_price = None
     has_deal = False
     orig_price = None
     if active_offer:
-        eff_price = format_price(active_offer.offer_price)
+        v_count = int(variant_count or 0)
+        if v_count > 0 and min_var_price is not None and active_offer.variant_id is None:
+            from app.services.offer_service import compute_offer_price_for_base
+            base_dec = Decimal(str(min_var_price))
+            eff_price = format_price(compute_offer_price_for_base(base_dec, active_offer))
+            orig_price = format_price(base_dec)
+        else:
+            eff_price = format_price(active_offer.offer_price)
+            orig_price = format_price(active_offer.original_price)
         has_deal = True
-        orig_price = format_price(active_offer.original_price)
 
     return _format_row_to_document(
         product=product,
@@ -351,8 +371,17 @@ def build_product_documents(
         )
         .all()
     )
+    active_var_ids = {
+        vid
+        for (vid,) in db.query(ProductVariant.id).filter(
+            ProductVariant.product_id.in_(p_ids),
+            ProductVariant.is_active == True,
+        ).all()
+    }
     offers_by_product: dict[int, SellerOffer] = {}
     for off in active_offers:
+        if off.variant_id is not None and off.variant_id not in active_var_ids:
+            continue
         curr = offers_by_product.get(off.product_id)
         if curr is None or off.offer_price < curr.offer_price:
             offers_by_product[off.product_id] = off
@@ -361,9 +390,21 @@ def build_product_documents(
 
     for product, cat_id, cat_name, cat_slug, user_id, user_name, shop_name, variant_count, active_variant_stock, min_var_price, max_var_price in rows:
         off = offers_by_product.get(product.id)
-        eff_price = format_price(off.offer_price) if off else None
-        has_deal = bool(off)
-        orig_price = format_price(off.original_price) if off else None
+        if off:
+            v_count = int(variant_count or 0)
+            if v_count > 0 and min_var_price is not None and off.variant_id is None:
+                from app.services.offer_service import compute_offer_price_for_base
+                base_dec = Decimal(str(min_var_price))
+                eff_price = format_price(compute_offer_price_for_base(base_dec, off))
+                orig_price = format_price(base_dec)
+            else:
+                eff_price = format_price(off.offer_price)
+                orig_price = format_price(off.original_price)
+            has_deal = True
+        else:
+            eff_price = None
+            has_deal = False
+            orig_price = None
 
         doc = _format_row_to_document(
             product=product,

@@ -4,7 +4,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 from app.models.cart import Cart, CartItem
 from app.models.product import Product, ProductVariant
-from app.models.user import SellerApplication
+from app.models.user import SellerApplication, User
 from app.schemas.cart import CartItemDetail, CartResponse
 from app.services.offer_service import get_effective_pricing
 
@@ -34,9 +34,24 @@ def build_cart_response(cart: Cart, db: Session) -> CartResponse:
 
         base_price, unit_price, active_offer, discount_pct = get_effective_pricing(db, prod, var)
         max_stock = var.stock_quantity if var else prod.stock_quantity
-        is_available = (max_stock > 0) and bool(prod.is_active) and (var is None or bool(var.is_active))
 
+        seller_user = db.query(User).filter(User.id == prod.seller_id).first()
         s_app = db.query(SellerApplication).filter(SellerApplication.user_id == prod.seller_id).first()
+        seller_active = bool(
+            seller_user
+            and seller_user.account_status == "ACTIVE"
+            and seller_user.deleted_at is None
+            and s_app
+            and s_app.status == "APPROVED"
+        )
+        is_available = (
+            (max_stock > 0)
+            and bool(prod.is_active)
+            and (prod.moderation_status == "APPROVED")
+            and seller_active
+            and (var is None or bool(var.is_active))
+        )
+
         store_name = s_app.shop_name if s_app and s_app.shop_name else "Merchant Storefront"
 
         line_subtotal = unit_price * Decimal(str(item.quantity))

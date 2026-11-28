@@ -806,6 +806,12 @@ export async function resumeSellerOffer(id: number): Promise<SellerOfferItem> {
   })
 }
 
+export async function endSellerOffer(id: number): Promise<SellerOfferItem> {
+  return authFetch<SellerOfferItem>(`${API_BASE_URL}/api/seller/offers/${id}/end`, {
+    method: 'POST',
+  })
+}
+
 export async function deleteSellerOffer(id: number): Promise<{ message: string }> {
   return authFetch<{ message: string }>(SELLER_ENDPOINTS.OFFER_ITEM(id), {
     method: 'DELETE',

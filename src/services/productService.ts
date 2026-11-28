@@ -8,6 +8,8 @@ import type {
   DeliveryCheckResult,
   ProductInquiry,
   SimilarProductsResponse,
+  AICompareResponse,
+  ProductAskAIResponse,
 } from '../types/product'
 
 /**
@@ -496,6 +498,37 @@ export async function fetchPickedForYouProducts(params: {
     return { items: [], source: 'none', is_semantic: false }
   }
   return (await res.json()) as PickedForYouResponse
+}
+
+export async function fetchProductAICompare(
+  productId: number,
+  compareIds?: number[]
+): Promise<AICompareResponse> {
+  const res = await fetch(PUBLIC_ENDPOINTS.PRODUCT_AI_COMPARE(productId, compareIds), {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Failed to load AI comparison (HTTP ${res.status})`)
+  }
+  return (await res.json()) as AICompareResponse
+}
+
+export async function askProductAI(productId: number, question: string): Promise<ProductAskAIResponse> {
+  const res = await fetch(PUBLIC_ENDPOINTS.PRODUCT_ASK_AI(productId), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ question }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || `Failed to get AI answer (HTTP ${res.status})`)
+  }
+  return (await res.json()) as ProductAskAIResponse
 }
 
 

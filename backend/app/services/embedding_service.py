@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
@@ -349,3 +351,57 @@ def batch_generate_embeddings(
         "skipped": skipped,
         "failed": failed,
     }
+
+
+def _run_embedding_refresh_worker(product_id: int) -> None:
+    """Background worker that refreshes or purges a single product's embedding."""
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        prod = db.query(Product).filter(Product.id == product_id).first()
+        if prod and prod.is_active and prod.moderation_status == "APPROVED":
+            generate_product_embedding(db, product_id)
+        else:
+            purge_product_embedding(db, product_id)
+    except Exception as exc:
+        logger.warning("Background embedding refresh skipped/failed for Product #%d: %s", product_id, exc)
+    finally:
+        db.close()
+
+
+def _run_embedding_purge_worker(product_id: int) -> None:
+    """Background worker that purges a deleted/ineligible product's embedding."""
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        purge_product_embedding(db, product_id)
+    except Exception as exc:
+        logger.warning("Background embedding purge failed for Product #%d: %s", product_id, exc)
+    finally:
+        db.close()
+
+
+def schedule_product_embedding_refresh(product_id: int) -> None:
+    """Non-blocking background trigger to keep ProductEmbedding in sync after product create/edit."""
+    if not product_id or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    threading.Thread(
+        target=_run_embedding_refresh_worker,
+        args=(int(product_id),),
+        name=f"emb-refresh-{product_id}",
+        daemon=True,
+    ).start()
+
+
+def schedule_product_embedding_purge(product_id: int) -> None:
+    """Non-blocking background trigger to purge ProductEmbedding after product removal/deactivation."""
+    if not product_id or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    threading.Thread(
+        target=_run_embedding_purge_worker,
+        args=(int(product_id),),
+        name=f"emb-purge-{product_id}",
+        daemon=True,
+    ).start()

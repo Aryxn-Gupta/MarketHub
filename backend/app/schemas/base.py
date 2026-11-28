@@ -1106,6 +1106,8 @@ class AdminReviewItem(BaseModel):
     verified_purchase: bool = False
     created_at: str | None = None
     helpful_count: int = 0
+    seller_response: str | None = None
+    seller_response_at: str | None = None
 
 
 class AdminReviewsListResponse(BaseModel):
@@ -2030,6 +2032,59 @@ class HomepageReorderSectionsPayload(BaseModel):
 class HomepageReorderItemsPayload(BaseModel):
     """Admin payload to reorder items within a section."""
     item_orders: list[dict[str, Any]]
+
+
+# =============================================================================
+# 23. Product Detail Page (PDP) AI Features Schemas
+# =============================================================================
+
+class AICompareProductItem(BaseModel):
+    """Product snapshot with AI winner tag for side-by-side PDP comparison."""
+    id: int
+    name: str
+    image_url: str | None = None
+    price: Money
+    original_price: Money | None = None
+    deal_percentage: int | None = None
+    average_rating: float = 0.0
+    review_count: int = 0
+    stock_quantity: int = 0
+    is_in_stock: bool = True
+    warranty_duration: str | None = None
+    return_window_days: int = 7
+    is_cod_eligible: bool = True
+    store_name: str | None = None
+    specifications: dict[str, Any] = Field(default_factory=dict)
+    winner_tag: str | None = None
+    is_current: bool = False
+
+
+class AICompareResponse(BaseModel):
+    """Response payload for GET /api/products/{product_id}/ai-compare."""
+    source_product_id: int
+    source_category_id: int | None = None
+    source_category_name: str | None = None
+    items: list[AICompareProductItem] = Field(default_factory=list)
+    comparison_summary: str
+    spec_keys: list[str] = Field(default_factory=list)
+    provider: str = "deterministic"
+    is_fallback: bool = False
+
+
+class ProductAskAIRequest(BaseModel):
+    """Request payload for POST /api/products/{product_id}/ask-ai."""
+    question: str = Field(..., min_length=2, max_length=500, description="Customer question about this product")
+
+
+class ProductAskAIResponse(BaseModel):
+    """Grounded AI answer for a product question."""
+    product_id: int
+    question: str
+    answer: str
+    grounded_sources: list[str] = Field(default_factory=list)
+    provider: str = "deterministic"
+    is_fallback: bool = False
+
 
 
 

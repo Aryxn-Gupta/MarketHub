@@ -10,6 +10,7 @@ import { BuyerOrdersModal } from '../components/orders/BuyerOrdersModal'
 import { AddressManagementModal } from '../components/address/AddressManagementModal'
 import { UserProfileModal } from '../../../components/profile/UserProfileModal'
 import { UserSettingsModal } from '../../../components/profile/UserSettingsModal'
+import { CompareTray } from '../../../components/CompareTray'
 import { ContactSupportModal } from '../../shared/components/ContactSupportModal'
 import { AuthModal } from '../../shared/components/AuthModal'
 import { SellerAuthModal } from '../../shared/components/SellerAuthModal'
@@ -263,6 +264,8 @@ export function StorefrontLayout({
         onLogout={onLogout}
         onNotice={onNotice}
       />
+
+      <CompareTray onNavigateProduct={onNavigateProduct} />
     </>
   )
 }

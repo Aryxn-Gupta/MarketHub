@@ -4,6 +4,7 @@ import type { AdminProductItem } from '../../types/admin'
 import { getAdminCategories, getAdminProducts, moderateProduct } from '../../services/adminService'
 import { API_BASE_URL } from '../../constants/auth'
 import { AdminNotification } from './AdminNotification'
+import { AdminProductInspectModal } from './AdminProductInspectModal'
 import { formatPrice } from '../../utils/currency'
 
 export interface AdminSellerProductsTabProps {
@@ -70,6 +71,7 @@ export function AdminSellerProductsTab({
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>(initialStatusFilter)
   const [moderationFilter, setModerationFilter] = useState<'ALL' | 'APPROVED' | 'SUSPENDED'>('ALL')
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null)
+  const [inspectedProduct, setInspectedProduct] = useState<AdminProductItem | null>(null)
   const [notice, setNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
 
   // Reset pagination to page 1 whenever search query or filters change
@@ -201,6 +203,7 @@ export function AdminSellerProductsTab({
       setProducts((prev) =>
         prev.map((p) => (p.id === updated.id ? { ...p, ...updated } : p))
       )
+      setInspectedProduct((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev))
       setNotice({
         message: `Product "${product.name}" has been ${newStatus.toLowerCase()} successfully.`,
         type: 'success',
@@ -509,34 +512,48 @@ export function AdminSellerProductsTab({
                       </span>
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      {p.moderation_status === 'APPROVED' ? (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
                         <button
                           type="button"
                           className="admin-tab-btn"
-                          disabled={actionLoadingId === p.id}
-                          onClick={() => handleModerate(p, 'SUSPENDED')}
+                          onClick={() => setInspectedProduct(p)}
                           style={{
                             fontSize: '0.75rem',
                             padding: '0.25rem 0.6rem',
-                            color: 'var(--status-danger-text)',
-                            borderColor: 'var(--border-subtle)',
                           }}
-                          title="Suspend this listing from being shown or purchased"
+                          title="Inspect full product details, images, and variants"
                         >
-                          {actionLoadingId === p.id ? 'Updating...' : 'Suspend'}
+                          Inspect
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="admin-tab-btn is-active"
-                          disabled={actionLoadingId === p.id}
-                          onClick={() => handleModerate(p, 'APPROVED')}
-                          style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
-                          title="Restore listing to approved status"
-                        >
-                          {actionLoadingId === p.id ? 'Updating...' : 'Reactivate'}
-                        </button>
-                      )}
+                        {p.moderation_status === 'APPROVED' ? (
+                          <button
+                            type="button"
+                            className="admin-tab-btn"
+                            disabled={actionLoadingId === p.id}
+                            onClick={() => handleModerate(p, 'SUSPENDED')}
+                            style={{
+                              fontSize: '0.75rem',
+                              padding: '0.25rem 0.6rem',
+                              color: 'var(--status-danger-text)',
+                              borderColor: 'var(--border-subtle)',
+                            }}
+                            title="Suspend this listing from being shown or purchased"
+                          >
+                            {actionLoadingId === p.id ? 'Updating...' : 'Suspend'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="admin-tab-btn is-active"
+                            disabled={actionLoadingId === p.id}
+                            onClick={() => handleModerate(p, 'APPROVED')}
+                            style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+                            title="Restore listing to approved status"
+                          >
+                            {actionLoadingId === p.id ? 'Updating...' : 'Reactivate'}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -605,6 +622,15 @@ export function AdminSellerProductsTab({
           </div>
         )}
       </div>
+
+      {inspectedProduct && (
+        <AdminProductInspectModal
+          product={inspectedProduct}
+          onClose={() => setInspectedProduct(null)}
+          onModerate={handleModerate}
+          isModerating={actionLoadingId === inspectedProduct.id}
+        />
+      )}
     </div>
   )
 }

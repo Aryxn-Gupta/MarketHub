@@ -217,14 +217,27 @@ export interface AdminProductItem {
   name: string
   description?: string | null
   price: number
+  discount?: number | null
   sku?: string | null
   image_url?: string | null
+  images?: string[]
   stock_quantity: number
   is_active: boolean
   moderation_status: 'APPROVED' | 'SUSPENDED'
   moderation_reason?: string | null
+  variants_count?: number
   created_at: string | null
   updated_at?: string | null
+}
+
+export interface AdminProductVariantItem {
+  id: number
+  product_id: number
+  sku: string
+  price: number
+  stock_quantity: number
+  is_active: boolean
+  attributes?: Record<string, unknown> | null
 }
 
 export interface AdminProductsListResponse {

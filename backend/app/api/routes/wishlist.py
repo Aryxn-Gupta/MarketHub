@@ -88,6 +88,9 @@ def get_user_wishlist(
     db: Session = Depends(get_db),
 ):
     """Retrieve saved wishlist items for the authenticated user."""
+    from app.services.offer_service import get_effective_pricing
+    from app.services.product_service import effective_product_stock
+
     wl = get_or_create_wishlist(current_user.id, db)
     items: list[WishlistItemDetail] = []
     for wi in wl.items:
@@ -95,15 +98,21 @@ def get_user_wishlist(
         if not p:
             continue
         cat_name = p.category.name if p.category else None
+        _base_p, eff_p, _off, _disc = get_effective_pricing(db, p)
+        eff_stock = effective_product_stock(p)
         items.append(
             WishlistItemDetail(
                 id=wi.id,
                 product_id=p.id,
                 name=p.name,
-                price=float(round(p.price, 2)),
+                price=float(round(eff_p, 2)),
                 image_url=p.image_url,
                 category_name=cat_name,
-                is_in_stock=p.stock_quantity > 0 and bool(p.is_active),
+                is_in_stock=(
+                    eff_stock > 0
+                    and bool(p.is_active)
+                    and p.moderation_status == "APPROVED"
+                ),
                 added_at=wi.created_at,
             )
         )
@@ -117,7 +126,7 @@ def add_to_wishlist(
     db: Session = Depends(get_db),
 ):
     """Save a product to the user's persistent wishlist."""
-    prod = db.query(Product).filter(Product.id == payload.product_id).first()
+    prod = _get_sellable_product(db, payload.product_id)
     if not prod:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 

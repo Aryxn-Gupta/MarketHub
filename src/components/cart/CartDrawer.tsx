@@ -34,7 +34,6 @@ export function CartDrawer({
 
   useEffect(() => {
     if (!isOpen || !bagProductKey) {
-      setCrossSellItems([])
       return
     }
     const controller = new AbortController()
@@ -176,12 +175,31 @@ export function CartDrawer({
                 </div>
                 {items.map((item) => {
                   const resolvedImg = resolveProductImageUrl(item.imageUrl)
+                  const handleOpenItemPdp = () => {
+                    if (!onSelectProduct) return
+                    onClose()
+                    onSelectProduct({
+                      id: item.productId,
+                      name: item.name,
+                      price: item.price,
+                      image_url: item.imageUrl,
+                      category_id: 0,
+                      category: '',
+                      stock_quantity: item.maxStock,
+                      is_in_stock: item.maxStock > 0,
+                      availability_status: item.maxStock > 5 ? 'IN_STOCK' : item.maxStock > 0 ? 'LOW_STOCK' : 'OUT_OF_STOCK',
+                      seller_id: item.sellerId,
+                      store_name: item.storeName,
+                    })
+                  }
                   return (
                     <div key={item.id} className="cart-item">
                       <img
                         src={resolvedImg || 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="68" height="68"%3E%3Crect width="68" height="68" fill="%2323272C"/%3E%3C/svg%3E'}
                         alt={item.name}
                         className="cart-item-img"
+                        style={onSelectProduct ? { cursor: 'pointer' } : undefined}
+                        onClick={handleOpenItemPdp}
                         loading="lazy"
                         onError={(e) => {
                           e.currentTarget.onerror = null
@@ -190,7 +208,14 @@ export function CartDrawer({
                         }}
                       />
                       <div className="cart-item-details">
-                        <span className="cart-item-name" title={item.name}>{item.name}</span>
+                        <span
+                          className="cart-item-name"
+                          title={item.name}
+                          style={onSelectProduct ? { cursor: 'pointer' } : undefined}
+                          onClick={handleOpenItemPdp}
+                        >
+                          {item.name}
+                        </span>
                         {item.variant && (
                           <span className="cart-item-variant">Variant: {item.variant}</span>
                         )}
@@ -242,7 +267,7 @@ export function CartDrawer({
             ))
           )}
 
-          {cartItems.length > 0 && crossSellItems.length > 0 && (
+          {cartItems.length > 0 && bagProductKey && crossSellItems.length > 0 && (
             <div className="cart-cross-sell">
               <div className="cart-cross-sell-title">Pairs Well With Your Bag</div>
               <div className="cart-cross-sell-list">

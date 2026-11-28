@@ -1008,6 +1008,9 @@ def test_seller_account_preferences_and_security_audit_logging(db, setup_seller_
 
 
 def test_seller_support_ticket_audit_logging(db, setup_seller_data):
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.security import create_access_token
+
     seller_user = setup_seller_data["seller_user"]
 
     ticket_payload = SupportQueryCreate(
@@ -1017,7 +1020,11 @@ def test_seller_support_ticket_audit_logging(db, setup_seller_data):
         message="Could platform support explain how monthly payouts are calculated with GST?",
         user_id=seller_user.id,
     )
-    submit_support_query(query_data=ticket_payload, db=db)
+    creds = HTTPAuthorizationCredentials(
+        scheme="Bearer",
+        credentials=create_access_token(seller_user.id),
+    )
+    submit_support_query(query_data=ticket_payload, credentials=creds, db=db)
 
     ticket_log = (
         db.query(SellerAuditLog)

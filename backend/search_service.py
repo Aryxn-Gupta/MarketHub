@@ -196,11 +196,22 @@ def normalize_meilisearch_hit(hit: dict[str, Any]) -> PublicProductItem:
     if is_in_stock is None:
         is_in_stock = stock > 0
 
+    price_dec = Decimal(str(hit.get("price", "0.00")))
+    specs: dict[str, Any] = {}
+    if hit.get("has_deal") and hit.get("original_price") is not None:
+        orig_p = float(hit["original_price"])
+        eff_p = float(price_dec)
+        specs["has_deal"] = True
+        specs["original_price"] = orig_p
+        specs["deal_price"] = eff_p
+        if orig_p > 0 and eff_p < orig_p:
+            specs["discount_percent"] = round(((orig_p - eff_p) / orig_p) * 100, 2)
+
     return PublicProductItem(
         id=int(hit["id"]),
         name=str(hit["name"]),
         description=hit.get("description"),
-        price=Decimal(str(hit.get("price", "0.00"))),
+        price=price_dec,
         category_id=int(hit["category_id"]),
         category_name=cat_name,
         category=cat_name,
@@ -210,6 +221,7 @@ def normalize_meilisearch_hit(hit: dict[str, Any]) -> PublicProductItem:
         availability_status=str(avail_status),
         store_name=store_name,
         created_at=hit.get("created_at"),
+        specifications=specs,
     )
 
 
@@ -1400,6 +1412,12 @@ def search_products(
         limit=limit,
         allow_llm=allow_llm,
     )
+    if resp.products:
+        try:
+            from app.services.offer_service import apply_active_offers_to_public_items
+            apply_active_offers_to_public_items(db, resp.products)
+        except Exception:
+            pass
     if resp.search_diagnostics is not None:
         if ai_applied_min is not None:
             resp.search_diagnostics["applied_min_price"] = ai_applied_min

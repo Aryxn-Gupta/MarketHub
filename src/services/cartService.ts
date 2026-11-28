@@ -453,6 +453,14 @@ class CartService {
       return
     }
     if (!response.ok) {
+      if (response.status >= 400 && response.status < 500) {
+        // Roll back rejected optimistic item so local bag matches server state
+        const latestCart = this.readCart(this.getStorageKey(userId))
+        const rolledBack = latestCart.filter((entry) => entry.id !== compositeId)
+        if (rolledBack.length !== latestCart.length) {
+          this.saveCartForKey(this.getStorageKey(userId), rolledBack, true)
+        }
+      }
       let detailMessage = ''
       try {
         const errorData = await response.json()

@@ -201,6 +201,37 @@ class TestPersonalizedFeaturedProducts(unittest.TestCase):
         self.assertTrue(body["is_semantic"])
         self.assertEqual([x["id"] for x in body["items"]], [9])
 
+    def test_auto_embedding_refresh_worker_routes_approved_vs_ineligible(self) -> None:
+        from app.services.embedding_service import _run_embedding_refresh_worker
+
+        mock_db = MagicMock()
+        mock_db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(
+            id=55, is_active=True, moderation_status="APPROVED"
+        )
+        with (
+            patch("app.db.session.SessionLocal", return_value=mock_db),
+            patch("app.services.embedding_service.generate_product_embedding") as mock_gen,
+            patch("app.services.embedding_service.purge_product_embedding") as mock_purge,
+        ):
+            _run_embedding_refresh_worker(55)
+        mock_gen.assert_called_once_with(mock_db, 55)
+        mock_purge.assert_not_called()
+        mock_db.close.assert_called_once()
+
+        mock_db2 = MagicMock()
+        mock_db2.query.return_value.filter.return_value.first.return_value = SimpleNamespace(
+            id=56, is_active=False, moderation_status="APPROVED"
+        )
+        with (
+            patch("app.db.session.SessionLocal", return_value=mock_db2),
+            patch("app.services.embedding_service.generate_product_embedding") as mock_gen2,
+            patch("app.services.embedding_service.purge_product_embedding") as mock_purge2,
+        ):
+            _run_embedding_refresh_worker(56)
+        mock_gen2.assert_not_called()
+        mock_purge2.assert_called_once_with(mock_db2, 56)
+        mock_db2.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

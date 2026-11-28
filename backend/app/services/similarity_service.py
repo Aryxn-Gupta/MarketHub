@@ -262,6 +262,9 @@ def get_similar_products(
             item.similarity_score = round(float(score), 4)
             items.append(item)
 
+        from app.services.offer_service import apply_active_offers_to_public_items
+        apply_active_offers_to_public_items(db, items)
+
         return {
             "items": items,
             "total": len(items),
@@ -317,6 +320,9 @@ def get_similar_products(
         item = serialize_public_product_model(p, store_names=store_names)
         item.similarity_score = None  # Transparent: not a semantic score
         items.append(item)
+
+    from app.services.offer_service import apply_active_offers_to_public_items
+    apply_active_offers_to_public_items(db, items)
 
     return {
         "items": items,

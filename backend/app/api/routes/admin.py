@@ -1926,7 +1926,7 @@ def retry_order_shipped_notification(
     db: Session = Depends(get_db),
 ):
     """Trigger or retry sending an order item shipped or delivered notification (Admin-only)."""
-    if event_type and event_type.upper() == "DELIVERED":
+    if isinstance(event_type, str) and event_type.upper() == "DELIVERED":
         return retry_order_delivered_notification(
             order_item_id=order_item_id,
             force=force,
@@ -2230,6 +2230,10 @@ def get_failed_notifications(
     db: Session = Depends(get_db),
 ):
     """Retrieve failed and pending notifications across seller applications and support replies (Admin-only)."""
+    status_filter = status_filter if isinstance(status_filter, str) else "ALL"
+    offset = offset if isinstance(offset, int) else 0
+    seller_page = seller_page if isinstance(seller_page, int) else 1
+    support_page = support_page if isinstance(support_page, int) else 1
     page_size = min(max(page_size, 1), 10) if isinstance(page_size, int) else 10
     limit = min(max(limit, 1), 10) if isinstance(limit, int) else 10
     # 1. Seller applications query
@@ -4000,6 +4004,8 @@ def list_admin_reviews(
             is_verified_purchase=bool(getattr(rev, "verified_purchase", True)),
             created_at=rev.created_at.isoformat() if rev.created_at else None,
             helpful_count=getattr(rev, "helpful_count", 0) or 0,
+            seller_response=rev.seller_response,
+            seller_response_at=rev.seller_response_at.isoformat() if rev.seller_response_at else None,
         )
         for rev, p_name, u_name, u_email in rows
     ]
@@ -4649,10 +4655,9 @@ def pause_admin_offer(
     offer.paused_by_admin = True
     offer.admin_action_reason = reason
 
+    search_sync.enqueue_product_sync(db, offer.product_id)
     db.commit()
     db.refresh(offer)
-
-    search_sync.enqueue_product_sync(db, offer.product_id)
 
     record_admin_audit(
         db,
@@ -4701,9 +4706,9 @@ def resume_admin_offer(
     now = get_current_utc_time()
     if now > ensure_utc(offer.end_date):
         offer.status = "EXPIRED"
+        search_sync.enqueue_product_sync(db, offer.product_id)
         db.commit()
         db.refresh(offer)
-        search_sync.enqueue_product_sync(db, offer.product_id)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot resume offer because its validity period has already expired.",
@@ -4715,10 +4720,9 @@ def resume_admin_offer(
     offer.paused_by_admin = False
     offer.admin_action_reason = None
 
+    search_sync.enqueue_product_sync(db, offer.product_id)
     db.commit()
     db.refresh(offer)
-
-    search_sync.enqueue_product_sync(db, offer.product_id)
 
     record_admin_audit(
         db,
@@ -4794,10 +4798,9 @@ def end_admin_offer(
     offer.admin_action_reason = reason
     offer.paused_by_admin = False
 
+    search_sync.enqueue_product_sync(db, offer.product_id)
     db.commit()
     db.refresh(offer)
-
-    search_sync.enqueue_product_sync(db, offer.product_id)
 
     record_admin_audit(
         db,

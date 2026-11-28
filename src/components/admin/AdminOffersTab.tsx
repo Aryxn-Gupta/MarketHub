@@ -18,7 +18,7 @@ export function AdminOffersTab() {
   const [searchTerm, setSearchTerm] = useState<string>('')
   const [page, setPage] = useState<number>(1)
   const [totalCount, setTotalCount] = useState<number>(0)
-  const pageSize = 20
+  const pageSize = 10
 
   // Reject Modal State
   const [rejectModalOffer, setRejectModalOffer] = useState<SellerOfferItem | null>(null)

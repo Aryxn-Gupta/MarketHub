@@ -20,7 +20,7 @@
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import type { PublicProduct, StorefrontCategory, ProductInquiry } from '../../types/product'
+import type { PublicProduct, StorefrontCategory, ProductInquiry, AICompareResponse } from '../../types/product'
 import type { AuthUser } from '../../types/auth'
 import type { DirectBuyItem } from '../../types/order'
 import {
@@ -30,10 +30,12 @@ import {
   fetchProductInquiries,
   fetchSimilarProducts,
   fetchPickedForYouProducts,
+  fetchProductAICompare,
   type PickedForYouResponse,
 } from '../../services/productService'
 import { cartService } from '../../services/cartService'
 import { wishlistService } from '../../services/wishlistService'
+import { compareService } from '../../services/compareService'
 import { formatPrice } from '../../utils/currency'
 import { formatDate } from '../../utils/date'
 import { recentlyViewedService } from '../../services/recentlyViewedService'
@@ -49,6 +51,8 @@ import {
 } from '../../services/reviewService'
 import { ProductCard } from '../../components/ProductCard'
 import { ContactSupportModal } from '../../components/ContactSupportModal'
+import { ProductCompareModal } from '../../components/pdp/ProductCompareModal'
+import { AskProductAI } from '../../components/pdp/AskProductAI'
 import '../../styles/components/ProductDetailPage.css'
 
 function formatSpecificationLabel(key: string) {
@@ -128,10 +132,17 @@ export function ProductDetailPage({
     return null
   })
 
-  // 2. Real Database-Backed Variant Selection State
+  // 2. Real Database-Backed Variant Selection State (prefer in-stock discounted variant if deal active)
   const [selectedVariantId, setSelectedVariantId] = useState<number | null>(() => {
     if (initialProduct?.variants && initialProduct.variants.length > 0) {
-      const firstInStock = initialProduct.variants.find((v) => v.stock_quantity > 0) || initialProduct.variants[0]
+      const discountedInStock = initialProduct.variants.find(
+        (v) =>
+          v.stock_quantity > 0 &&
+          (v.attributes?.offer_price !== undefined ||
+            (v.attributes?.original_price !== undefined && Number(v.attributes.original_price) > v.price))
+      )
+      const firstInStock =
+        discountedInStock || initialProduct.variants.find((v) => v.stock_quantity > 0) || initialProduct.variants[0]
       return firstInStock.id
     }
     return null
@@ -141,6 +152,18 @@ export function ProductDetailPage({
   const [isWishlisted, setIsWishlisted] = useState<boolean>(() => {
     return !isNaN(productId) ? wishlistService.isInWishlist(productId) : false
   })
+  const [isInCompareTray, setIsInCompareTray] = useState<boolean>(() => {
+    return !isNaN(productId) ? compareService.isInCompare(productId) : false
+  })
+
+  useEffect(() => {
+    const syncCompare = () => {
+      setIsInCompareTray(!isNaN(productId) ? compareService.isInCompare(productId) : false)
+    }
+    syncCompare()
+    window.addEventListener('markethub:compare-updated', syncCompare)
+    return () => window.removeEventListener('markethub:compare-updated', syncCompare)
+  }, [productId])
 
   // 3. Multi-Image Gallery State
   const [activeImageIndex, setActiveImageIndex] = useState<number>(0)
@@ -248,9 +271,16 @@ export function ProductDetailPage({
         setIsLoading(false)
         recentlyViewedService.addRecentlyViewed(data)
         telemetryService.trackProductView(data.id, 'PDP')
-        // Default select first available variant if present
+        // Default select first available discounted variant (or first in-stock variant) if present
         if (data.variants && data.variants.length > 0) {
-          const firstInStock = data.variants.find((v) => v.stock_quantity > 0) || data.variants[0]
+          const discountedInStock = data.variants.find(
+            (v) =>
+              v.stock_quantity > 0 &&
+              (v.attributes?.offer_price !== undefined ||
+                (v.attributes?.original_price !== undefined && Number(v.attributes.original_price) > v.price))
+          )
+          const firstInStock =
+            discountedInStock || data.variants.find((v) => v.stock_quantity > 0) || data.variants[0]
           setSelectedVariantId(firstInStock.id)
         } else {
           setSelectedVariantId(null)
@@ -369,6 +399,29 @@ export function ProductDetailPage({
   const [similarIsSemantic, setSimilarIsSemantic] = useState<boolean>(true)
   const isSimilarLoading = loadedProductId !== productId
 
+  // AI Compare Modal State
+  const [isCompareOpen, setIsCompareOpen] = useState<boolean>(false)
+  const [isCompareLoading, setIsCompareLoading] = useState<boolean>(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+  const [compareData, setCompareData] = useState<AICompareResponse | null>(null)
+
+  const activeCompareData = compareData && compareData.source_product_id === productId ? compareData : null
+
+  const handleOpenCompare = async (customIds?: number[]) => {
+    setIsCompareOpen(true)
+    if (!customIds && activeCompareData) return
+    setIsCompareLoading(true)
+    setCompareError(null)
+    try {
+      const res = await fetchProductAICompare(productId, customIds)
+      setCompareData(res)
+    } catch (err) {
+      setCompareError(err instanceof Error ? err.message : 'Unable to load AI comparison.')
+    } finally {
+      setIsCompareLoading(false)
+    }
+  }
+
   useEffect(() => {
     let isCancelled = false
 
@@ -418,34 +471,36 @@ export function ProductDetailPage({
     const recentIds = recentlyViewed.map((p) => p.id)
     const token = getToken()
     if (recentIds.length === 0 && !token) {
-      setPickedForYouProducts([])
-      setPickedForYouSource('none')
       return
     }
 
-    setIsPickedForYouLoading(true)
-    fetchPickedForYouProducts({ recentIds, excludeId: productId, limit: 10, token })
-      .then((res) => {
-        if (!isCancelled) {
-          setPickedForYouProducts(res.items || [])
-          setPickedForYouSource(res.source || 'none')
-          setPickedForYouIsSemantic(Boolean(res.is_semantic))
-        }
-      })
-      .catch(() => {
-        if (!isCancelled) {
-          setPickedForYouProducts([])
-          setPickedForYouSource('none')
-        }
-      })
-      .finally(() => {
-        if (!isCancelled) {
-          setIsPickedForYouLoading(false)
-        }
-      })
+    const fetchTimer = setTimeout(() => {
+      if (isCancelled) return
+      setIsPickedForYouLoading(true)
+      fetchPickedForYouProducts({ recentIds, excludeId: productId, limit: 10, token })
+        .then((res) => {
+          if (!isCancelled) {
+            setPickedForYouProducts(res.items || [])
+            setPickedForYouSource(res.source || 'none')
+            setPickedForYouIsSemantic(Boolean(res.is_semantic))
+          }
+        })
+        .catch(() => {
+          if (!isCancelled) {
+            setPickedForYouProducts([])
+            setPickedForYouSource('none')
+          }
+        })
+        .finally(() => {
+          if (!isCancelled) {
+            setIsPickedForYouLoading(false)
+          }
+        })
+    }, 0)
 
     return () => {
       isCancelled = true
+      clearTimeout(fetchTimer)
     }
   }, [productId, recentlyViewed])
 
@@ -1410,6 +1465,33 @@ export function ProductDetailPage({
               </button>
             </div>
 
+            {/* Quick AI Compare & Tray Triggers (above the fold) */}
+            <div style={{ marginTop: '0.65rem', display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="pdp-btn-ai-compare"
+                onClick={() => handleOpenCompare()}
+                style={{ flex: 1, minWidth: '180px', justifyContent: 'center', padding: '0.6rem 1rem' }}
+              >
+                Compare with Similar (AI)
+              </button>
+              <button
+                type="button"
+                className={`pdp-btn-add-compare ${isInCompareTray ? 'is-active' : ''}`}
+                onClick={() => {
+                  const res = compareService.toggleCompare(product)
+                  if (res.limitReached || res.categoryMismatch) {
+                    showToast(res.errorMessage || 'Cannot add product to Compare Tray.')
+                    return
+                  }
+                  setIsInCompareTray(res.inCompare)
+                  showToast(res.inCompare ? 'Added to Compare Tray' : 'Removed from Compare Tray')
+                }}
+              >
+                {isInCompareTray ? '✓ In Compare Tray' : '+ Add to Compare'}
+              </button>
+            </div>
+
             {/* Indian Pincode Delivery Checker & Real Policies */}
             <div className="pdp-delivery-card">
               <div className="pdp-delivery-title-row">
@@ -1531,6 +1613,9 @@ export function ProductDetailPage({
             <p className="pdp-specs-empty">No specifications were provided for this listing.</p>
           )}
         </section>
+
+        {/* SECTION 4: Ask AI About This Product */}
+        <AskProductAI key={product.id} productId={product.id} productName={product.name} />
 
         {/* SECTION 5: Customer Ratings & Reviews */}
         <section id="reviews-section" className="pdp-section pdp-reviews-section" aria-labelledby="reviews-heading">
@@ -1668,6 +1753,30 @@ export function ProductDetailPage({
                   </div>
 
                   <p className="pdp-review-body">{rev.comment}</p>
+
+                  {rev.seller_response && (
+                    <div
+                      className="pdp-seller-reply"
+                      style={{
+                        marginTop: '0.75rem',
+                        padding: '0.65rem 0.85rem',
+                        borderRadius: '8px',
+                        backgroundColor: 'var(--bg-surface-hover, #F8FAFC)',
+                        borderLeft: '3px solid var(--accent-primary, #FF9900)',
+                        fontSize: '0.88rem',
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, marginBottom: '0.2rem', color: 'var(--text-primary)' }}>
+                        Seller Response
+                        {rev.seller_response_at && (
+                          <span style={{ fontWeight: 400, fontSize: '0.76rem', color: 'var(--text-muted)', marginLeft: '8px' }}>
+                            {formatDate(rev.seller_response_at)}
+                          </span>
+                        )}
+                      </div>
+                      <p style={{ margin: 0, color: 'var(--text-secondary)' }}>{rev.seller_response}</p>
+                    </div>
+                  )}
 
                   <div className="pdp-review-footer">
                     <span className="pdp-reviewer-name">
@@ -2211,6 +2320,26 @@ export function ProductDetailPage({
         onSubmitted={() => {
           refreshInquiries()
           showToast('Your inquiry has been submitted!')
+        }}
+      />
+
+      {/* AI SIDE-BY-SIDE COMPARISON MODAL */}
+      <ProductCompareModal
+        key={product.id}
+        isOpen={isCompareOpen}
+        isLoading={isCompareLoading}
+        error={compareError}
+        data={activeCompareData}
+        sourceProductId={product.id}
+        onCompareWithIds={(ids) => handleOpenCompare(ids)}
+        onClose={() => setIsCompareOpen(false)}
+        onSelectProductId={(pid) => {
+          const found = similarProducts.find((s) => s.id === pid) || allProducts.find((a) => a.id === pid)
+          if (found) {
+            onSelectProduct(found)
+          } else {
+            window.location.href = `/products/${pid}`
+          }
         }}
       />
     </main>

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import type { PublicProduct } from '../../types/product'
 import type { PublicDealItem, DealCategoryFacet } from '../../types/seller'
 import { getPublicDeals, type DealFilterParams } from '../../services/dealService'
+import { cartService } from '../../services/cartService'
 import '../../styles/components/DealsPage.css'
 
 interface DealsPageProps {
@@ -24,7 +25,7 @@ function getPageNumbers(current: number, total: number): (number | 'ellipsis')[]
 }
 
 export function DealsPage({ onSelectProduct, onAddToCart, onNavigateHome }: DealsPageProps) {
-  const pageSize = 12
+  const pageSize = 10
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [deals, setDeals] = useState<PublicDealItem[]>([])
   const [categories, setCategories] = useState<DealCategoryFacet[]>([])
@@ -165,6 +166,22 @@ export function DealsPage({ onSelectProduct, onAddToCart, onNavigateHome }: Deal
 
   const handleQuickAdd = (e: React.MouseEvent, deal: PublicDealItem) => {
     e.stopPropagation()
+    const res = cartService.addToCart({
+      productId: deal.product_id,
+      variantId: deal.variant_id ?? null,
+      variant: deal.variant_title ?? null,
+      name: deal.product_name,
+      price: deal.offer_price,
+      imageUrl: deal.product_image_url || '',
+      quantity: 1,
+      maxStock: deal.available_stock,
+      sellerId: deal.seller_id,
+      storeName: deal.seller_shop_name || deal.seller_name || 'MarketHub Seller',
+    })
+    if (!res.success) {
+      alert(res.message || 'Failed to add deal to cart.')
+      return
+    }
     if (!onAddToCart) return
     const prod: PublicProduct = {
       id: deal.product_id,

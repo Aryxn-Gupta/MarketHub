@@ -16,6 +16,8 @@ export interface ProductReviewItem {
   verified_purchase: boolean
   helpful_count: number
   has_voted_helpful?: boolean
+  seller_response?: string | null
+  seller_response_at?: string | null
   created_at?: string | null
   updated_at?: string | null
 }

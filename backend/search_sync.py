@@ -87,18 +87,40 @@ def enqueue_outbox_job(
     return outbox_record
 
 
+def _invalidate_homepage_cache_safe(db: Session | None = None) -> None:
+    def _do_invalidate(*_args: Any, **_kwargs: Any) -> None:
+        try:
+            from app.services.homepage_service import invalidate_homepage_metadata_cache
+            invalidate_homepage_metadata_cache()
+        except Exception:
+            pass
+
+    if db is not None:
+        try:
+            from sqlalchemy import event
+            if isinstance(db, Session):
+                event.listen(db, "after_commit", _do_invalidate, once=True)
+                return
+        except Exception:
+            pass
+    _do_invalidate()
+
+
 def enqueue_product_sync(db: Session, product_id: int) -> SearchSyncOutbox:
     """Enqueue SYNC_PRODUCT within current transaction."""
+    _invalidate_homepage_cache_safe(db)
     return enqueue_outbox_job(db, "SYNC_PRODUCT", entity_id=product_id)
 
 
 def enqueue_product_removal(db: Session, product_id: int) -> SearchSyncOutbox:
     """Enqueue REMOVE_PRODUCT within current transaction."""
+    _invalidate_homepage_cache_safe(db)
     return enqueue_outbox_job(db, "REMOVE_PRODUCT", entity_id=product_id)
 
 
 def enqueue_seller_sync(db: Session, seller_id: int) -> SearchSyncOutbox:
     """Enqueue SYNC_SELLER within current transaction."""
+    _invalidate_homepage_cache_safe(db)
     return enqueue_outbox_job(db, "SYNC_SELLER", entity_id=seller_id)
 
 
@@ -287,6 +309,8 @@ def sync_product_to_meilisearch(
                 client = get_meilisearch_client()
                 task = client.wait_for_task(task_info.task_uid, timeout_in_ms=timeout_ms)
                 result["task_status"] = task.status
+            from app.services.embedding_service import schedule_product_embedding_refresh
+            schedule_product_embedding_refresh(product_id)
             return result
         else:
             # Product is ineligible or deleted -> remove from index
@@ -302,6 +326,8 @@ def sync_product_to_meilisearch(
                 client = get_meilisearch_client()
                 task = client.wait_for_task(task_info.task_uid, timeout_in_ms=timeout_ms)
                 result["task_status"] = task.status
+            from app.services.embedding_service import schedule_product_embedding_purge
+            schedule_product_embedding_purge(product_id)
             return result
 
     except (MeilisearchCommunicationError, MeilisearchError, Exception) as e:
@@ -341,6 +367,8 @@ def remove_product_from_meilisearch(
             client = get_meilisearch_client()
             task = client.wait_for_task(task_info.task_uid, timeout_in_ms=timeout_ms)
             result["task_status"] = task.status
+        from app.services.embedding_service import schedule_product_embedding_purge
+        schedule_product_embedding_purge(product_id)
         return result
 
     except (MeilisearchCommunicationError, MeilisearchError, Exception) as e:

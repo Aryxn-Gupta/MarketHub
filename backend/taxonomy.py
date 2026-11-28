@@ -263,6 +263,147 @@ TAXONOMY_REGISTRY: dict[int, CategoryTaxonomy] = {
             ),
         ),
     ),
+    1198: CategoryTaxonomy(
+        category_id=1198,
+        name="Kitchen & Dining",
+        slug="kitchen-dining",
+        description="Cookware, frying pans, pressure cookers, kitchen appliances, coffee makers, mixers, air fryers, and dining essentials",
+        broad_intent_terms=("kitchen", "kitchenware", "cookware", "appliances", "dining"),
+        product_types=(
+            ProductType(
+                name="cookware",
+                canonical_term="cookware",
+                equivalent_terms=("frying pan", "pressure cooker", "kadhai", "tawa", "saucepan"),
+                related_keywords=("nonstick", "stainless steel", "induction base", "kitchen"),
+            ),
+            ProductType(
+                name="kitchen appliances",
+                canonical_term="kitchen appliance",
+                equivalent_terms=("air fryer", "mixer grinder", "coffee maker", "electric kettle", "toaster"),
+                related_keywords=("750w", "digital", "rapid air", "brewing"),
+            ),
+        ),
+    ),
+    1199: CategoryTaxonomy(
+        category_id=1199,
+        name="Footwear",
+        slug="footwear",
+        description="Sneakers, running shoes, formal shoes, boots, loafers, heels, flats, sandals, slippers, and trekking footwear",
+        broad_intent_terms=("footwear", "shoes", "sandals", "slippers", "sneakers"),
+        product_types=(
+            ProductType(
+                name="footwear",
+                canonical_term="shoe",
+                equivalent_terms=("sneakers", "running shoes", "formal shoes", "boots", "loafers", "heels", "flats", "sandals", "slippers", "trekking shoes"),
+                related_keywords=("uk size", "cushioned sole", "breathable mesh", "leather"),
+            ),
+        ),
+    ),
+    1200: CategoryTaxonomy(
+        category_id=1200,
+        name="Fashion Accessories",
+        slug="fashion-accessories",
+        description="Watches, sunglasses, wallets, belts, handbags, backpacks, sling bags, jewellery, scarves, and travel bags",
+        broad_intent_terms=("accessories", "fashion accessories", "bags", "watches", "jewellery"),
+        product_types=(
+            ProductType(
+                name="accessories",
+                canonical_term="accessory",
+                equivalent_terms=("watch", "sunglasses", "wallet", "belt", "handbag", "backpack", "sling bag", "clutch", "jewellery", "cap", "scarf", "gloves"),
+                related_keywords=("leather", "polarized", "chronograph", "water-resistant"),
+            ),
+        ),
+    ),
+    1201: CategoryTaxonomy(
+        category_id=1201,
+        name="Beauty & Personal Care",
+        slug="beauty-personal-care",
+        description="Face wash, moisturizers, serums, sunscreen, makeup, hair dryers, trimmers, grooming kits, and perfumes",
+        broad_intent_terms=("beauty", "skincare", "makeup", "personal care", "grooming", "cosmetics"),
+        product_types=(
+            ProductType(
+                name="skincare & grooming",
+                canonical_term="skincare",
+                equivalent_terms=("face wash", "moisturizer", "serum", "sunscreen", "lipstick", "foundation", "mascara", "hair dryer", "trimmer", "perfume"),
+                related_keywords=("spf", "vitamin c", "niacinamide", "beard trimmer", "eau de parfum"),
+            ),
+        ),
+    ),
+    1202: CategoryTaxonomy(
+        category_id=1202,
+        name="Sports & Fitness",
+        slug="sports-fitness",
+        description="Dumbbells, barbells, yoga mats, resistance bands, treadmills, exercise bikes, cricket bats, footballs, and sportswear",
+        broad_intent_terms=("sports", "fitness", "gym", "workout", "exercise"),
+        product_types=(
+            ProductType(
+                name="fitness & sports",
+                canonical_term="fitness",
+                equivalent_terms=("dumbbell", "barbell", "yoga mat", "resistance band", "treadmill", "exercise bike", "gym bench", "cricket bat", "football", "badminton racket"),
+                related_keywords=("home gym", "anti-slip", "kashmir willow", "graphite"),
+            ),
+        ),
+    ),
+    1203: CategoryTaxonomy(
+        category_id=1203,
+        name="Toys, Kids & Baby",
+        slug="toys-kids-baby",
+        description="Building blocks, puzzles, board games, RC cars, dolls, educational toys, strollers, baby carriers, and feeding gear",
+        broad_intent_terms=("toys", "kids", "baby", "games", "strollers"),
+        product_types=(
+            ProductType(
+                name="toys & baby",
+                canonical_term="toy",
+                equivalent_terms=("building blocks", "puzzle", "board game", "rc car", "doll", "stroller", "baby carrier", "feeding bottle"),
+                related_keywords=("bpa-free", "educational", "stem", "foldable"),
+            ),
+        ),
+    ),
+    1204: CategoryTaxonomy(
+        category_id=1204,
+        name="Automotive",
+        slug="automotive",
+        description="Helmets, riding jackets, gloves, car covers, seat covers, organizers, dashcams, tyre inflators, and vehicle accessories",
+        broad_intent_terms=("automotive", "car accessories", "bike accessories", "helmets"),
+        product_types=(
+            ProductType(
+                name="automotive gear",
+                canonical_term="automotive",
+                equivalent_terms=("helmet", "riding jacket", "riding gloves", "car cover", "seat cover", "dashcam", "tyre inflator"),
+                related_keywords=("isi certified", "full hd", "waterproof", "12v"),
+            ),
+        ),
+    ),
+    1205: CategoryTaxonomy(
+        category_id=1205,
+        name="Travel & Outdoor",
+        slug="travel-outdoor",
+        description="Suitcases, trolley bags, travel backpacks, organizers, neck pillows, tents, sleeping bags, and camping gear",
+        broad_intent_terms=("travel", "outdoor", "luggage", "camping", "hiking"),
+        product_types=(
+            ProductType(
+                name="travel & camping",
+                canonical_term="travel",
+                equivalent_terms=("suitcase", "trolley bag", "travel backpack", "neck pillow", "tent", "sleeping bag", "camping gear"),
+                related_keywords=("cabin size", "tsa lock", "waterproof", "lightweight"),
+            ),
+        ),
+    ),
+    1206: CategoryTaxonomy(
+        category_id=1206,
+        name="Pet Supplies",
+        slug="pet-supplies",
+        description="Pet beds, collars, leashes, pet toys, feeding bowls, grooming tools, cat trees, and pet travel carriers",
+        broad_intent_terms=("pets", "pet supplies", "dog", "cat"),
+        product_types=(
+            ProductType(
+                name="pet supplies",
+                canonical_term="pet",
+                equivalent_terms=("pet bed", "dog collar", "leash", "pet toy", "feeding bowl", "grooming brush", "cat tree", "pet carrier"),
+                related_keywords=("washable", "stainless steel", "chew toy", "airline approved"),
+            ),
+        ),
+    ),
 }
 
 

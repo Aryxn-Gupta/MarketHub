@@ -81,6 +81,14 @@ export const PUBLIC_ENDPOINTS = {
     return `${API_BASE_URL}/api/products?${params.toString()}`
   },
   PRODUCT_DETAIL: (productId: number | string) => `${API_BASE_URL}/api/products/${productId}`,
+  PRODUCT_AI_COMPARE: (productId: number | string, compareIds?: number[]) => {
+    const base = `${API_BASE_URL}/api/products/${productId}/ai-compare`
+    if (compareIds && compareIds.length > 0) {
+      return `${base}?compare_ids=${encodeURIComponent(compareIds.join(','))}`
+    }
+    return base
+  },
+  PRODUCT_ASK_AI: (productId: number | string) => `${API_BASE_URL}/api/products/${productId}/ask-ai`,
   SEARCH_PRODUCTS: (params?: {
     q?: string
     categoryId?: number
@@ -439,6 +447,7 @@ export const ADMIN_ENDPOINTS = {
     return `${API_BASE_URL}/api/admin/products?${params.toString()}`
   },
   PRODUCT_MODERATE: (id: number) => `${API_BASE_URL}/api/admin/products/${id}/moderate`,
+  PRODUCT_VARIANTS: (id: number) => `${API_BASE_URL}/api/admin/products/${id}/variants`,
 
   // Platform-wide customer orders
   ORDERS: (

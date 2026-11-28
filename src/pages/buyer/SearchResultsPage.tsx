@@ -103,7 +103,6 @@ export function SearchResultsPage({
   const [searchResults, setSearchResults] = useState<PublicProduct[]>([])
   const [totalHits, setTotalHits] = useState<number>(0)
   const [totalPages, setTotalPages] = useState<number>(1)
-  const [categoryFacets, setCategoryFacets] = useState<Record<string, number>>({})
   const [searchMode, setSearchMode] = useState<string | null>(null)
   const [aiBudgetFilter, setAiBudgetFilter] = useState<{ min?: number; max?: number } | null>(null)
   const [isLoading, setIsLoading] = useState<boolean>(true)
@@ -118,7 +117,6 @@ export function SearchResultsPage({
     setCurrentPage(1)
     setSearchResults([])
     setTotalHits(0)
-    setCategoryFacets({})
     setSearchMode(null)
     setIsLoading(true)
     setSearchError(null)
@@ -230,7 +228,6 @@ export function SearchResultsPage({
         setSearchResults(response.products || [])
         setTotalHits(response.total || 0)
         setTotalPages(response.total_pages || Math.max(1, Math.ceil((response.total || 0) / PAGE_SIZE)))
-        setCategoryFacets(response.category_facets || {})
         setSearchMode(response.search_mode || null)
         const diag = response.search_diagnostics as { applied_min_price?: number; applied_max_price?: number } | null | undefined
         if (diag && (typeof diag.applied_min_price === 'number' || typeof diag.applied_max_price === 'number')) {
@@ -263,7 +260,6 @@ export function SearchResultsPage({
         setSearchResults([])
         setTotalHits(0)
         setTotalPages(1)
-        setCategoryFacets({})
         setSearchError(
           err instanceof Error
             ? err.message
@@ -457,45 +453,6 @@ export function SearchResultsPage({
                 Reset All Filters
               </button>
             )}
-          </div>
-
-          {/* Department Filter Pills */}
-          <div
-            className="search-results-categories"
-            role="tablist"
-            aria-label="Filter search results by category"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={selectedCategory === 'ALL'}
-              className={`product-filter-pill ${selectedCategory === 'ALL' ? 'active' : ''}`}
-              onClick={() => handleCategorySelect('ALL')}
-            >
-              All Departments
-              {totalHits > 0 && selectedCategory === 'ALL' ? (
-                <span className="category-facet-count"> ({totalHits})</span>
-              ) : null}
-            </button>
-            {categories.map((cat) => {
-              const isActive = selectedCategory === cat.id
-              const facetCount = categoryFacets[String(cat.id)]
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  className={`product-filter-pill ${isActive ? 'active' : ''}`}
-                  onClick={() => handleCategorySelect(cat.id)}
-                >
-                  {cat.name}
-                  {facetCount !== undefined && facetCount > 0 ? (
-                    <span className="category-facet-count"> ({facetCount})</span>
-                  ) : null}
-                </button>
-              )
-            })}
           </div>
 
           {/* Search Controls Toolbar: Sorting, In-Stock Toggle, Price Filter */}

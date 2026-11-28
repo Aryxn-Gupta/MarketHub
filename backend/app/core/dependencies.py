@@ -357,6 +357,8 @@ def _sellable_products_query(db: Session):
         .join(User, User.id == Product.seller_id)
         .filter(
             User.role.in_(("SELLER", "ADMIN")),
+            User.account_status == "ACTIVE",
+            User.deleted_at.is_(None),
             approved_application,
             Product.is_active.is_(True),
             Product.moderation_status == "APPROVED",

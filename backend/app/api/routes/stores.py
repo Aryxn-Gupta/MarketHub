@@ -85,7 +85,12 @@ def get_public_store_profile(
         s_id = int(seller_id_or_slug)
         seller_user = (
             db.query(User)
-            .filter(User.id == s_id, User.role.in_(("SELLER", "ADMIN")))
+            .filter(
+                User.id == s_id,
+                User.role.in_(("SELLER", "ADMIN")),
+                User.account_status == "ACTIVE",
+                User.deleted_at.is_(None),
+            )
             .first()
         )
         if seller_user:
@@ -123,7 +128,12 @@ def get_public_store_profile(
         if app_rec:
             seller_user = (
                 db.query(User)
-                .filter(User.id == app_rec.user_id, User.role.in_(("SELLER", "ADMIN")))
+                .filter(
+                    User.id == app_rec.user_id,
+                    User.role.in_(("SELLER", "ADMIN")),
+                    User.account_status == "ACTIVE",
+                    User.deleted_at.is_(None),
+                )
                 .first()
             )
 
@@ -155,45 +165,59 @@ def get_public_store_profile(
     # Categories list
     cats_set = {p.category.name for p in prods if p.category}
 
-    # Genuine seller rating calculation
+    from app.services.offer_service import apply_active_offers_to_public_items
+    from app.services.product_service import effective_product_stock
+
+    # Genuine seller rating calculation (excluding moderated/hidden reviews)
     reviews = (
         db.query(ProductReview)
         .join(Product, ProductReview.product_id == Product.id)
-        .filter(Product.seller_id == seller_id)
+        .filter(
+            Product.seller_id == seller_id,
+            or_(
+                ProductReview.comment.is_(None),
+                ~ProductReview.comment.startswith("[This review has been removed"),
+            ),
+        )
         .all()
     )
     total_revs = len(reviews)
     avg_rating = round(sum(r.rating for r in reviews) / total_revs, 1) if total_revs > 0 else None
     has_sufficient = total_revs >= 3
 
-    product_items = [
-        PublicProductItem(
-            id=p.id,
-            name=p.name,
-            description=p.description,
-            price=float(round(p.price, 2)),
-            stock_quantity=p.stock_quantity,
-            sku=p.sku,
-            image_url=p.image_url,
-            category_id=p.category_id,
-            category_name=p.category.name if p.category else None,
-            category=p.category.name if p.category else None,
-            seller_id=p.seller_id,
-            store_name=shop_name,
-            store_slug=store_slug,
-            is_active=p.is_active,
-            is_in_stock=p.stock_quantity > 0,
-            availability_status="OUT_OF_STOCK" if p.stock_quantity <= 0 else ("LOW_STOCK" if p.stock_quantity <= 5 else "IN_STOCK"),
-            created_at=p.created_at.isoformat() if p.created_at else None,
-            specifications=p.specifications or {},
-            is_cod_eligible=p.is_cod_eligible,
-            is_returnable=p.is_returnable,
-            return_window_days=p.return_window_days,
-            warranty_duration=p.warranty_duration,
-            warranty_details=p.warranty_details,
+    product_items = []
+    for p in prods:
+        eff_stock = effective_product_stock(p)
+        active_vars = [v for v in (p.variants or []) if v.is_active]
+        base_price = min((float(v.price) for v in active_vars), default=float(p.price))
+        product_items.append(
+            PublicProductItem(
+                id=p.id,
+                name=p.name,
+                description=p.description,
+                price=round(base_price, 2),
+                stock_quantity=eff_stock,
+                sku=p.sku,
+                image_url=p.image_url,
+                category_id=p.category_id,
+                category_name=p.category.name if p.category else None,
+                category=p.category.name if p.category else None,
+                seller_id=p.seller_id,
+                store_name=shop_name,
+                store_slug=store_slug,
+                is_active=p.is_active,
+                is_in_stock=eff_stock > 0,
+                availability_status="OUT_OF_STOCK" if eff_stock <= 0 else ("LOW_STOCK" if eff_stock <= 5 else "IN_STOCK"),
+                created_at=p.created_at.isoformat() if p.created_at else None,
+                specifications=p.specifications or {},
+                is_cod_eligible=p.is_cod_eligible,
+                is_returnable=p.is_returnable,
+                return_window_days=p.return_window_days,
+                warranty_duration=p.warranty_duration,
+                warranty_details=p.warranty_details,
+            )
         )
-        for p in prods
-    ]
+    apply_active_offers_to_public_items(db, product_items)
 
     return PublicStoreProfileResponse(
         seller_id=seller_id,
