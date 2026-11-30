@@ -187,10 +187,13 @@ class GroqLLMProvider(BaseLLMProvider):
             or os.getenv("GROQ_MODEL")
             or self.DEFAULT_MODEL
         ).strip()
-        self.base_url = (
+        raw_base = (
             base_url
             or os.getenv("GROQ_BASE_URL", self.DEFAULT_BASE_URL)
         ).strip().rstrip("/")
+        if not raw_base.endswith("/openai/v1"):
+            raw_base = f"{raw_base}/openai/v1"
+        self.base_url = raw_base
         timeout_val = timeout_seconds or os.getenv("GROQ_TIMEOUT_SECONDS", str(self.DEFAULT_TIMEOUT_SECONDS))
         try:
             self.timeout_seconds = float(timeout_val)

@@ -1,0 +1,36 @@
+# Dependencies & Build artifacts
+node_modules/
+dist/
+dist-ssr/
+backend/.venv/
+.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Databases & Backups
+*.db
+*.sqlite3
+*.dump
+backups/
+backend/pgdata/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Git & IDE metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+.agents/
+.testsprite/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+!.env.example

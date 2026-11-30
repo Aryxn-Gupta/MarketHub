@@ -6,6 +6,11 @@ from sqlalchemy import func
 from app.models.product import Product, ProductVariant
 from app.core.config import PRODUCT_UPLOAD_DIR
 
+try:
+    from product_visibility import effective_product_stock
+except ImportError:
+    from app.search.product_visibility import effective_product_stock
+
 MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_IMAGE_TYPES = {
     b"\xff\xd8\xff": ("image/jpeg", "jpg"),

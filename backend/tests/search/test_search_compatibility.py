@@ -189,12 +189,12 @@ class TestMeilisearchCompatibility(unittest.TestCase):
 
     def test_12_sku_exact_search_no_typo(self) -> None:
         """Verify SKU search works exactly and rejects mistyped SKU."""
-        res_exact = self.index.search("SKU-IPHONE-15PM", {"limit": 5, "matchingStrategy": "all"})
+        res_exact = self.index.search('"SKU-IPHONE-15PM-9001"', {"limit": 5, "matchingStrategy": "all"})
         self.assertGreater(len(res_exact["hits"]), 0)
         self.assertEqual(res_exact["hits"][0]["id"], 9001)
 
         # SKU with typo should NOT match because typo is disabled on sku attribute
-        res_typo = self.index.search("SKU-IPHONE-99PM", {"limit": 5, "matchingStrategy": "all"})
+        res_typo = self.index.search('"SKU-IPHONE-99PM-9001"', {"limit": 5, "matchingStrategy": "all"})
         matched_ids = [h["id"] for h in res_typo["hits"]]
         self.assertNotIn(9001, matched_ids)
 

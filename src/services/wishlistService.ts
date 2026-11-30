@@ -427,7 +427,11 @@ class WishlistService {
 
   private dispatchSyncError(message: string): void {
     if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('markethub:wishlist-sync-error', { detail: { message } }))
+      const cleanMessage =
+        !message || message.toLowerCase().includes('failed to fetch')
+          ? 'Wishlist changes could not be synchronized. Please verify your connection.'
+          : message
+      window.dispatchEvent(new CustomEvent('markethub:wishlist-sync-error', { detail: { message: cleanMessage } }))
     }
   }
 }

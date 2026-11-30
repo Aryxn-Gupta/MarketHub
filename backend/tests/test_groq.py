@@ -1,30 +1,44 @@
 
 import os
+import pytest
 from dotenv import load_dotenv
-from groq import Groq
 
 load_dotenv()
 
-api_key = os.getenv("GROQ_API_KEY")
+def test_groq_api():
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        pytest.skip("GROQ_API_KEY not found in environment")
 
-if not api_key:
-    print("FAIL: GROQ_API_KEY not found")
-    raise SystemExit(1)
+    try:
+        from groq import Groq
+    except ImportError:
+        pytest.skip("groq package not installed in environment")
 
-try:
-    client = Groq(api_key=api_key)
+    try:
+        client = Groq(api_key=api_key, base_url="https://api.groq.com")
+        response = client.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=[
+                {"role": "user", "content": "Reply exactly: Groq API is working"}
+            ],
+            max_tokens=50,
+        )
+        assert response.choices[0].message.content is not None
+    except Exception as e:
+        pytest.fail(f"Groq API call failed: {e}")
 
+if __name__ == "__main__":
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        print("FAIL: GROQ_API_KEY not found")
+        raise SystemExit(1)
+    from groq import Groq
+    client = Groq(api_key=api_key, base_url="https://api.groq.com")
     response = client.chat.completions.create(
         model="openai/gpt-oss-120b",
-        messages=[
-            {"role": "user", "content": "Reply exactly: Groq API is working"}
-        ],
+        messages=[{"role": "user", "content": "Reply exactly: Groq API is working"}],
         max_tokens=50,
     )
-
     print("SUCCESS: Groq API is working!")
-    print("Model:", response.model)
     print("Response:", response.choices[0].message.content)
-
-except Exception as e:
-    print("FAILED:", type(e).__name__, str(e))

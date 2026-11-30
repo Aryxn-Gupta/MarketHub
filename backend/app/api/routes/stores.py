@@ -166,7 +166,10 @@ def get_public_store_profile(
     cats_set = {p.category.name for p in prods if p.category}
 
     from app.services.offer_service import apply_active_offers_to_public_items
-    from app.services.product_service import effective_product_stock
+    try:
+        from product_visibility import effective_product_stock
+    except ImportError:
+        from app.services.product_service import effective_product_stock
 
     # Genuine seller rating calculation (excluding moderated/hidden reviews)
     reviews = (

@@ -79,38 +79,6 @@ export function FeaturedProductsSection({
           </div>
         </div>
 
-        {/* Category Filter Pills */}
-        {!isLoading && !error && (
-          <div className="product-filter-container">
-            <div className="product-filter-pills" role="tablist" aria-label="Filter products by category">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={selectedCategoryId === 'ALL'}
-                className={`product-filter-pill ${selectedCategoryId === 'ALL' ? 'active' : ''}`}
-                onClick={() => onFilterCategory('ALL')}
-              >
-                <span>All Products</span>
-              </button>
-              {categories.map((category) => {
-                const isActive = selectedCategoryId === category.id
-                return (
-                  <button
-                    key={category.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className={`product-filter-pill ${isActive ? 'active' : ''}`}
-                    onClick={() => onFilterCategory(category.id)}
-                  >
-                    <span>{category.name}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
         {/* Loading Skeletons */}
         {isLoading ? (
           <div className="products-grid" aria-label="Loading products">

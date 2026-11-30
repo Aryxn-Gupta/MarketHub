@@ -164,9 +164,22 @@ def startup_meilisearch_initialization():
     ):
         def _auto_init():
             try:
-                from meilisearch_client import ensure_products_index_initialized
+                from meilisearch_client import ensure_products_index_initialized, get_products_index
                 res = ensure_products_index_initialized(wait=True, timeout_ms=15000)
                 logger.info("Meilisearch products index auto-initialization finished: status=%s", res.get("status"))
+                try:
+                    index = get_products_index()
+                    stats = index.get_stats()
+                    doc_count = getattr(stats, "number_of_documents", 0) if hasattr(stats, "number_of_documents") else (stats.get("numberOfDocuments", 0) if isinstance(stats, dict) else 0)
+                    if doc_count == 0:
+                        logger.info("Meilisearch index 'products' has 0 documents. Auto-reindexing from PostgreSQL...")
+                        from reindex_meilisearch import reindex_all_products
+                        reindex_res = reindex_all_products(batch_size=500, wait=False)
+                        logger.info("Meilisearch auto-reindex queued successfully: %s eligible products.", reindex_res.get("eligible_products", 0))
+                    else:
+                        logger.info("Meilisearch index 'products' is already populated with %s documents.", doc_count)
+                except Exception as inner_exc:
+                    logger.warning("Could not check/auto-reindex Meilisearch doc count: %s", inner_exc)
             except Exception as exc:
                 logger.warning("Meilisearch products index auto-initialization deferred or failed: %s", exc)
 

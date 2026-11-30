@@ -51,7 +51,10 @@ def get_homepage_ranking_cache(
     """Inspect precomputed ranking cache for algorithm-driven sections."""
     from app.services.ranking_service import get_cached_ranking_products
     from app.services.offer_service import get_effective_pricing
-    from app.services.product_service import effective_product_stock
+    try:
+        from product_visibility import effective_product_stock
+    except ImportError:
+        from app.services.product_service import effective_product_stock
     sec = section_key.lower().strip()
     if sec not in ("trending", "popular", "featured"):
         raise HTTPException(status_code=400, detail=f"Invalid ranking section key: {section_key}")

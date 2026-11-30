@@ -523,7 +523,11 @@ class CartService {
 
   private dispatchSyncError(error: unknown): void {
     if (typeof window === 'undefined') return
-    const message = error instanceof Error ? error.message : 'Cart changes could not be synchronized.'
+    const rawMessage = error instanceof Error ? error.message : ''
+    const message =
+      rawMessage && !rawMessage.toLowerCase().includes('failed to fetch')
+        ? rawMessage
+        : 'Cart changes could not be synchronized. Please verify your connection.'
     window.dispatchEvent(new CustomEvent('markethub:cart-sync-error', { detail: { message } }))
   }
 

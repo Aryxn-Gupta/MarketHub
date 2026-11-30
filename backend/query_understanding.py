@@ -416,9 +416,13 @@ def _build_analysis_from_ai_intent(
         if t_norm and t_norm not in req_prod_terms:
             req_prod_terms.append(t_norm)
     if scope in ("specific_product", "brand_model") and not req_prod_terms:
+        if getattr(ai_intent, "brand_or_model", None):
+            bm_norm = normalize_text(ai_intent.brand_or_model)
+            if bm_norm and bm_norm not in req_prod_terms:
+                req_prod_terms.append(bm_norm)
         if ai_intent.product_type:
             pt_norm = normalize_text(ai_intent.product_type)
-            if pt_norm:
+            if pt_norm and pt_norm not in req_prod_terms:
                 req_prod_terms.append(pt_norm)
         elif tokens:
             for tok in lemmatized_tokens or tokens:

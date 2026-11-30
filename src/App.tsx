@@ -668,8 +668,10 @@ function App() {
       .then((user) => {
         if (!isMounted) return
         setCurrentUser(user)
-        void cartService.activateUser(user.id)
-        void wishlistService.syncOnLogin(user.id)
+        if (user.role?.toUpperCase() !== 'ADMIN') {
+          void cartService.activateUser(user.id)
+          void wishlistService.syncOnLogin(user.id)
+        }
         setIsAuthChecking(false)
 
         const role = user.role?.toUpperCase()
@@ -926,8 +928,10 @@ function App() {
     (user: AuthUser, welcomeMessage?: string) => {
       setCurrentUser(user)
       setIsAuthModalOpen(false)
-      void cartService.activateUser(user.id)
-      void wishlistService.syncOnLogin(user.id)
+      if (user?.role?.toUpperCase() !== 'ADMIN') {
+        void cartService.activateUser(user.id)
+        void wishlistService.syncOnLogin(user.id)
+      }
       if (user?.role?.toUpperCase() === 'ADMIN') {
         navigate('/admin', user)
         setProfileNotice({

@@ -89,7 +89,10 @@ def get_user_wishlist(
 ):
     """Retrieve saved wishlist items for the authenticated user."""
     from app.services.offer_service import get_effective_pricing
-    from app.services.product_service import effective_product_stock
+    try:
+        from product_visibility import effective_product_stock
+    except ImportError:
+        from app.services.product_service import effective_product_stock
 
     wl = get_or_create_wishlist(current_user.id, db)
     items: list[WishlistItemDetail] = []

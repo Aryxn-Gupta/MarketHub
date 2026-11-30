@@ -1,0 +1,38 @@
+# Python cache & compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Local database & logs
+*.db
+*.sqlite3
+*.log
+postgres.log
+pg.log
+marketplace.db
+pgdata/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Git & IDE metadata
+.git/
+.gitignore
+.vscode/
+.idea/

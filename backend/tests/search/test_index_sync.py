@@ -185,7 +185,7 @@ class TestIndexSync(unittest.TestCase):
         self.client.wait_for_task(t2.task_uid, timeout_in_ms=10000)
 
         # Search for exact SKU
-        search_res = self.index.search("SKU-KEY-9960")
+        search_res = self.index.search('"SKU-KEY-9960"')
         matching_hits = [h for h in search_res["hits"] if h["id"] == 9960]
         self.assertEqual(len(matching_hits), 1, "Duplicate primary keys must not produce duplicate hits")
 

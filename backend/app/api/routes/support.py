@@ -115,7 +115,7 @@ def submit_support_query(
     resolved_user_id = None
     if credentials and hasattr(credentials, "credentials") and credentials.credentials:
         try:
-            payload = decode_access_token(credentials.credentials)
+            payload = decode_access_token(credentials.credentials, db=db)
             user_id_raw = payload.get("sub")
             if user_id_raw:
                 token_uid = int(user_id_raw)

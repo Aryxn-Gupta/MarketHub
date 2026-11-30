@@ -39,6 +39,9 @@ PG_URL = f"postgresql+psycopg://postgres@127.0.0.1:{PG_PORT}/postgres"
 @pytest.fixture(scope="module")
 def pg_server():
     """Start local PostgreSQL test server on port 5433."""
+    if not os.path.exists(PG_BIN):
+        pytest.skip(f"Standalone PostgreSQL server binary not found at {PG_BIN}")
+
     proc = subprocess.Popen(
         [PG_BIN, "-D", PG_DATA, "-p", str(PG_PORT), "-h", "127.0.0.1"],
         stdout=subprocess.PIPE,

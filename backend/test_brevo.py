@@ -2,39 +2,43 @@
 import os
 import asyncio
 import aiosmtplib
+import pytest
 
 from email.message import EmailMessage
 from dotenv import load_dotenv
 
 load_dotenv()
 
+@pytest.mark.asyncio
 async def test_email():
+    login = os.getenv("BREVO_SMTP_LOGIN")
+    key = os.getenv("BREVO_SMTP_KEY")
+    host = os.getenv("BREVO_SMTP_HOST")
+    port = os.getenv("BREVO_SMTP_PORT")
+    sender = os.getenv("BREVO_SENDER_EMAIL")
+
+    if not login or not key or not host or not port or not sender:
+        pytest.skip("Brevo SMTP credentials not configured in environment")
+
     message = EmailMessage()
-
-    message["From"] = (
-        f'MarketHub <{os.getenv("BREVO_SENDER_EMAIL")}>'
-    )
-    message["To"] = os.getenv("BREVO_SENDER_EMAIL")
+    message["From"] = f'MarketHub <{sender}>'
+    message["To"] = sender
     message["Subject"] = "MarketHub SMTP Test"
-
-    message.set_content(
-        "Congratulations! Brevo SMTP is working."
-    )
+    message.set_content("Congratulations! Brevo SMTP is working.")
 
     try:
         await aiosmtplib.send(
             message,
-            hostname=os.getenv("BREVO_SMTP_HOST"),
-            port=int(os.getenv("BREVO_SMTP_PORT")),
-            username=os.getenv("BREVO_SMTP_LOGIN"),
-            password=os.getenv("BREVO_SMTP_KEY"),
+            hostname=host,
+            port=int(port),
+            username=login,
+            password=key,
             start_tls=True,
             timeout=20
         )
-
         print("SUCCESS: Email sent through Brevo!")
-
     except Exception as error:
-        print(f"FAILED: {error}")
+        pytest.fail(f"Brevo send failed: {error}")
 
-asyncio.run(test_email())
+if __name__ == "__main__":
+    asyncio.run(test_email())

@@ -570,9 +570,62 @@ class MeilisearchRetriever:
                 sw_hits = sw_res.get("hits", [])
                 if sw_hits:
                     hits = sw_hits
+                    total = sw_res.get("totalHits", len(hits))
+                    total_pages = sw_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
+                    facets = _extract_category_facets(sw_res)
+
+        # Hyphenated SKU / Model Code Fallback: wrap in phrase quotes to prevent Meilisearch minus negation
+        if total == 0 and "-" in analysis.normalized_query:
+            quoted_q = f'"{analysis.normalized_query}"'
+            q_res = index.search(quoted_q, search_params)
+            q_hits = q_res.get("hits", [])
+            if q_hits:
+                hits = q_hits
+                total = q_res.get("totalHits", len(hits))
+                total_pages = q_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
+                facets = _extract_category_facets(q_res)
+                if sw_hits:
+                    hits = sw_hits
                     total = sw_res.get("totalHits", len(sw_hits))
                     total_pages = sw_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
                     facets = _extract_category_facets(sw_res)
+
+        # If zero matches and AI extracted a canonical search term / clean query, try it
+        ai_intent = getattr(analysis, "ai_intent", None)
+        if total == 0 and ai_intent is not None:
+            clean_candidates = []
+            if getattr(ai_intent, "canonical_english_query", None):
+                clean_candidates.append(ai_intent.canonical_english_query)
+            for st in (getattr(ai_intent, "search_terms", None) or []):
+                if st and st not in clean_candidates:
+                    clean_candidates.append(st)
+            if getattr(ai_intent, "brand_or_model", None):
+                bm = ai_intent.brand_or_model.strip()
+                if bm and bm not in clean_candidates:
+                    clean_candidates.append(bm)
+
+            for clean_q in clean_candidates:
+                if clean_q and clean_q.lower() != analysis.normalized_query.lower():
+                    clean_res = index.search(clean_q, search_params)
+                    clean_hits = clean_res.get("hits", [])
+                    if clean_hits:
+                        hits = clean_hits
+                        total = clean_res.get("totalHits", len(clean_hits))
+                        total_pages = clean_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
+                        facets = _extract_category_facets(clean_res)
+                        break
+
+        # Fallback to Meilisearch "last" matching strategy if strict "all" yielded 0 hits
+        if total == 0:
+            relaxed_params = dict(search_params)
+            relaxed_params["matchingStrategy"] = "last"
+            relaxed_res = index.search(analysis.normalized_query, relaxed_params)
+            relaxed_hits = relaxed_res.get("hits", [])
+            if relaxed_hits:
+                hits = relaxed_hits
+                total = relaxed_res.get("totalHits", len(relaxed_hits))
+                total_pages = relaxed_res.get("totalPages", math.ceil(total / limit) if total > 0 else 0)
+                facets = _extract_category_facets(relaxed_res)
 
         # If zero matches and taxonomy provided equivalent terms, try canonical term
         if total == 0 and len(analysis.expanded_search_terms) > 1:
@@ -819,13 +872,20 @@ def validate_and_rank_search_items(
 
         # 1. Specific Product / Brand-Model Intent validation
         if scope in ("specific_product", "brand_model") and (req_terms or (getattr(analysis, "ai_intent", None) and analysis.ai_intent.brand_or_model)):
+            ai_intent_obj = getattr(analysis, "ai_intent", None)
+            brand_model = (ai_intent_obj.brand_or_model or "").strip().lower() if ai_intent_obj else ""
+
             if req_terms:
                 title_matched = any(_contains_whole_word(title_l, t) for t in req_terms)
+                # If product type (e.g. "phone") wasn't a separate whole word in title (e.g. "iphone 15 pro"),
+                # allow match if brand/model (e.g. "iphone") matches or title contains the brand/model
+                if not title_matched and brand_model:
+                    title_matched = _contains_whole_word(title_l, brand_model) or any(
+                        _contains_whole_word(title_l, bt) for bt in brand_model.split() if len(bt) >= 2
+                    )
                 if not title_matched:
                     continue
 
-            ai_intent_obj = getattr(analysis, "ai_intent", None)
-            brand_model = (ai_intent_obj.brand_or_model or "").strip().lower() if ai_intent_obj else ""
             if brand_model:
                 bm_tokens = [t for t in brand_model.split() if len(t) >= 2 or t.isdigit()]
                 if bm_tokens and not all(_contains_whole_word(full_blob, bt) for bt in bm_tokens):
