@@ -7,12 +7,6 @@ interface AskProductAIProps {
   productName: string
 }
 
-const QUICK_CHIPS = [
-  'Return policy?',
-  'Daily use ke liye theek hai?',
-  'Warranty?',
-]
-
 export function AskProductAI({ productId, productName }: AskProductAIProps) {
   const [question, setQuestion] = useState('')
   const [isLoading, setIsLoading] = useState(false)
@@ -51,22 +45,9 @@ export function AskProductAI({ productId, productName }: AskProductAIProps) {
           </div>
         </div>
 
-        <div className="pdp-ask-ai-chips" role="group" aria-label="Quick product questions">
-          {QUICK_CHIPS.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              className="pdp-ask-ai-chip"
-              disabled={isLoading}
-              onClick={() => submitQuestion(chip)}
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
         <form
           className="pdp-ask-ai-form"
+          style={{ marginTop: '1rem' }}
           onSubmit={(e) => {
             e.preventDefault()
             submitQuestion(question)

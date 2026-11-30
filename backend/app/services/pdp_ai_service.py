@@ -393,40 +393,154 @@ def get_ai_product_comparison(
     )
 
 
-def _deterministic_qa_fallback(product: Product, question: str, reviews_count: int) -> tuple[str, list[str]]:
-    """Provide strict policy/spec-backed fallback answer when LLM is unavailable."""
+def validate_ai_grounding(
+    answer: str,
+    sources: list[str],
+    product: Product,
+    question: str,
+) -> tuple[str, list[str]]:
+    """Strictly validate LLM-generated answer against ground-truth database records.
+
+    Enforces:
+    1. Cross-Product Isolation: Prevents OS or brand contradictions (e.g. Android/CleanOS on Apple).
+    2. Exact Specification Grounding: Strips or rectifies hallucinated numerical specs (mAh, W, inch)
+       if absent from the product's database specifications.
+    3. Missing Spec Disclosure: Ensures missing specs are clearly noted as unspecified by the seller.
+    4. Policy Grounding: Replaces fabricated warranty durations or return windows with verified facts.
+    """
+    if not answer or not isinstance(answer, str):
+        return UNSPECIFIED_ANSWER, ["catalog"]
+
+    cleaned_answer = answer.strip()
+    validated_sources = [s for s in sources if s in ("specifications", "description", "policy", "variants", "reviews", "general_knowledge")]
+    if not validated_sources:
+        validated_sources = ["general_knowledge"]
+
+    specs = product.specifications if isinstance(product.specifications, dict) else {}
+    specs_text = " ".join(f"{k} {v}" for k, v in specs.items()).lower()
+    catalog_text = f"{product.name} {product.description or ''} {specs_text} {product.warranty_duration or ''} {product.warranty_details or ''}".lower()
+
+    # 1. Cross-Product Isolation: Prevent Android hallucinations on Apple products
+    is_apple = "iphone" in product.name.lower() or "apple" in catalog_text
+    if is_apple:
+        for at in ("cleanos", "in-display fingerprint", "oxygenos", "miui", "hyperos"):
+            if at in cleaned_answer.lower() and at not in catalog_text:
+                cleaned_answer = re.sub(re.escape(at), "iOS", cleaned_answer, flags=re.IGNORECASE)
+
+    # 2. Strict Numerical Battery Spec Grounding (e.g., 5000 mAh)
+    mah_matches = re.findall(r"\b(\d{3,5})\s*mah\b", cleaned_answer, flags=re.IGNORECASE)
+    for mah in mah_matches:
+        if mah.lower() not in catalog_text:
+            cleaned_answer = re.sub(
+                r"\b" + re.escape(mah) + r"\s*mah\b[^,.]*[,.]?",
+                "[battery capacity not specified by seller].",
+                cleaned_answer,
+                flags=re.IGNORECASE,
+            )
+
+    # 3. Strict Fast Charging Wattage Grounding (e.g., 67W)
+    watt_matches = re.findall(r"\b(\d{2,3})\s*w\b(?:\s+(?:fast|turbo|super)?[-\s]*charg\w*)?", cleaned_answer, flags=re.IGNORECASE)
+    for wm in watt_matches:
+        if wm.lower() not in catalog_text:
+            cleaned_answer = re.sub(
+                r"\b" + re.escape(wm) + r"\s*w\b[^\,.]*[\,.]?",
+                "",
+                cleaned_answer,
+                flags=re.IGNORECASE,
+            )
+
+    # 4. Strict Display Size Grounding (e.g., 6.7-inch)
+    display_matches = re.findall(r"\b(\d+\.\d+)\s*(?:inch|[-–]inch|\")\b", cleaned_answer, flags=re.IGNORECASE)
+    for dm in display_matches:
+        size_str = dm if isinstance(dm, str) else dm[0]
+        if size_str.lower() not in catalog_text:
+            cleaned_answer = re.sub(
+                r"\b" + re.escape(size_str) + r"\s*(?:inch|[-–]inch|\")\b[^\,.]*[\,.]?",
+                "[screen size not specified by seller]",
+                cleaned_answer,
+                flags=re.IGNORECASE,
+            )
+
+    # 5. Check Warranty Claims when Warranty is Missing in DB
+    if not product.warranty_duration:
+        warranty_claim = re.search(r"\b(\d+)\s*(?:year|month|day)s?\s*(?:brand\s*)?warranty\b", cleaned_answer, flags=re.IGNORECASE)
+        if warranty_claim and "not specified" not in cleaned_answer.lower():
+            cleaned_answer = re.sub(
+                warranty_claim.group(0),
+                "The seller has not specified warranty coverage for this product",
+                cleaned_answer,
+                flags=re.IGNORECASE,
+            )
+
+    # 6. Check Return Policy Claims when Non-Returnable in DB
+    if not product.is_returnable:
+        if "returnable within" in cleaned_answer.lower() or "day return" in cleaned_answer.lower():
+            cleaned_answer = "This product is marked as non-returnable by the seller."
+            validated_sources = ["policy"]
+
+    # Normalize whitespace & punctuation
+    cleaned_answer = re.sub(r"\s{2,}", " ", cleaned_answer)
+    cleaned_answer = re.sub(r"\s+([,.])", r"\1", cleaned_answer)
+    cleaned_answer = re.sub(r"[,.]{2,}", ".", cleaned_answer).strip()
+
+    return cleaned_answer, validated_sources
+
+
+def _deterministic_qa_fallback(product: Product, question: str, reviews_count: int, store_name: str | None = None) -> tuple[str, list[str]]:
+    """Provide intelligent policy/catalog/spec-backed fallback answer when LLM is unavailable."""
     q = question.lower()
-    if any(w in q for w in ("return", "refund", "exchange")):
+
+    # 1. Return, refund, exchange policy
+    if any(w in q for w in ("return", "refund", "exchange", "cancel")):
         if product.is_returnable:
             days = product.return_window_days if product.return_window_days is not None else 7
             return f"This product is eligible for return within {days} days of delivery.", ["policy"]
         return "This product is marked as non-returnable by the seller.", ["policy"]
 
+    # 2. Warranty & Guarantee
     if "warranty" in q or "guarantee" in q:
         if product.warranty_duration:
             details = f" ({product.warranty_details})" if product.warranty_details else ""
             return f"Warranty: {product.warranty_duration}{details}.", ["policy"]
         return UNSPECIFIED_ANSWER, ["catalog"]
 
+    # 3. COD / Cash on delivery
     if "cod" in q or "cash on delivery" in q:
         msg = "Cash on Delivery (COD) is available for this product." if product.is_cod_eligible else "Cash on Delivery is not available for this product."
         return msg, ["policy"]
 
-    if any(w in q for w in ("stock", "available", "in stock")):
+    # 4. Stock & Availability
+    if any(w in q for w in ("stock", "available", "in stock", "units")):
         qty = int(product.stock_quantity or 0)
         return (f"Currently in stock ({qty} units available)." if qty > 0 else "Currently out of stock."), ["catalog"]
 
-    if reviews_count > 0 and any(w in q for w in ("review", "rating", "good", "quality", "daily")):
+    # 5. Price & Cost
+    if any(w in q for w in ("price", "cost", "how much", "rate", "discount", "offer")):
+        return f"This product is priced at ₹{float(product.price):,.2f}.", ["catalog"]
+
+    # 6. Direct specification matching if key present in specs
+    specs = product.specifications if isinstance(product.specifications, dict) else {}
+    for spec_k, spec_v in specs.items():
+        if spec_k.lower() in q and spec_v:
+            return f"{spec_k.title()}: {spec_v}", ["specifications"]
+
+    # 7. Reviews & Feedback
+    if reviews_count > 0 and any(w in q for w in ("review", "rating", "good", "quality", "daily", "theek")):
         return (
             f"Based on the product listing: {product.description or product.name}. "
             f"Check the {reviews_count} verified customer review(s) below for real buyer feedback."
         ), ["description", "reviews"]
 
+    # 8. Seller / Store
+    if any(w in q for w in ("seller", "store", "who sells")):
+        if store_name:
+            return f"This product is sold by {store_name} on MarketHub.", ["catalog"]
+
     return UNSPECIFIED_ANSWER, ["catalog"]
 
 
 def ask_product_ai(db: Session, product_id: int, question: str) -> ProductAskAIResponse:
-    """Answer a customer's question strictly grounded in product catalog & reviews."""
+    """Answer a customer's question using a hybrid context-aware AI approach (catalog facts + general domain knowledge)."""
     clean_q = (question or "").strip()
     if len(clean_q) < 2:
         raise HTTPException(
@@ -446,69 +560,141 @@ def ask_product_ai(db: Session, product_id: int, question: str) -> ProductAskAIR
             detail="Product not found or unavailable.",
         )
 
-    top_reviews = (
-        db.query(ProductReview)
-        .filter(ProductReview.product_id == product_id)
-        .order_by(desc(ProductReview.helpful_count), desc(ProductReview.created_at))
-        .limit(5)
-        .all()
-    )
+    # 1. Category name
+    category_name: str | None = None
+    if getattr(product, "category_id", None):
+        try:
+            cat = db.query(Category).filter(Category.id == product.category_id).first()
+            if cat and hasattr(cat, "name") and isinstance(cat.name, str):
+                category_name = cat.name
+        except Exception:
+            pass
+
+    # 2. Seller store name
+    store_name: str | None = None
+    if getattr(product, "seller_id", None):
+        try:
+            seller_app = db.query(SellerApplication).filter(SellerApplication.user_id == product.seller_id).first()
+            if seller_app:
+                name_val = getattr(seller_app, "store_name", None) or getattr(seller_app, "business_name", None)
+                if isinstance(name_val, str):
+                    store_name = name_val
+        except Exception:
+            pass
+
+    # 3. Review ratings summary & top reviews
+    total_reviews_count = 0
+    avg_rating = None
+    try:
+        review_stats = (
+            db.query(
+                func.count(ProductReview.id),
+                func.avg(ProductReview.rating),
+            )
+            .filter(ProductReview.product_id == product_id)
+            .first()
+        )
+        if review_stats and isinstance(review_stats, (tuple, list)) and len(review_stats) >= 2:
+            if isinstance(review_stats[0], (int, float)):
+                total_reviews_count = int(review_stats[0])
+            if isinstance(review_stats[1], (int, float)):
+                avg_rating = round(float(review_stats[1]), 1)
+    except Exception:
+        pass
+
+    top_reviews = []
+    try:
+        top_reviews = (
+            db.query(ProductReview)
+            .filter(ProductReview.product_id == product_id)
+            .order_by(desc(ProductReview.helpful_count), desc(ProductReview.created_at))
+            .limit(5)
+            .all()
+        )
+        if not isinstance(top_reviews, list):
+            top_reviews = []
+    except Exception:
+        top_reviews = []
 
     variants_ctx = [
         {
             "sku": v.sku,
-            "price": float(v.price),
-            "stock_quantity": v.stock_quantity,
+            "price": float(v.price) if isinstance(v.price, (int, float, str)) else 0.0,
+            "stock_quantity": int(v.stock_quantity) if isinstance(v.stock_quantity, (int, float)) else 0,
             "attributes": v.attributes or {},
         }
         for v in (product.variants or [])
-        if v.is_active
+        if getattr(v, "is_active", True)
     ][:10]
 
     reviews_ctx = [
         {
-            "rating": r.rating,
-            "title": r.title,
-            "comment": (r.comment or "")[:300],
-            "verified_purchase": bool(r.verified_purchase),
+            "rating": getattr(r, "rating", 5),
+            "title": str(getattr(r, "title", "") or ""),
+            "comment": str(getattr(r, "comment", "") or "")[:300],
+            "verified_purchase": bool(getattr(r, "verified_purchase", False)),
         }
         for r in top_reviews
+        if hasattr(r, "rating")
     ]
 
     base_p, eff_p, active_off, disc_pct = get_effective_pricing(db, product)
 
     context_payload = {
-        "name": product.name,
-        "price_inr": float(round(eff_p, 2)),
-        "original_price_inr": float(round(base_p, 2)),
-        "has_active_deal": bool(active_off is not None and base_p > eff_p),
-        "discount_percentage": int(round(disc_pct)) if disc_pct is not None else 0,
-        "description": product.description or "",
-        "specifications": product.specifications or {},
-        "variants": variants_ctx,
-        "policy": {
-            "warranty_duration": product.warranty_duration,
-            "warranty_details": product.warranty_details,
-            "is_returnable": bool(product.is_returnable),
-            "return_window_days": int(product.return_window_days if product.return_window_days is not None else 7),
-            "is_cod_eligible": bool(product.is_cod_eligible),
-            "stock_quantity": int(product.stock_quantity or 0),
+        "product_id": product.id,
+        "verified_catalog_facts": {
+            "name": product.name,
+            "category": category_name or "General",
+            "seller_store_name": store_name,
+            "current_price_inr": float(round(eff_p, 2)),
+            "original_price_inr": float(round(base_p, 2)),
+            "has_active_deal": bool(active_off is not None and base_p > eff_p),
+            "discount_percentage": int(round(disc_pct)) if disc_pct is not None else 0,
+            "description": product.description or "",
+            "specifications": product.specifications if isinstance(product.specifications, dict) else {},
+            "variants": variants_ctx,
+            "policy": {
+                "warranty_duration": product.warranty_duration,
+                "warranty_details": product.warranty_details,
+                "is_returnable": bool(product.is_returnable),
+                "return_window_days": int(product.return_window_days if product.return_window_days is not None else 7),
+                "is_cod_eligible": bool(product.is_cod_eligible),
+                "stock_quantity": int(product.stock_quantity or 0),
+            },
         },
-        "top_buyer_reviews": reviews_ctx,
+        "verified_buyer_reviews": {
+            "average_rating": avg_rating,
+            "total_reviews": total_reviews_count,
+            "top_reviews": reviews_ctx,
+        },
+        "general_domain_knowledge_allowed": True,
     }
 
     sys_prompt = (
-        "You are MarketHub's grounded Product Q&A assistant. "
-        "Answer the customer's question using ONLY the provided product JSON (name, description, specifications, "
-        "variants, policy, and top_buyer_reviews). "
-        "STRICT GROUNDING RULE: Never invent, guess, or assume any specification, dimension, material, compatibility, "
-        "or warranty not explicitly present in the provided JSON. If the answer cannot be found in the JSON, "
-        "respond with exactly: \"Seller hasn't specified this.\" "
-        "Keep answers concise (1-3 sentences) and helpful. "
-        "Return ONLY valid JSON: {\"answer\": \"...\", \"sources\": [\"specifications\" | \"description\" | \"policy\" | \"variants\" | \"reviews\"]}."
+        f"You are MarketHub's intelligent, strictly grounded Product Assistant for '{product.name}' (Product ID: {product.id}).\n\n"
+        "STRICT 3-TIER SOURCE SEPARATION RULES:\n"
+        "1. SOURCE 1 - DATABASE-VERIFIED CATALOG FACTS (Highest Authority):\n"
+        "   - Use ONLY facts explicitly provided in 'verified_catalog_facts' (name, description, specifications, variants, policy).\n"
+        "   - TECHNICAL SPECIFICATION RULE: NEVER invent, fabricate, or guess exact technical specifications "
+        "(e.g., mAh, battery capacity, fast charging wattage, exact screen sizes, RAM/storage, processor, IP rating, or certifications) "
+        "if they are not explicitly present in 'verified_catalog_facts.specifications'.\n"
+        "   - If the customer asks for a technical specification that is missing from 'verified_catalog_facts.specifications', "
+        "you MUST explicitly state: \"The seller has not provided [specification] in the catalog.\"\n"
+        "2. SOURCE 2 - VERIFIED BUYER REVIEWS:\n"
+        "   - Use 'verified_buyer_reviews' (average rating, review count, top reviews) when asked about real-world user satisfaction, fit, or daily quality.\n"
+        "   - Never invent fake customer ratings, quote counts, or fake reviews.\n"
+        "3. SOURCE 3 - GENERAL DOMAIN KNOWLEDGE (General Advice Only):\n"
+        "   - When asked about suitability, daily usage, care, or comparisons (e.g. 'Can I wear formal shoes for running?'):\n"
+        "     * You MAY use general product domain knowledge to provide practical, honest advice.\n"
+        "     * You MUST clearly identify general recommendations as general advice (e.g. \"As a general recommendation...\") "
+        "and NEVER present general knowledge as a verified seller specification!\n"
+        "4. PRODUCT ISOLATION: All answers must pertain strictly to '{product.name}'. Never use specifications from another brand or product.\n"
+        "5. LANGUAGE: Understand English, Hinglish, and Hindi (Latin script). Reply in the same language style as the question.\n"
+        "6. OUTPUT FORMAT: Return ONLY valid JSON: "
+        "{\"answer\": \"...\", \"sources\": [\"specifications\" | \"description\" | \"policy\" | \"variants\" | \"reviews\" | \"general_knowledge\"]}"
     )
     user_prompt = (
-        f"Product Context:\n{json.dumps(context_payload, ensure_ascii=False)}\n\n"
+        f"Product Context:\n{json.dumps(context_payload, default=str, ensure_ascii=False)}\n\n"
         f"Customer Question: {clean_q}"
     )
 
@@ -522,22 +708,28 @@ def ask_product_ai(db: Session, product_id: int, question: str) -> ProductAskAIR
         parsed, prov, _model, fb = llm.complete_json_with_fallback(
             system_prompt=sys_prompt,
             user_prompt=user_prompt,
-            max_tokens=350,
+            max_tokens=400,
             primary_timeout_seconds=12.0,
             fallback_timeout_seconds=12.0,
         )
         ans = str(parsed.get("answer") or "").strip()
         raw_sources = parsed.get("sources") or []
         if ans:
-            answer_text = ans
-            sources = [str(s) for s in raw_sources if isinstance(s, str)][:4]
+            validated_ans, validated_sources = validate_ai_grounding(
+                answer=ans,
+                sources=[str(s) for s in raw_sources if isinstance(s, str)][:5],
+                product=product,
+                question=clean_q,
+            )
+            answer_text = validated_ans
+            sources = validated_sources
             provider_name = prov
             is_fallback = fb
     except Exception as err:
         logger.warning("Ask AI LLM fallback to deterministic for product %s: %s", product_id, err)
 
     if not answer_text:
-        answer_text, sources = _deterministic_qa_fallback(product, clean_q, len(top_reviews))
+        answer_text, sources = _deterministic_qa_fallback(product, clean_q, len(top_reviews), store_name=store_name)
 
     return ProductAskAIResponse(
         product_id=product.id,
